@@ -86,7 +86,7 @@ async function reviewTray(box) {
     reviewTray(box);
   };
   box.replaceChildren(head, h("ul", { class: "list" }, items.map((i) => h("li", {},
-    h("img", { class: "thumb", src: `/api/library/${i.id}/image`, alt: "Picture waiting for review", loading: "lazy" }),
+    thumb(i.id, "Picture waiting for review"),
     h("div", { class: "grow" }, h("div", {}, i.why.length ? i.why.join(" · ") : "Waiting for your look"),
       h("div", { class: "muted small" }, `${i.tries} ${i.tries === 1 ? "try" : "tries"}`)),
     h("button", { class: "btn primary", onclick: act(i.id, "accept") }, "Accept"),
@@ -282,8 +282,9 @@ function reader(c, title, text) {
 
 // ------------------------------------------------------------------ Queue
 function jobRow(j) {
-  const bar = h("div", { class: "bar" }, h("span"));
-  bar.firstChild.style.width = Math.round((j.progress || 0) * 100) + "%";
+  const busy = j.state === "running" && !(j.progress > 0);  // working, no step finished yet: a moving bar, not an empty one
+  const bar = h("div", { class: busy ? "bar busy" : "bar", title: busy ? "Working…" : null }, h("span"));
+  if (!busy) bar.firstChild.style.width = Math.round((j.progress || 0) * 100) + "%";
   const act = (verb) => async () => { await api(`jobs/${j.id}/${verb}`, {}); refreshJobs(); };
   const buttons = [];
   if (["waiting", "paused", "stopped", "failed"].includes(j.state)) buttons.push(h("button", { class: "btn primary", onclick: act("start") }, j.state === "failed" ? "Retry" : "Start"));
@@ -319,6 +320,26 @@ function templatesScreen(c) {
       h("strong", {}, t.name), h("span", { class: "muted small" }, t.description)))))));
 }
 
+// a small picture that opens full size on click (Esc or a click closes it)
+function thumb(id, label) {
+  const src = `/api/library/${id}/image`;
+  return h("button", { class: "thumbbtn", title: "See it full size", "aria-label": `See full size: ${label}`, onclick: () => viewer(src, label) },
+    h("img", { class: "thumb", src, alt: "", loading: "lazy" }));
+}
+
+function viewer(src, label) {
+  const close = () => { box.remove(); document.removeEventListener("keydown", esc); };
+  const esc = (e) => { if (e.key === "Escape") close(); };
+  const box = h("div", { class: "viewer", role: "dialog", "aria-label": label, onclick: (e) => { if (e.target === box) close(); } },
+    h("img", { src, alt: label }),
+    h("div", { class: "row" }, h("span", { class: "muted small grow" }, label),
+      h("a", { class: "btn ghost", href: src, target: "_blank", rel: "noopener" }, "Open in a new tab"),
+      h("button", { class: "btn", onclick: close }, "Close")));
+  document.addEventListener("keydown", esc);
+  document.body.append(box);
+  box.querySelector("button").focus();
+}
+
 function libraryScreen(c) {
   const q = h("input", { "aria-label": "Search the library", placeholder: "Search characters, styles, materials, results…" });
   const kind = h("select", { "aria-label": "Kind" }, ["", "character", "style_kit", "material", "place", "voice", "pose", "result"].map((k) => h("option", { value: k }, k ? k.replace("_", " ") : "Everything")));
@@ -327,7 +348,7 @@ function libraryScreen(c) {
     const items = await api(`library?q=${encodeURIComponent(q.value)}&kind=${kind.value}`);
     const reject = (id) => async () => { await api(`library/${id}/reject`, {}); toast("Back in the review tray on Home."); run(); };
     list.replaceChildren(...(items.length ? items.map((i) => h("li", {},
-      i.kind === "result" && (i.files.image || []).length ? h("img", { class: "thumb", src: `/api/library/${i.id}/image`, alt: "", loading: "lazy" }) : null,
+      i.kind === "result" && (i.files.image || []).length ? thumb(i.id, i.name) : null,
       h("div", { class: "grow" }, h("div", {}, i.name), h("div", { class: "muted small" }, `${i.kind.replace("_", " ")} · v${i.version}${i.locked ? " · locked" : ""}${i.tags.includes("review") ? " · in the review tray" : ""}`)),
       i.kind === "result" && !i.tags.includes("review") ? h("button", { class: "btn ghost", onclick: reject(i.id), title: "Not right after all: back to the review tray" }, "Reject") : null)) : [h("li", { class: "muted" }, "Nothing here yet.")]));
   };

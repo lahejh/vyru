@@ -124,7 +124,19 @@ def _keep_result(ctx, f: str, recipe: dict, report: dict | None, style: str | No
     if report and not report["ok"]:
         tags.append("review")
     data = {"checks": summary(report)} if report else None
-    return ctx.app.library.add("result", Path(f).stem, recipe=recipe, files={"image": [f]}, tags=tags, data=data)
+    return ctx.app.library.add("result", result_name(recipe, f), recipe=recipe, files={"image": [f]}, tags=tags,
+                               data=data)
+
+
+def result_name(recipe: dict, f: str, words: int = 8) -> str:
+    """A library name you can recognise and search for: the first words of what you asked for
+    (never ComfyUI's own file name, unless nothing was asked in words)."""
+    asked = (recipe.get("asked") or {}).get("prompt") or ""
+    said = asked.split()
+    if not said:
+        return Path(f).stem
+    name = " ".join(said[:words]).rstrip(",.;:")
+    return name[:1].upper() + name[1:] + ("…" if len(said) > words else "")
 
 
 @register("comfy.workflow", "Run a ComfyUI workflow", "Image", "standard", "comfyui",

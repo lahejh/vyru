@@ -27,6 +27,14 @@ class DrawTests(AppTestCase):
         graph = list(self.comfy.prompts.values())[0]
         self.assertEqual(graph["18:4"]["inputs"]["text"], recipe["prompt"])
         self.assertEqual(graph["9"]["class_type"], "PreviewImage")
+        self.assertEqual(self.app.library.get(iid)["name"], "A made-up fox detective in a rainy alley")
+
+    def test_result_names(self):
+        """Library names come from your words, shortened; ComfyUI's file name only when there were none"""
+        from app.blocks import result_name
+        long = {"asked": {"prompt": "a made-up lighthouse keeper cat reading a map by lantern light, painted"}}
+        self.assertEqual(result_name(long, "x/ComfyUI_temp_1.png"), "A made-up lighthouse keeper cat reading a map…")
+        self.assertEqual(result_name({}, "x/ComfyUI_temp_1.png"), "ComfyUI_temp_1")
 
     def test_draw_then_upscale_then_cut_out(self):
         """Blocks chain: draw → upscale → background removal, each working on the step before"""
