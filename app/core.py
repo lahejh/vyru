@@ -52,6 +52,7 @@ class VyruApp:
         docsgen.generate(self.paths.docs, self.blocks, self.templates, self.actions)
         self.docs = docsgen.DocsIndex(self.paths.docs)
         self._guide_model: str | None = None
+        self._comfy_folders: dict | None = None
         self.guide = Guide(self.ollama, self.guide_model, self.templates, self.actions, self.docs, self.log, s)
         self.runner = Runner(self, self.jobs, self.blocks, self.gpu, self.monitor, self.thermal, self.games, s,
                              self.log, self.events, clock=clock, poll=runner_poll)
@@ -76,13 +77,18 @@ class VyruApp:
         return self.paths.library / "results" / dt.date.today().isoformat()
 
     def delete_comfy_copy(self, f: dict) -> bool:
-        """Delete ComfyUI's own copy of a result once Vyru has saved it (as 1.0 did)."""
-        out_dir = self.settings.get("comfy_output_dir")
-        if not out_dir or f.get("type", "output") != "output":
+        """Delete ComfyUI's own copy of a result once Vyru has saved it (as 1.0 did): output or temp."""
+        kind = f.get("type", "output")
+        folder = self.settings.get("comfy_output_dir") if kind == "output" else None
+        if not folder:
+            if self._comfy_folders is None:
+                self._comfy_folders = self.comfy.folders()
+            folder = self._comfy_folders.get(kind)
+        if not folder:
             return False
-        path = Path(out_dir) / f.get("subfolder", "") / f["filename"]
+        path = Path(folder) / f.get("subfolder", "") / f["filename"]
         try:
-            if path.resolve().is_relative_to(Path(out_dir).resolve()) and path.is_file():
+            if path.resolve().is_relative_to(Path(folder).resolve()) and path.is_file():
                 path.unlink()
                 return True
         except OSError:

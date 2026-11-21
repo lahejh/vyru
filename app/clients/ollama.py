@@ -3,11 +3,31 @@ from __future__ import annotations
 
 import time
 
-from .http import JsonClient
+from .http import JsonClient, ServiceError
 
 
 class OllamaClient(JsonClient):
+    """Lessons kept from Manhwa Studio 1.0: thinking is switched off so it can't eat the answer's room
+    (dropped if this Ollama doesn't know the switch), and a roomy context window."""
     service = "Ollama"
+
+    def __init__(self, base_url: str, timeout: float = 30, num_ctx: int = 16384):
+        super().__init__(base_url, timeout)
+        self.num_ctx = num_ctx
+        self.send_think = True
+
+    def _post_model(self, path: str, body: dict, timeout: float):
+        body.setdefault("options", {}).setdefault("num_ctx", self.num_ctx)
+        if self.send_think:
+            body["think"] = False
+        try:
+            return self.post(path, body, timeout=timeout)
+        except ServiceError as e:
+            if not (self.send_think and e.status == 400 and "think" in e.body.lower()):
+                raise
+            self.send_think = False
+            body.pop("think", None)
+            return self.post(path, body, timeout=timeout)
 
     def ping(self):
         return self.get("/api/version")
@@ -18,24 +38,27 @@ class OllamaClient(JsonClient):
     def loaded(self) -> list[str]:
         return [m["name"] for m in (self.get("/api/ps") or {}).get("models", [])]
 
-    def generate(self, model: str, prompt: str, system: str | None = None, json_format: bool = False,
+    def generate(self, model: str, prompt: str, system: str | None = None, json_format=False,
                  images: list[str] | None = None, options: dict | None = None, timeout: float = 600) -> str:
+        """json_format: True for any JSON, or a JSON schema (dict) the answer must follow."""
         body = {"model": model, "prompt": prompt, "stream": False, "keep_alive": 0}
         if system:
             body["system"] = system
         if json_format:
-            body["format"] = "json"
+            body["format"] = json_format if isinstance(json_format, dict) else "json"
         if images:
             body["images"] = images  # base64 strings
         if options:
-            body["options"] = options
-        return self.post("/api/generate", body, timeout=timeout).get("response", "")
+            body["options"] = dict(options)
+        resp = self._post_model("/api/generate", body, timeout)
+        return resp.get("response") or resp.get("thinking") or ""
 
     def chat(self, model: str, messages: list[dict], json_format: bool = False, timeout: float = 600) -> str:
         body = {"model": model, "messages": messages, "stream": False, "keep_alive": 0}
         if json_format:
-            body["format"] = "json"
-        return self.post("/api/chat", body, timeout=timeout).get("message", {}).get("content", "")
+            body["format"] = json_format if isinstance(json_format, dict) else "json"
+        msg = self._post_model("/api/chat", body, timeout).get("message", {})
+        return msg.get("content") or msg.get("thinking") or ""
 
     def unload(self, model: str) -> None:
         self.post("/api/generate", {"model": model, "keep_alive": 0})

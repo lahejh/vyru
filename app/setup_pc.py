@@ -53,7 +53,8 @@ def comfy_python_guesses() -> tuple:
     found = []
     base = Path(local) / "Comfy-Desktop" / "ComfyUI-Installs"
     if base.is_dir():
-        found += [str(p) for p in base.glob("*/.venv/Scripts/python.exe")]
+        for pattern in ("*/.venv/Scripts/python.exe", "*/*/.venv/Scripts/python.exe"):
+            found += [str(p) for p in base.glob(pattern)]
     docs = Path(os.environ.get("USERPROFILE", "")) / "Documents" / "ComfyUI" / ".venv" / "Scripts" / "python.exe"
     if docs.exists():
         found.append(str(docs))

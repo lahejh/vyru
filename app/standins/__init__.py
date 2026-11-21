@@ -173,8 +173,10 @@ class FakeComfy(_Server):
         self.free_calls = 0
         self.interrupts = 0
         self.uploads: dict[str, bytes] = {}
-        self.node_types = node_types or ["KSampler", "CLIPTextEncode", "EmptyLatentImage", "SaveImage",
-                                         "LoadImage", "CheckpointLoaderSimple", "VAEDecode"]
+        self.node_types = node_types or ["KSampler", "CLIPTextEncode", "EmptyLatentImage", "SaveImage", "PreviewImage",
+                                         "LoadImage", "CheckpointLoaderSimple", "VAEDecode", "UNETLoader", "CLIPLoader",
+                                         "VAELoader", "EmptyFlux2LatentImage", "SkipLayerGuidanceDiTSimple",
+                                         "ComfySwitchNode"]
         super().__init__(_ComfyHandler)
 
     def _run(self, pid: str, graph: dict):

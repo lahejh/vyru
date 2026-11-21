@@ -20,6 +20,8 @@ IMAGE_INPUT_NODES = {"LoadImage", "LoadImageMask"}
 OUTPUT_NODES = {"SaveImage", "PreviewImage", "SaveAnimatedWEBP", "SaveVideo", "VHS_VideoCombine",
                 "SaveAudio", "SaveAudioMP3", "SaveAudioOpus", "SaveWEBM", "SaveGLB"}
 SEED_KEYS = ("seed", "noise_seed")
+TEXT_KEYS = ("text", "prompt", "text_g", "text_l", "positive", "string", "value", "user_prompt", "clip_l", "t5xxl")
+PROMPT_MARK, NEGATIVE_MARK = "%%PROMPT%%", "%%NEGATIVE%%"  # placeholders, as in Manhwa Studio 1.0
 
 
 class ComfyClient(JsonClient):
@@ -28,6 +30,7 @@ class ComfyClient(JsonClient):
     def __init__(self, base_url: str, timeout: float = 30):
         super().__init__(base_url, timeout)
         self.client_id = uuid.uuid4().hex
+        self.current: str | None = None  # prompt running now, so Stop can also take it off the queue
 
     def ping(self):
         return self.get("/system_stats")
@@ -39,6 +42,7 @@ class ComfyClient(JsonClient):
         resp = self.post("/prompt", {"prompt": graph, "client_id": self.client_id})
         if resp.get("node_errors"):
             raise ServiceError(self.service, 400, "node_errors")
+        self.current = resp["prompt_id"]
         return resp["prompt_id"]
 
     def history(self, prompt_id: str) -> dict | None:
@@ -48,7 +52,44 @@ class ComfyClient(JsonClient):
         return self.get("/queue") or {}
 
     def interrupt(self) -> None:
+        if self.current:
+            try:
+                self.post("/queue", {"delete": [self.current]})
+            except ServiceError:
+                pass
         self.post("/interrupt", {})
+
+    def folders(self) -> dict:
+        """Where ComfyUI keeps its output and temp copies, worked out from how it was started
+        (Comfy Desktop starts it with a relative main.py) — the 1.0 logic."""
+        import os
+        out = temp = None
+        try:
+            argv = (self.ping().get("system", {}) or {}).get("argv", []) or []
+        except Exception:  # noqa: BLE001
+            argv = []
+
+        def arg(name):
+            for i, a in enumerate(argv):
+                if a == name and i + 1 < len(argv):
+                    return argv[i + 1]
+                if a.startswith(name + "="):
+                    return a.split("=", 1)[1]
+            return None
+        base = arg("--base-directory")
+        if base:
+            out, temp = os.path.join(base, "output"), os.path.join(base, "temp")
+        out = arg("--output-directory") or out
+        if arg("--temp-directory"):
+            temp = os.path.join(arg("--temp-directory"), "temp")
+        if not base and argv and str(argv[0]).endswith("main.py"):
+            root = argv[0] if os.path.isabs(argv[0]) else os.path.join(
+                os.environ.get("LOCALAPPDATA", ""), "Comfy-Desktop", "ComfyUI-Installs", "ComfyUI", "ComfyUI", "main.py")
+            root = os.path.dirname(root)
+            if os.path.isdir(root):
+                out = out or os.path.join(root, "output")
+                temp = temp or os.path.join(root, "temp")
+        return {"output": out, "temp": temp}
 
     def wait(self, prompt_id: str, timeout: float = 3600, poll: float = 1.0, on_progress=None,
              safe_point=None) -> dict:
@@ -60,8 +101,10 @@ class ComfyClient(JsonClient):
             if h:
                 status = h.get("status", {})
                 if status.get("status_str") == "error":
+                    self.current = None
                     raise ServiceError(self.service, 500, _error_text(status))
                 if status.get("completed", True):
+                    self.current = None
                     return h
             if on_progress:
                 running = self.queue_state().get("queue_running", [])
@@ -105,11 +148,15 @@ def _error_text(status: dict) -> str:
     for msg in status.get("messages", []):
         if msg and msg[0] == "execution_error":
             d = msg[1] if len(msg) > 1 else {}
-            return f"{d.get('exception_type', 'Error')}: {d.get('exception_message', '')}"[:500]
+            return f"{d.get('node_type', '?')} — {d.get('exception_type', 'Error')}: {d.get('exception_message', '')}"[:500]
     return "error"
 
 
 # ---------------------------------------------------------------- workflows
+
+class WorkflowProblem(ValueError):
+    pass
+
 
 @dataclass
 class WorkflowInfo:
@@ -121,42 +168,60 @@ class WorkflowInfo:
     outputs: list[str] = field(default_factory=list)
     node_types: set[str] = field(default_factory=set)
     models: list[str] = field(default_factory=list)     # model file names the graph loads
+    placeholders: bool = False                          # %%PROMPT%% / %%NEGATIVE%% marked by hand
+    problems: list[str] = field(default_factory=list)   # plain notes, e.g. no seed found
 
     @property
     def usable(self) -> bool:
-        return bool(self.outputs)
+        return bool(self.outputs) and bool(self.positive)
 
 
 def _link_source(value):
     return value[0] if isinstance(value, list) and len(value) == 2 and isinstance(value[0], str) else None
 
 
+def _has_text(node: dict) -> bool:
+    return node.get("class_type") in TEXT_NODES or any(
+        k in TEXT_KEYS and isinstance(v, str) for k, v in node.get("inputs", {}).items())
+
+
 def _trace_text(graph: dict, node_id: str, seen=None) -> list[str]:
-    """Follow conditioning links back to the text nodes that feed them."""
-    seen = seen or set()
-    if node_id in seen or node_id not in graph:
-        return []
-    seen.add(node_id)
-    node = graph[node_id]
-    if node.get("class_type") in TEXT_NODES:
-        return [node_id]
-    found = []
-    for v in node.get("inputs", {}).values():
-        src = _link_source(v)
-        if src:
-            found += _trace_text(graph, src, seen)
+    """Follow conditioning links back to the text nodes that feed them (breadth first, capped)."""
+    seen = seen if seen is not None else set()
+    queue, found = [node_id], []
+    while queue and len(seen) < 60:
+        nid = queue.pop(0)
+        if nid in seen or nid not in graph:
+            continue
+        seen.add(nid)
+        if _has_text(graph[nid]):
+            found.append(nid)
+            continue
+        for v in graph[nid].get("inputs", {}).values():
+            src = _link_source(v)
+            if src:
+                queue.append(src)
     return found
 
 
 def read_workflow(graph: dict) -> WorkflowInfo:
-    if not isinstance(graph, dict) or not all(isinstance(n, dict) and "class_type" in n for n in graph.values()):
-        raise ValueError("Not a ComfyUI workflow in API format (save it with 'Export (API)').")
+    if isinstance(graph, dict) and "nodes" in graph and "links" in graph:
+        raise WorkflowProblem("This is ComfyUI's normal workflow format. In ComfyUI use Workflow → Export (API) instead.")
+    if not isinstance(graph, dict) or not graph or not all(isinstance(n, dict) and "class_type" in n
+                                                           for n in graph.values()):
+        raise WorkflowProblem("Not a ComfyUI workflow in API format (save it with Workflow → Export (API)).")
     info = WorkflowInfo()
+    for nid, node in graph.items():  # hand-marked boxes win over guessing
+        for k, v in node.get("inputs", {}).items():
+            if isinstance(v, str) and PROMPT_MARK in v:
+                info.positive, info.placeholders = [nid], True
+            if isinstance(v, str) and NEGATIVE_MARK in v:
+                info.negative, info.placeholders = [nid], True
     for nid, node in graph.items():
         ct = node["class_type"]
         inputs = node.get("inputs", {})
         info.node_types.add(ct)
-        if ct in SAMPLER_NODES or "positive" in inputs:
+        if not info.placeholders and (ct in SAMPLER_NODES or "positive" in inputs):
             if _link_source(inputs.get("positive")):
                 info.positive += [n for n in _trace_text(graph, inputs["positive"][0]) if n not in info.positive]
             if _link_source(inputs.get("negative")):
@@ -174,15 +239,27 @@ def read_workflow(graph: dict) -> WorkflowInfo:
                     "model_name", "control_net_name", "ipadapter_file"):
             if isinstance(inputs.get(key), str):
                 info.models.append(inputs[key])
-    # text nodes not reached through a sampler: treat the first as positive
+    info.negative = [n for n in info.negative if n not in info.positive]
+    if not info.positive:  # last resort: a text box whose title doesn't say negative
+        for nid, n in graph.items():
+            title = ((n.get("_meta") or {}).get("title") or "").lower()
+            if _has_text(n) and "neg" not in title:
+                info.positive = [nid]
+                break
     if not info.positive:
-        info.positive = [nid for nid, n in graph.items() if n["class_type"] in TEXT_NODES][:1]
+        info.problems.append("Couldn't find the prompt box. Type %%PROMPT%% into it in ComfyUI and export again.")
+    if not info.seeds:
+        info.problems.append("No seed found, so every redo would draw the same picture.")
+    if not info.size:
+        info.problems.append("No picture-size node found; pictures will be the workflow's own size.")
+    if not info.outputs:
+        info.problems.append("The workflow doesn't end in a Save or Preview node, so nothing would come back.")
     return info
 
 
 def fill_workflow(graph: dict, info: WorkflowInfo | None = None, *, prompt: str | None = None,
                   negative: str | None = None, seed: int | None = None, width: int | None = None,
-                  height: int | None = None, images: list[str] | None = None) -> dict:
+                  height: int | None = None, images: list[str] | None = None, preview: bool = True) -> dict:
     """Return a copy of the graph with the given values put in place."""
     g = copy.deepcopy(graph)
     info = info or read_workflow(g)
@@ -200,14 +277,26 @@ def fill_workflow(graph: dict, info: WorkflowInfo | None = None, *, prompt: str 
             g[nid]["inputs"]["width"] = int(width)
         if height:
             g[nid]["inputs"]["height"] = int(height)
+        if isinstance(g[nid]["inputs"].get("batch_size"), int):
+            g[nid]["inputs"]["batch_size"] = 1
     if images:
         for nid, name in zip(info.image_inputs, images):
             g[nid]["inputs"]["image"] = name
+    if preview:  # ComfyUI then keeps only a temp copy, which Vyru deletes after saving (as 1.0 did)
+        for nid in info.outputs:
+            if g[nid]["class_type"] == "SaveImage":
+                g[nid] = {"class_type": "PreviewImage", "inputs": {"images": g[nid]["inputs"].get("images")},
+                          "_meta": {"title": "Preview Image"}}
     return g
 
 
 def _set_text(node: dict, text: str) -> None:
     inputs = node["inputs"]
-    for key in ("text", "prompt", "text_g", "text_l", "clip_l", "t5xxl"):
-        if key in inputs and not _link_source(inputs[key]):
+    for mark in (PROMPT_MARK, NEGATIVE_MARK):
+        for key, v in inputs.items():
+            if isinstance(v, str) and mark in v:
+                inputs[key] = v.replace(mark, text)
+                return
+    for key in TEXT_KEYS:
+        if key in inputs and isinstance(inputs[key], str):
             inputs[key] = text

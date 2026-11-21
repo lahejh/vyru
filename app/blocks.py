@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 WEIGHTS = ("light", "standard", "heavy")
+SHAPES = {"square": (1024, 1024), "portrait": (832, 1216), "landscape": (1216, 832)}  # 1.0's proven sizes
 
 
 class NotBuiltYet(RuntimeError):
@@ -82,8 +83,10 @@ def _comfy_workflow(ctx, params):
     info = read_workflow(graph)
     seed = params.get("seed")
     if seed is None:
-        seed = random.randint(0, 2**31 - 1)
+        seed = random.randint(1, 2**48)
     w, h = params.get("width"), params.get("height")
+    if not (w and h) and params.get("shape") in SHAPES:
+        w, h = SHAPES[params["shape"]]
     if ctx.lighter and w and h:  # retry after out-of-memory: smaller, then upscale later
         w, h = int(w * 0.75) // 8 * 8, int(h * 0.75) // 8 * 8
     filled = fill_workflow(graph, info, prompt=params.get("prompt"), negative=params.get("negative"),

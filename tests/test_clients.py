@@ -151,3 +151,43 @@ class WorkflowBlockTests(AppTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OldCodeLessonsTests(unittest.TestCase):
+    """Lessons carried over from Manhwa Studio 1.0's proven code."""
+
+    def test_moss_workflow_is_read(self):
+        """The real MOSS workflow from 1.0 is read: prompt, negative, seed, size and output found"""
+        graph = json.loads((REPO / "workflows" / "moss_txt2img.json").read_text())
+        info = read_workflow(graph)
+        self.assertEqual((info.positive, info.negative), (["18:4"], ["18:5"]))
+        self.assertTrue(info.placeholders)
+        self.assertEqual(info.size, ["18:6"])
+        self.assertEqual(info.problems, [])
+        self.assertIn("moss_image_sft_int8_convrot.safetensors", info.models)
+        g = fill_workflow(graph, info, prompt="a made-up lighthouse", negative="blurry", seed=5, width=832, height=1216)
+        self.assertEqual(g["18:4"]["inputs"]["text"], "a made-up lighthouse")
+        self.assertEqual(g["18:5"]["inputs"]["text"], "blurry")
+        self.assertEqual(g["9"]["class_type"], "PreviewImage")  # only a temp copy is left in ComfyUI
+
+    def test_plain_help_for_the_wrong_format(self):
+        """A workflow saved in the normal format gets plain help to export it in API format"""
+        with self.assertRaises(ValueError) as cm:
+            read_workflow({"nodes": [], "links": []})
+        self.assertIn("Export (API)", str(cm.exception))
+
+    def test_thinking_switched_off_with_fallback(self):
+        """Gemma's thinking is switched off; if Ollama doesn't know that switch, it's dropped"""
+        seen = []
+
+        def responder(body):
+            seen.append(body.get("think"))
+            return "ok"
+        o = FakeOllama(responder=responder)
+        try:
+            c = OllamaClient(o.url)
+            c.generate("gemma-test:latest", "hi")
+            self.assertEqual(seen, [False])
+            self.assertEqual(o.requests[-1]["options"]["num_ctx"], 16384)
+        finally:
+            o.close()
