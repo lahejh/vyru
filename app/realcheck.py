@@ -644,6 +644,7 @@ def writing(app: VyruApp | None = None, say=print, parts=("write", "webtoon", "i
                         if src.exists():
                             shutil.copy(src, panels_dir / f"p{i + 1:02d}-v{k + 1}{src.suffix}")
             copy_story(store, out / "story-written")
+            app.db.execute("UPDATE projects SET archived=1 WHERE id=?", (pid,))  # test projects stay out of your list
         if "import" in parts:
             temps.phase = "import"
             pid = app.create_project("Real check: made-up imported novel")
@@ -665,6 +666,7 @@ def writing(app: VyruApp | None = None, say=print, parts=("write", "webtoon", "i
             record("Premise and story guide written from the novel",
                    bool(store.story()["premise"]) and bool(store.story()["guide"]["world"]))
             copy_story(store, out / "story-imported")
+            app.db.execute("UPDATE projects SET archived=1 WHERE id=?", (pid,))
     finally:
         temps.stop_flag.set()
         temps.join(10)
