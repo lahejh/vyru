@@ -1,0 +1,42 @@
+{
+  "id": "walkthrough_video",
+  "name": "Walkthrough video",
+  "group": "3D design",
+  "weight": "heavy",
+  "description": "A turntable or walk-around video of a design, rendered in Blender.",
+  "keywords": [
+    "walkthrough",
+    "turntable",
+    "fly around",
+    "360",
+    "orbit video"
+  ],
+  "needs": [
+    {
+      "key": "design",
+      "label": "Design",
+      "kind": "item",
+      "question": "Which design?",
+      "item_kind": "place"
+    },
+    {
+      "key": "seconds",
+      "label": "Length",
+      "kind": "number",
+      "question": "How many seconds?",
+      "default": 8
+    }
+  ],
+  "steps": [
+    {
+      "name": "Render the video",
+      "block": "design3d.render",
+      "params": {
+        "design": "{design}",
+        "kind": "turntable",
+        "seconds": "{seconds}"
+      }
+    }
+  ],
+  "checks": []
+}

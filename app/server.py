@@ -238,6 +238,13 @@ def route(app, method: str, path: str, query: dict, body: dict):
             if not 0 <= n < len(files) or not Path(files[n]).is_file():
                 raise ApiError(404, "That file isn't there any more.")
             return FileReply(Path(files[n]))
+        if parts == ["sketchup"]:
+            from .design_blocks import sketchup
+            from .sketchup_install import plugin_folders
+            su = sketchup(app)
+            return {"versions": plugin_folders(), "connected": bool(su), "hello": su.hello() if su else None}
+        if parts == ["designs"]:
+            return [i for i in app.library.search(kind="place", tag="design")]
         if parts == ["timelines"]:
             from .timeline import Timeline
             return Timeline.all(app)
@@ -320,6 +327,46 @@ def route(app, method: str, path: str, query: dict, body: dict):
         return {"job": jid}
     if len(parts) == 3 and parts[0] == "library" and parts[2] in LIBRARY_ACTIONS:
         return _library_action(app, parts[1], parts[2], body)
+    if parts == ["sketchup", "install"] or parts == ["sketchup", "remove"]:
+        from .sketchup_install import install, plugin_folders, remove
+        year = int(body.get("year") or 0)
+        found = next((v for v in plugin_folders() if v["year"] == year), None)
+        if not found:
+            raise ApiError(404, "That SketchUp version wasn't found on this PC.")
+        if parts[1] == "install":
+            install(found["plugins"])
+            app.log.write("sketchup_addon", action="install", year=year)
+            return {"ok": True, "note": "Restart SketchUp; the add-on then listens for Vyru (this PC only)."}
+        remove(found["plugins"])
+        app.log.write("sketchup_addon", action="remove", year=year)
+        return {"ok": True}
+    if len(parts) == 3 and parts[0] == "designs" and parts[2] in ("edit", "undo", "render", "turntable", "styled"):
+        item = app.library.get(parts[1])
+        if not item or "design" not in item["tags"]:
+            raise ApiError(404, "That design isn't in the library any more.")
+        block, params, weight, title = {
+            "edit": ("design3d.edit", {"design": parts[1], "change": str(body.get("change", ""))}, "standard", "Edit a part"),
+            "undo": ("design3d.edit", {"design": parts[1], "undo": True}, "standard", "Undo the last change"),
+            "render": ("design3d.render", {"design": parts[1], "kind": "stills"}, "heavy", "Realistic renders"),
+            "turntable": ("design3d.render", {"design": parts[1], "kind": "turntable", "seconds": body.get("seconds", 6)},
+                          "heavy", "Turntable video"),
+            "styled": ("design3d.styled", {"design": parts[1], "style": body.get("style", "painted"),
+                                           "scene": body.get("scene", "")}, "standard", "Draw the design in a style"),
+        }[parts[2]]
+        if parts[2] == "edit" and not params["change"].strip():
+            raise ApiError(400, "Say what to change.")
+        jid = app.jobs.create(title, [{"name": title, "block": block, "params": params}], weight,
+                              project_id=body.get("project"), start_now=True)
+        app.runner.publish_job(jid)
+        return {"job": jid}
+    if parts == ["materials"]:
+        from .media import resolve_image
+        resolve_image(app, body.get("photo"))
+        jid = app.jobs.create("Material from a photo", [{"name": "Make the material", "block": "material.from_photo",
+                                                         "params": {k: body.get(k) for k in ("photo", "size", "finish", "name", "corners")}}],
+                              "standard", start_now=True)
+        app.runner.publish_job(jid)
+        return {"job": jid}
     if parts == ["timelines"]:
         from .timeline import Timeline
         t = Timeline.new(app, str(body.get("name") or "New timeline"), body.get("shape") or "landscape", body.get("project"))

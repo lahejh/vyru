@@ -1,0 +1,67 @@
+{
+  "id": "restyle_a_room_render",
+  "name": "Restyle a room render",
+  "group": "3D design",
+  "weight": "standard",
+  "description": "Redraws a render of a room or design in another style, keeping its shapes.",
+  "keywords": [
+    "restyle render",
+    "render style",
+    "room style",
+    "interior style"
+  ],
+  "needs": [
+    {
+      "key": "picture",
+      "label": "Render",
+      "kind": "image",
+      "question": "Which render?"
+    },
+    {
+      "key": "style",
+      "label": "Style",
+      "kind": "choice",
+      "question": "Which style should it be drawn in?",
+      "choices": [
+        {
+          "value": "manhwa",
+          "label": "Manhwa",
+          "picture": "styles/manhwa.webp"
+        },
+        {
+          "value": "anime",
+          "label": "Anime",
+          "picture": "styles/anime.webp"
+        },
+        {
+          "value": "realistic",
+          "label": "Realistic",
+          "picture": "styles/realistic.webp"
+        },
+        {
+          "value": "cartoon",
+          "label": "Cartoon",
+          "picture": "styles/cartoon.webp"
+        },
+        {
+          "value": "painted",
+          "label": "Painted",
+          "picture": "styles/painted.webp"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "name": "Restyle",
+      "block": "edit.restyle",
+      "params": {
+        "image": "{picture}",
+        "style": "{style}"
+      }
+    }
+  ],
+  "checks": [
+    "blur"
+  ]
+}

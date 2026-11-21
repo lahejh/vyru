@@ -1,0 +1,76 @@
+{
+  "id": "material_from_photo",
+  "name": "Material from a photo",
+  "group": "3D design",
+  "weight": "standard",
+  "description": "Turns a photo of any surface into a seamless material with its real size and finish.",
+  "keywords": [
+    "material",
+    "texture",
+    "photo to material",
+    "seamless",
+    "tile",
+    "wood",
+    "stone",
+    "fabric"
+  ],
+  "needs": [
+    {
+      "key": "photo",
+      "label": "Photo",
+      "kind": "image",
+      "question": "Which photo of the surface?"
+    },
+    {
+      "key": "size",
+      "label": "Real size",
+      "kind": "size",
+      "question": "How big is the area in the photo (for example one tile = 60 cm)?",
+      "costly": true
+    },
+    {
+      "key": "finish",
+      "label": "Finish",
+      "kind": "choice",
+      "question": "Which finish?",
+      "choices": [
+        {
+          "value": "matte",
+          "label": "Matte"
+        },
+        {
+          "value": "satin",
+          "label": "Satin"
+        },
+        {
+          "value": "honed",
+          "label": "Honed"
+        },
+        {
+          "value": "polished",
+          "label": "Polished"
+        }
+      ]
+    },
+    {
+      "key": "name",
+      "label": "Name",
+      "kind": "text",
+      "question": "A name for it (optional)?",
+      "required": false
+    }
+  ],
+  "steps": [
+    {
+      "name": "Make the material",
+      "block": "material.from_photo",
+      "params": {
+        "photo": "{photo}",
+        "size": "{size}",
+        "finish": "{finish}",
+        "name": "{name}"
+      }
+    }
+  ],
+  "checks": []
+}

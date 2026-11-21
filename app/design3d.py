@@ -1,0 +1,183 @@
+"""3D design: from your words (and confirmed sizes) to a parts spec, built in
+SketchUp through the Vyru add-on when it is connected, or in Blender otherwise.
+
+The parts spec is the single truth: parts with a shape, a size in millimetres, a
+position (their lowest, left, front corner), an optional rotation and a
+material. Gemma drafts it; Vyru checks it against the sizes you confirmed
+(the overall size always wins) before anything is built. An edit ("make the
+handle 5 mm thicker") changes only the part asked for, keeps the old spec for
+Undo, and is rebuilt and rendered before and after.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import re
+
+from .engine.watchdog import PlainError
+
+SHAPES = ("box", "cylinder", "sphere", "cone")
+SPEC_SCHEMA = {"type": "object", "properties": {
+    "kind": {"type": "string"},
+    "parts": {"type": "array", "items": {"type": "object", "properties": {
+        "name": {"type": "string"}, "shape": {"type": "string", "enum": list(SHAPES)},
+        "size_mm": {"type": "array", "items": {"type": "number"}},
+        "position_mm": {"type": "array", "items": {"type": "number"}},
+        "rotation_deg": {"type": "array", "items": {"type": "number"}},
+        "material": {"type": "string"}, "group": {"type": "string"}, "round_mm": {"type": "number"}},
+        "required": ["name", "shape", "size_mm", "position_mm"]}},
+    "materials": {"type": "array", "items": {"type": "object", "properties": {
+        "name": {"type": "string"}, "color": {"type": "array", "items": {"type": "number"}},
+        "finish": {"type": "string"}, "metal": {"type": "boolean"}}, "required": ["name", "color"]}}},
+    "required": ["kind", "parts"]}
+
+EDIT_SCHEMA = {"type": "object", "properties": {
+    "part": {"type": "string"}, "change": {"type": "string", "enum": ["size", "move", "material", "rotate", "remove", "add"]},
+    "size_mm": {"type": "array", "items": {"type": "number"}}, "position_mm": {"type": "array", "items": {"type": "number"}},
+    "rotation_deg": {"type": "array", "items": {"type": "number"}}, "material": {"type": "string"},
+    "new_part": {"type": "object"}}, "required": ["part", "change"]}
+
+
+def spec_messages(what: str, sizes: dict, notes: str = "", materials: list[str] | None = None) -> list[dict]:
+    return [
+        {"role": "system", "content": (
+            "You design physical objects as simple solid parts for a 3D program. Use millimetres. Each part is a "
+            "box, cylinder, sphere or cone with size_mm [width along x, depth along y, height along z] and "
+            "position_mm [x, y, z] of its lowest, left, front corner; the object stands on z = 0. The whole object "
+            "must fit exactly inside the overall size given. Give every part a clear name (for example 'left front "
+            "leg', 'top', 'handle'), a material name and, for parts that belong together, a group. Use as few "
+            "parts as make the design recognisable. List each material once with an RGB colour (0..1) and a "
+            "finish (matte, satin, honed or polished). Answer in JSON only.")},
+        {"role": "user", "content": json.dumps({"design": what, "overall_size_mm": sizes, "notes": notes,
+                                                "materials_wanted": materials or []})},
+    ]
+
+
+def to_mm(value) -> float:
+    """'75 cm' -> 750.0 (sizes reach here confirmed with their unit)."""
+    from .clients.sketchup import UNIT_MM
+    m = re.match(r"\s*([\d.,]+)\s*(mm|cm|m|in|ft)?\s*$", str(value))
+    if not m:
+        raise PlainError(f"'{value}' isn't a size Vyru can read.", "bad_size")
+    return round(float(m.group(1).replace(",", ".")) * UNIT_MM[m.group(2) or "mm"], 3)
+
+
+def overall(spec: dict) -> list[float]:
+    xs = [p["position_mm"][0] + p["size_mm"][0] for p in spec["parts"]] + [p["position_mm"][0] for p in spec["parts"]]
+    ys = [p["position_mm"][1] + p["size_mm"][1] for p in spec["parts"]] + [p["position_mm"][1] for p in spec["parts"]]
+    zs = [p["position_mm"][2] + p["size_mm"][2] for p in spec["parts"]] + [p["position_mm"][2] for p in spec["parts"]]
+    return [round(max(xs) - min(xs), 1), round(max(ys) - min(ys), 1), round(max(zs) - min(zs), 1)]
+
+
+def clean_spec(raw: dict, sizes_mm: dict | None) -> dict:
+    """Keep only usable parts, make names unique, move the object to the origin and scale it so its overall
+    size is exactly what you confirmed (Gemma's numbers never override yours)."""
+    parts, seen = [], set()
+    for p in raw.get("parts") or []:
+        try:
+            size = [abs(float(v)) for v in p["size_mm"]][:3]
+            pos = [float(v) for v in (p.get("position_mm") or [0, 0, 0])][:3]
+        except (KeyError, TypeError, ValueError):
+            continue
+        if len(size) < 3 or min(size) <= 0 or len(pos) < 3:
+            continue
+        name = re.sub(r"\s+", " ", str(p.get("name") or "part")).strip()[:60] or "part"
+        base, k = name, 2
+        while name.lower() in seen:
+            name, k = f"{base} {k}", k + 1
+        seen.add(name.lower())
+        part = {"name": name, "shape": p.get("shape") if p.get("shape") in SHAPES else "box", "size_mm": size,
+                "position_mm": pos, "material": str(p.get("material") or "default")[:40]}
+        if p.get("rotation_deg"):
+            part["rotation_deg"] = [float(v) for v in p["rotation_deg"]][:3]
+        if p.get("group"):
+            part["group"] = str(p["group"])[:40]
+        if p.get("round_mm"):
+            part["round_mm"] = max(0.0, min(float(p["round_mm"]), min(size) / 2))
+        parts.append(part)
+    if not parts:
+        raise PlainError("Gemma couldn't turn that into parts. Describe the design a little more.", "no_parts")
+    mats = []
+    for m in raw.get("materials") or []:
+        if isinstance(m, dict) and m.get("name"):
+            col = [max(0.0, min(float(c), 1.0)) for c in (m.get("color") or [0.8, 0.8, 0.8])][:3]
+            mats.append({"name": str(m["name"])[:40], "color": col + [0.8] * (3 - len(col)),
+                         "finish": m.get("finish") if m.get("finish") in ("matte", "satin", "honed", "polished") else "satin",
+                         "metal": bool(m.get("metal"))})
+    spec = {"kind": str(raw.get("kind") or "design")[:60], "parts": parts, "materials": mats}
+    mins = [min(p["position_mm"][i] for p in parts) for i in range(3)]
+    for p in parts:
+        p["position_mm"] = [round(p["position_mm"][i] - mins[i], 2) for i in range(3)]
+    if sizes_mm:
+        target = [sizes_mm.get("width"), sizes_mm.get("depth"), sizes_mm.get("height")]
+        now = overall(spec)
+        for i, t in enumerate(target):
+            if t and now[i] and abs(now[i] - t) > 0.5:
+                f = t / now[i]
+                for p in parts:
+                    p["size_mm"][i] = round(p["size_mm"][i] * f, 2)
+                    p["position_mm"][i] = round(p["position_mm"][i] * f, 2)
+    return spec
+
+
+def apply_edit(spec: dict, edit: dict) -> tuple[dict, str]:
+    """One change to one part. Returns (new spec, plain description of what changed)."""
+    new = copy.deepcopy(spec)
+    names = {p["name"].lower(): p for p in new["parts"]}
+    target = names.get(str(edit.get("part", "")).lower())
+    if target is None:   # a close name: "handle" for "door handle"
+        hits = [p for n, p in names.items() if str(edit.get("part", "")).lower() in n]
+        target = hits[0] if len(hits) == 1 else None
+    change = edit.get("change")
+    if change == "add":
+        p = edit.get("new_part") or {}
+        added = clean_spec({"parts": [p]}, None)["parts"][0]
+        added["position_mm"] = [float(v) for v in (p.get("position_mm") or [0, 0, 0])][:3]
+        new["parts"].append(added)
+        return new, f"Added {added['name']}."
+    if target is None:
+        raise PlainError(f"There's no part called '{edit.get('part')}'. Parts: "
+                         + ", ".join(p["name"] for p in spec["parts"]), "no_part")
+    if change == "size":
+        size = [abs(float(v)) for v in (edit.get("size_mm") or [])][:3]
+        if len(size) != 3 or min(size) <= 0:
+            raise PlainError("That size can't be used.", "bad_size")
+        old = target["size_mm"]
+        # grow around the part's centre, so a thicker handle stays where it was
+        target["position_mm"] = [round(target["position_mm"][i] - (size[i] - old[i]) / 2, 2) for i in range(3)]
+        target["size_mm"] = size
+        return new, f"{target['name']}: {' × '.join(f'{v:g}' for v in old)} mm → {' × '.join(f'{v:g}' for v in size)} mm."
+    if change == "move":
+        target["position_mm"] = [float(v) for v in edit.get("position_mm") or target["position_mm"]][:3]
+        return new, f"Moved {target['name']}."
+    if change == "rotate":
+        target["rotation_deg"] = [float(v) for v in edit.get("rotation_deg") or [0, 0, 0]][:3]
+        return new, f"Turned {target['name']}."
+    if change == "material":
+        target["material"] = str(edit.get("material") or target["material"])[:40]
+        if target["material"] not in {m["name"] for m in new.get("materials", [])}:
+            new.setdefault("materials", []).append({"name": target["material"], "color": [0.8, 0.8, 0.8], "finish": "satin"})
+        return new, f"{target['name']} is now {target['material']}."
+    if change == "remove":
+        new["parts"] = [p for p in new["parts"] if p is not target]
+        return new, f"Removed {target['name']}."
+    raise PlainError("Vyru couldn't tell what to change.", "bad_edit")
+
+
+def edit_messages(spec: dict, instruction: str) -> list[dict]:
+    return [
+        {"role": "system", "content": (
+            "You change one part of a 3D design. Given the parts (sizes in mm: width, depth, height; positions of "
+            "their lowest left front corner) and an instruction, answer which part changes and how: change is size "
+            "(give the part's full new size_mm), move (new position_mm), rotate, material (a material name), "
+            "remove, or add (new_part with name, shape, size_mm, position_mm, material). Change nothing else. "
+            "'5 mm thicker' adds 5 mm to the part's smallest side. Answer in JSON only.")},
+        {"role": "user", "content": json.dumps({"parts": [{k: p[k] for k in ("name", "shape", "size_mm", "position_mm",
+                                                                              "material")} for p in spec["parts"]],
+                                                "instruction": instruction})},
+    ]
+
+
+def parts_table(spec: dict) -> list[dict]:
+    return [{"name": p["name"], "shape": p["shape"], "size_mm": p["size_mm"], "material": p["material"],
+             "group": p.get("group", "")} for p in spec["parts"]]

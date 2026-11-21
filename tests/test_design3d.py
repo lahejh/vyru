@@ -1,0 +1,161 @@
+"""3D design and materials — made-up designs only, with stand-ins for Gemma, Blender and SketchUp."""
+import io
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+from app import design3d as d3
+from app import materials as mt
+from app.standins import FakeSketchUp
+from tests.helpers import AppTestCase
+
+SIDE_TABLE = {"kind": "side table", "parts": [
+    {"name": "top", "shape": "box", "size_mm": [500, 400, 30], "position_mm": [0, 0, 520], "material": "oak"},
+    {"name": "left leg", "shape": "box", "size_mm": [40, 40, 520], "position_mm": [0, 0, 0], "material": "oak"},
+    {"name": "right leg", "shape": "box", "size_mm": [40, 40, 520], "position_mm": [460, 360, 0], "material": "oak"},
+    {"name": "drawer handle", "shape": "cylinder", "size_mm": [60, 10, 10], "position_mm": [220, -10, 480], "material": "brass"}],
+    "materials": [{"name": "oak", "color": [0.6, 0.45, 0.3], "finish": "satin"},
+                  {"name": "brass", "color": [0.8, 0.65, 0.3], "finish": "polished", "metal": True}]}
+
+
+def gemma_3d(body):
+    text = json.dumps(body.get("messages") or "")
+    if "You change one part of a 3D design" in text:
+        return json.dumps({"part": "drawer handle", "change": "size", "size_mm": [60, 15, 15]})
+    return json.dumps(SIDE_TABLE)
+
+
+class SpecTests(AppTestCase):
+    def test_overall_size_always_wins(self):
+        """Gemma's numbers are scaled so the design is exactly the size you confirmed"""
+        spec = d3.clean_spec(SIDE_TABLE, {"width": 600, "depth": 400, "height": 550})
+        self.assertEqual(d3.overall(spec), [600.0, 400.0, 550.0])
+
+    def test_edit_changes_only_one_part(self):
+        """'5 mm thicker' changes that part only, growing around its centre"""
+        spec = d3.clean_spec(SIDE_TABLE, None)
+        new, what = d3.apply_edit(spec, {"part": "handle", "change": "size", "size_mm": [60, 15, 15]})
+        changed = [p["name"] for p, q in zip(spec["parts"], new["parts"]) if p != q]
+        self.assertEqual(changed, ["drawer handle"])
+        self.assertIn("60 × 10 × 10 mm → 60 × 15 × 15 mm", what)
+
+    def test_unknown_part_is_named(self):
+        """Asking about a part that isn't there lists the parts that are"""
+        from app.engine.watchdog import PlainError
+        with self.assertRaises(PlainError) as e:
+            d3.apply_edit(d3.clean_spec(SIDE_TABLE, None), {"part": "lid", "change": "remove"})
+        self.assertIn("top", e.exception.plain)
+
+    def test_sizes_need_units(self):
+        """Sizes are read with their units"""
+        self.assertEqual(d3.to_mm("75 cm"), 750.0)
+        self.assertEqual(d3.to_mm("1,2 m"), 1200.0)
+
+
+class DesignBlockTests(AppTestCase):
+    ollama_responder = staticmethod(gemma_3d)
+
+    def setUp(self):
+        super().setUp()
+        self.app.blender_command = [sys.executable, str(Path(__file__).resolve().parents[1] / "app" / "standins" / "blender.py")]
+        self.su = FakeSketchUp("21.0")
+        self.app.settings.set("sketchup_port", self.su.port)
+
+    def tearDown(self):
+        self.su.close()
+        super().tearDown()
+
+    def run_job(self, block, params, weight="standard"):
+        jid = self.app.jobs.create("made-up 3D", [{"name": "s", "block": block, "params": {**params, "poll": 0.02}}], weight,
+                                   start_now=True)
+        self.app.runner.run_next()
+        job = self.app.jobs.get(jid)
+        self.assertEqual(job["state"], "done", job["error_plain"])
+        return job["steps"][0]["result"]
+
+    def test_build_edit_undo(self):
+        """Built from confirmed sizes in SketchUp and Blender; one part edited with before/after; undo restores it"""
+        res = self.run_job("design3d.build", {"what": "a made-up side table", "width": "60 cm", "depth": "40 cm",
+                                              "height": "55 cm"})
+        did = res["design"]
+        self.assertEqual(res["overall_mm"], [600.0, 400.0, 550.0])
+        self.assertEqual(sorted(self.su.parts), ["drawer handle", "left leg", "right leg", "top"])
+        item = self.app.library.get(did)
+        self.assertEqual(item["data"]["built_in"], "SketchUp and Blender")
+        self.assertTrue(item["files"]["guide"])   # depth and outline for drawing it in a style
+        old = next(p for p in item["data"]["spec"]["parts"] if p["name"] == "drawer handle")["size_mm"]
+        res = self.run_job("design3d.edit", {"design": did, "change": "make the handle 5 mm thicker"})
+        self.assertIn("drawer handle", res["change"])
+        self.assertTrue(Path(res["before"]).is_file())
+        item = self.app.library.get(did)
+        handle = next(p for p in item["data"]["spec"]["parts"] if p["name"] == "drawer handle")
+        self.assertEqual(handle["size_mm"][1:], [15.0, 15.0])
+        self.assertEqual(self.su.parts["drawer handle"]["size_mm"][1:], [15.0, 15.0])
+        self.run_job("design3d.edit", {"design": did, "undo": True})
+        handle = next(p for p in self.app.library.get(did)["data"]["spec"]["parts"] if p["name"] == "drawer handle")
+        self.assertEqual(handle["size_mm"], old)
+
+    def test_no_sizes_no_build(self):
+        """Nothing is built until the sizes are confirmed"""
+        jid = self.app.jobs.create("made-up", [{"name": "s", "block": "design3d.build", "params": {"what": "a made-up shelf"}}],
+                                   "standard", start_now=True)
+        self.app.runner.run_next()
+        job = self.app.jobs.get(jid)
+        self.assertEqual(job["state"], "failed")
+        self.assertIn("Confirm the width", job["error_plain"])
+
+    def test_turntable_and_styled(self):
+        """A turntable video from Blender's frames, and the design drawn in a style from its render"""
+        did = self.run_job("design3d.build", {"what": "a made-up stool", "width": "40 cm", "depth": "40 cm", "height": "45 cm"})["design"]
+        res = self.run_job("design3d.render", {"design": did, "kind": "turntable", "seconds": 2}, "heavy")
+        self.assertTrue(res["files"][0].endswith(".mp4"))
+        res = self.run_job("design3d.styled", {"design": did, "style": "painted"})
+        graph = list(self.comfy.prompts.values())[-1]
+        enc = next(n for n in graph.values() if n["class_type"] == "TextEncodeMOSSImageEdit")
+        self.assertIn("Keep exactly the same object", enc["inputs"]["prompt"])
+
+    def test_blender_failure_is_plain(self):
+        """A failure inside Blender comes back in plain words"""
+        broken = {"kind": "x", "parts": [{"name": "BREAK", "shape": "box", "size_mm": [10, 10, 10], "position_mm": [0, 0, 0]}]}
+        self.ollama.responder = lambda body: json.dumps(broken)
+        jid = self.app.jobs.create("made-up", [{"name": "s", "block": "design3d.build", "params": {
+            "what": "made-up", "width": "1 cm", "depth": "1 cm", "height": "1 cm"}}], "standard", start_now=True)
+        self.app.runner.run_next()
+        self.assertIn("Blender couldn't", self.app.jobs.get(jid)["error_plain"])
+
+
+class MaterialTests(AppTestCase):
+    def photo(self) -> Path:
+        rng = np.random.default_rng(7)
+        base = (rng.random((600, 800, 3)) * 60 + 120).astype(np.uint8)   # a made-up speckled surface
+        ramp = np.linspace(0.6, 1.2, 800)[None, :, None]                   # with a lamp's falloff across it
+        Image.fromarray(np.clip(base * ramp, 0, 255).astype(np.uint8)).save(self.root / "surface.png")
+        return self.root / "surface.png"
+
+    def test_photo_becomes_a_seamless_material(self):
+        """Lighting evened out, edges that tile, normal and roughness maps, real size and finish kept"""
+        jid = self.app.jobs.create("made-up material", [{"name": "s", "block": "material.from_photo", "params": {
+            "photo": str(self.photo()), "size": "60 cm", "finish": "honed", "name": "Made-up stone"}}], "standard",
+            start_now=True)
+        self.app.runner.run_next()
+        job = self.app.jobs.get(jid)
+        self.assertEqual(job["state"], "done", job["error_plain"])
+        res = job["steps"][0]["result"]
+        before, after = res["seams"]
+        self.assertLess(after, before / 2)
+        item = self.app.library.get(res["material"])
+        self.assertEqual((item["data"]["size_mm"], item["data"]["finish"]), (600.0, "honed"))
+        for role in ("albedo", "normal", "roughness", "image", "source"):
+            self.assertTrue(Path(item["files"][role][0]).is_file(), role)
+        albedo = np.asarray(Image.open(item["files"]["albedo"][0]).convert("L"), dtype=np.float32)
+        left, right = albedo[:, :200].mean(), albedo[:, -200:].mean()
+        self.assertLess(abs(left - right), 12)   # the lamp's falloff is gone
+
+    def test_straighten_with_corners(self):
+        """Four corners give a square-on picture of the given shape"""
+        img = np.zeros((400, 400, 3), np.uint8)
+        out = mt.straighten(img, [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]], aspect=2.0, side=512)
+        self.assertEqual(out.shape[:2], (256, 512))

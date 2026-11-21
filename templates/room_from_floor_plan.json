@@ -1,0 +1,63 @@
+{
+  "id": "room_from_floor_plan",
+  "name": "Room from a floor plan",
+  "group": "3D design",
+  "weight": "standard",
+  "description": "Builds a room in 3D from a floor plan picture you add (just one way to start a design); sizes are confirmed first.",
+  "keywords": [
+    "room",
+    "floor plan",
+    "interior",
+    "layout",
+    "apartment"
+  ],
+  "needs": [
+    {
+      "key": "plan",
+      "label": "Floor plan",
+      "kind": "image",
+      "question": "Which floor plan picture?"
+    },
+    {
+      "key": "what",
+      "label": "What to build",
+      "kind": "text",
+      "question": "Which room, and what should be in it?"
+    },
+    {
+      "key": "width",
+      "label": "Width",
+      "kind": "size",
+      "question": "How wide is the room?",
+      "costly": true
+    },
+    {
+      "key": "depth",
+      "label": "Depth",
+      "kind": "size",
+      "question": "How deep is the room?",
+      "costly": true
+    },
+    {
+      "key": "height",
+      "label": "Ceiling height",
+      "kind": "size",
+      "question": "How high is the ceiling?",
+      "costly": true
+    }
+  ],
+  "steps": [
+    {
+      "name": "Build the room",
+      "block": "design3d.build",
+      "params": {
+        "what": "{what}",
+        "image": "{plan}",
+        "width": "{width}",
+        "depth": "{depth}",
+        "height": "{height}"
+      }
+    }
+  ],
+  "checks": []
+}

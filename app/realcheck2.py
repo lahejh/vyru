@@ -18,7 +18,7 @@ from pathlib import Path
 from .core import VyruApp
 from .realcheck import TempLog
 
-ALL_PARTS = ("characters", "edits", "video", "audio", "timeline", "design3d", "materials", "models")
+ALL_PARTS = ("characters", "edits", "video", "audio", "timeline", "materials", "design3d", "models")
 
 MADE_UP_CHARACTER = ("a made-up courier in her late twenties named Rhea Voss: short silver bob haircut, dark brown "
                      "skin, a thin scar through her left eyebrow, wearing a mustard-yellow raincoat over a grey hoodie")
@@ -184,6 +184,11 @@ def check_audio(c: Check) -> None:
     info = media.probe(c.app, Path(first)) if first else {}
     c.record("Chatterbox speaks a made-up line (default voice)", job["state"] == "done" and info.get("audio"),
              f"{secs} s; {round(info.get('duration', 0), 1)} s of speech")
+    job, res, secs = c.job("Real check: sound effect", "audio.effects",
+                           {"description": "a made-up wooden door creaking open slowly", "seconds": 3})
+    c.record("Stable Audio 3 small makes a sound effect", job["state"] == "done", f"{secs} s")
+    c.keep("sound-effect", res.get("files"))
+    c.made["effect"] = (res.get("files") or [None])[0]
     if not first:
         return
     c.keep("voice-default", [first])
@@ -206,11 +211,6 @@ def check_audio(c: Check) -> None:
              f"{secs} s; {res.get('segments')} lines; language {res.get('language')}; "
              f"heard 'harbour': {'harbour' in text.lower()}")
     c.keep("subtitles", [srt] if srt else [])
-    job, res, secs = c.job("Real check: sound effect", "audio.effects",
-                           {"description": "a made-up wooden door creaking open slowly", "seconds": 3})
-    c.record("Stable Audio 3 small makes a sound effect", job["state"] == "done", f"{secs} s")
-    c.keep("sound-effect", res.get("files"))
-    c.made["effect"] = (res.get("files") or [None])[0]
     c.made["speech"] = first
 
 
@@ -249,8 +249,54 @@ def check_timeline(c: Check) -> None:
         c.keep("timeline-frames", media.sample_frames(c.app, Path(out), c.out / "frames-timeline", 4))
 
 
+def check_materials(c: Check) -> None:
+    job, res, _ = c.job("Real check: photo of a surface", "image.draw",
+                        {"prompt": "close-up top-down photo of a made-up weathered oak plank surface, flat, even daylight, "
+                                   "no objects", "style": "realistic", "checks": [], "people": 0})
+    photo = (res.get("files") or [None])[0]
+    if not photo:
+        c.record("A made-up surface photo", False)
+        return
+    job, res, secs = c.job("Real check: material from the photo", "material.from_photo",
+                           {"photo": photo, "size": "60 cm", "finish": "satin", "name": "Real check oak"})
+    seams = res.get("seams") or [0, 0]
+    c.record("Material from a photo (straightened, light evened, seamless, maps)", job["state"] == "done" and seams[1] < seams[0],
+             f"{secs} s; seam difference {seams[0]} → {seams[1]}")
+    if res.get("material"):
+        c.app.library.retag(res["material"], add=["realcheck"])
+        item = c.app.library.get(res["material"])
+        c.keep("material", [photo] + [item["files"][r][0] for r in ("albedo", "normal", "roughness", "image")])
+        c.made["material"] = res["material"]
+
+
+def check_design3d(c: Check) -> None:
+    params = {"what": "a made-up bedside table with one drawer and a round brass knob on the drawer front",
+              "width": "45 cm", "depth": "35 cm", "height": "55 cm"}
+    if c.made.get("material"):
+        params["material"] = c.made["material"]
+    job, res, secs = c.job("Real check: build a design", "design3d.build", params)
+    did = res.get("design")
+    c.record("Design built from confirmed sizes (Gemma's parts, Blender in the background)", job["state"] == "done" and bool(did),
+             f"{secs} s; {len(res.get('parts') or [])} parts; overall {res.get('overall_mm')} mm")
+    if not did:
+        return
+    c.app.library.retag(did, add=["realcheck"])
+    item = c.app.library.get(did)
+    c.note("Parts", json.dumps(res.get("parts"), ensure_ascii=False)[:600])
+    c.keep("design-views", item["files"].get("view", []) + item["files"].get("guide", []))
+    job, res, secs = c.job("Real check: edit one part", "design3d.edit", {"design": did, "change": "make the knob 10 mm wider"})
+    c.record("One part changed, rebuilt and rendered (before and after)", job["state"] == "done", f"{secs} s; {res.get('change')}")
+    c.keep("design-after-edit", res.get("files"))
+    job, res, secs = c.job("Real check: draw the design in a style", "design3d.styled", {"design": did, "style": "painted"})
+    c.record("Design drawn in a style from its render", job["state"] == "done", f"{secs} s")
+    c.keep("design-styled", res.get("files"))
+    job, res, secs = c.job("Real check: turntable", "design3d.render", {"design": did, "kind": "turntable", "seconds": 3}, "heavy")
+    c.record("Turntable video rendered in Blender", job["state"] == "done", f"{secs} s for 3 s")
+    c.keep("design-turntable", res.get("files"))
+
+
 CHECKS = {"characters": check_characters, "edits": check_edits, "video": check_video, "audio": check_audio,
-          "timeline": check_timeline}
+          "timeline": check_timeline, "materials": check_materials, "design3d": check_design3d}
 
 
 def run(parts=ALL_PARTS, app: VyruApp | None = None, say=print) -> int:

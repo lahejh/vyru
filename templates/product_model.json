@@ -1,0 +1,68 @@
+{
+  "id": "product_model",
+  "name": "Product model",
+  "group": "3D design",
+  "weight": "standard",
+  "description": "Builds any product as a 3D model: cups, lamps, boxes, signs, jewellery. Sizes are confirmed first.",
+  "keywords": [
+    "product",
+    "product model",
+    "3d model",
+    "cup",
+    "lamp",
+    "sign",
+    "jewellery",
+    "prop"
+  ],
+  "needs": [
+    {
+      "key": "what",
+      "label": "The product",
+      "kind": "text",
+      "question": "What should be designed?"
+    },
+    {
+      "key": "width",
+      "label": "Width",
+      "kind": "size",
+      "question": "How wide?",
+      "costly": true
+    },
+    {
+      "key": "depth",
+      "label": "Depth",
+      "kind": "size",
+      "question": "How deep?",
+      "costly": true
+    },
+    {
+      "key": "height",
+      "label": "Height",
+      "kind": "size",
+      "question": "How tall?",
+      "costly": true
+    },
+    {
+      "key": "material",
+      "label": "Material",
+      "kind": "item",
+      "question": "Which material from the library (optional)?",
+      "required": false,
+      "item_kind": "material"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Build it",
+      "block": "design3d.build",
+      "params": {
+        "what": "{what}",
+        "width": "{width}",
+        "depth": "{depth}",
+        "height": "{height}",
+        "material": "{material}"
+      }
+    }
+  ],
+  "checks": []
+}

@@ -11,7 +11,7 @@ from app.standins import sample_video, sample_wav
 from tests import story_gemma
 from tests.helpers import AppTestCase
 
-NO_GPU_STANDIN = {"furniture_piece"}   # built and tested with the 3D design part
+NO_GPU_STANDIN: set = set()
 
 
 def made_up_gemma(body):
@@ -26,6 +26,9 @@ def made_up_gemma(body):
     if props == {"shots"}:
         return json.dumps({"shots": [{"start": "new", "scene": "a made-up kite", "motion": "it flies", "seconds": 4},
                                      {"start": "continue", "motion": "it loops", "seconds": 4}]})
+    if props == {"kind", "parts", "materials"} or "You design physical objects" in text:
+        from tests.test_design3d import SIDE_TABLE
+        return json.dumps(SIDE_TABLE)
     return story_gemma.scripted_writer(body)
 
 
@@ -44,6 +47,7 @@ class EveryTemplateTests(AppTestCase):
         super().setUp()
         self.comfy.image_bytes = png()
         self.app.audio_command = [sys.executable, str(Path(__file__).resolve().parents[1] / "app" / "standins" / "audio_worker.py")]
+        self.app.blender_command = [sys.executable, str(Path(__file__).resolve().parents[1] / "app" / "standins" / "blender.py")]
         self.pid = self.app.create_project("Made-up harbour")
         store = self.app.story(self.pid)
         store.update_story({"premise": "A made-up girl finds a made-up lantern.", "lengths": {"chapter_words": "300-400",
@@ -70,6 +74,8 @@ class EveryTemplateTests(AppTestCase):
         sample.write_bytes(sample_wav(10.0, 24000))
         self.voice = self.app.library.add("voice", "Made-up narrator", data={"language": "en"})
         self.app.library.set_files(self.voice, "sample", [str(sample)])
+        from tests.test_design3d import SIDE_TABLE
+        self.design = self.app.library.add("place", "made-up table", data={"spec": SIDE_TABLE}, tags=["design"])
         self.novel = self.root / "novel.txt"
         self.novel.write_text("Chapter 1\n\n" + "Made-up Mira found a made-up lantern. " * 80 + "\n\nChapter 2\n\n"
                               + "Made-up Mira carried it home. " * 80, encoding="utf-8")
@@ -86,7 +92,8 @@ class EveryTemplateTests(AppTestCase):
         if kind == "image":
             return str(self.picture)
         if kind == "item":
-            return {"character": self.character, "voice": self.voice}.get(need.item_kind, self.video)
+            return {"character": self.character, "voice": self.voice, "place": self.design,
+                    "material": ""}.get(need.item_kind, self.video)
         if kind == "file":
             return str(self.novel)
         if kind == "size":

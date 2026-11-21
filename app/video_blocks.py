@@ -52,19 +52,35 @@ def _anchor_refs(ctx, params, first: Path) -> tuple[list[dict], list[str]]:
     return [{"name": "the person", "references": [str(anchor_path)]}], [str(anchor_path)]
 
 
-def check_clip(ctx, clip: Path, refs: list[dict], style: str | None) -> dict:
-    """Frames over the clip against the reference: the clip passes when most frames match."""
+def _people_in(ctx, picture: Path, style: str | None) -> int | None:
+    from .checks import Request
+    r = ctx.app.check(str(picture), Request(subject="", style=style, people=0, checks=["count"]))
+    found = next((x for x in r["results"] if x["check"] == "count" and x.get("ok") is not None), None)
+    return (found.get("score") or {}).get("people") if found else None
+
+
+def check_clip(ctx, clip: Path, refs: list[dict], style: str | None, start: Path | None = None) -> dict:
+    """Frames over the clip against the reference: faces must match it, and nobody new may appear who
+    isn't in the starting picture. The clip passes when most frames are fine."""
     from .checks import Request
     work = ctx.app.paths.cache / "frames" / clip.stem
     frames = media.sample_frames(ctx.app, clip, work, n=5)
-    req = Request(subject="", style=style, characters=refs, checks=["character_match", "blur"])
+    people = _people_in(ctx, start, style) if start else None
+    req = Request(subject="", style=style, characters=refs, people=people,
+                  checks=["character_match", "blur"] + (["count"] if people is not None else []))
     reports = [ctx.app.check(str(f), req) for f in frames]
-    judged = [r for r in reports if any(x["check"] == "character_match" and x["ok"] is not None for x in r["results"])]
+    judged = [r for r in reports if any(x["check"] in ("character_match", "count") and x["ok"] is not None
+                                        for x in r["results"])]
     bad = [r for r in judged if not r["ok"]]
     ok = not judged or len(bad) * 2 < len(judged)
     scores = [x.get("score") for r in judged for x in r["results"] if x["check"] == "character_match"]
+    extra = sum(1 for r in reports for x in r["results"] if x["check"] == "count" and x["ok"] is False)
+    why = []
+    if not ok:
+        why.append(f"Faces drift from the reference, or someone appears who isn't in the picture, in {len(bad)} of "
+                   f"{len(judged)} checked frames" + (f" ({extra} with extra people)" if extra else ""))
     return {"ok": ok, "frames": len(frames), "judged": len(judged), "drifting": len(bad), "scores": scores,
-            "why": [] if ok else [f"Faces drift from the reference in {len(bad)} of {len(judged)} checked frames"]}
+            "extra_people_frames": extra, "why": why}
 
 
 def _animate(ctx, params, first: Path, prompt: str, last: Path | None = None) -> tuple[Path, dict, dict | None]:
@@ -83,7 +99,7 @@ def _animate(ctx, params, first: Path, prompt: str, last: Path | None = None) ->
         clip = next((Path(f) for f in got if Path(f).suffix.lower() in media.VIDEO_EXT), None)
         if not clip:
             raise PlainError("ComfyUI finished without a video file.", "no_video")
-        report = check_clip(ctx, clip, refs, params.get("style")) if params.get("checks") != [] else None
+        report = check_clip(ctx, clip, refs, params.get("style"), first) if params.get("checks") != [] else None
         tries.append((clip, recipe, report))
         ctx.app.log.write("video_check", job=ctx.job["id"], attempt=attempt + 1,
                           ok=(report or {}).get("ok", True), drifting=(report or {}).get("drifting", 0))
@@ -114,12 +130,14 @@ def _keep_clip(ctx, clip: Path, recipe: dict, report: dict | None, name: str, pa
     return iid
 
 
-def motion_prompt(motion: str, camera: str = "") -> str:
+def motion_prompt(motion: str, camera: str = "", people: bool = False) -> str:
     m = motion.strip().rstrip(".")
     words = {"zoom_in": "The camera slowly pushes in.", "zoom_out": "The camera slowly pulls back.",
              "pan_left": "The camera pans slowly to the left.", "pan_right": "The camera pans slowly to the right.",
              "orbit": "The camera slowly orbits around the subject.", "still": "The camera stays still."}
-    return (f"{m}. " if m else "") + words.get(camera, "") + " Natural, smooth movement; faces stay the same throughout."
+    keep = (" Natural, smooth movement; everyone keeps the same face, hair and clothes throughout." if people else
+            " Natural, smooth movement in the same style as the picture. No people appear.")
+    return (f"{m}. " if m else "") + words.get(camera, "") + keep
 
 
 @register("video.animate", "Animate", "Video", "heavy", "comfyui",
@@ -131,7 +149,8 @@ def _video_animate(ctx, params):
         (f for f in reversed(ctx.earlier_files()) if Path(f).suffix.lower() in media.IMAGE_EXT), None)
     first = media.resolve_image(ctx.app, src)
     last = media.resolve_image(ctx.app, params["last_image"]) if params.get("last_image") else None
-    prompt = motion_prompt(str(params.get("motion") or ""), params.get("camera", ""))
+    people = bool(params.get("characters")) or bool(_people_in(ctx, first, params.get("style")))
+    prompt = motion_prompt(str(params.get("motion") or ""), params.get("camera", ""), people)
     clip, recipe, report = _animate(ctx, params, first, prompt, last)
     iid = _keep_clip(ctx, clip, recipe, report, "Clip: " + (str(params.get("motion") or "animated still"))[:60], params)
     ctx.progress(1.0)
@@ -166,7 +185,8 @@ def _video_extend(ctx, params):
     _, anchors = _anchor_refs(ctx, {**params, "anchor": params.get("anchor")}, end)
     if params.get("anchor") or params.get("characters"):
         end = reanchor(ctx, end, anchors, params.get("style"), params.get("poll", 1.0))
-    prompt = motion_prompt(str(params.get("motion") or "The scene carries on naturally"), params.get("camera", ""))
+    people = bool(params.get("characters")) or bool(_people_in(ctx, end, params.get("style")))
+    prompt = motion_prompt(str(params.get("motion") or "The scene carries on naturally"), params.get("camera", ""), people)
     clip, recipe, report = _animate(ctx, params, end, prompt)
     recipe["carried_on_from"] = str(prev)
     files = [str(clip)]

@@ -564,7 +564,22 @@ async function systemScreen(c) {
     h("p", { class: "muted small" }, "Looks at the Pythons, packages, ffmpeg and driver already on this PC. It only reads; nothing is installed or changed."),
     h("pre", { class: "log" }, "Not checked yet."));
   const settings = h("section", { class: "card" }, h("h3", {}, "Settings"));
-  c.append(services, installed, check, settings);
+  const sketch = h("section", { class: "card" }, h("h3", {}, "SketchUp add-on"), h("p", { class: "muted small" }, "Looking for SketchUp…"));
+  const models = h("section", { class: "card", id: "models-card" }, h("h3", {}, "Models and updates"), h("p", { class: "muted small" }, "Loading…"));
+  const cleanup = h("section", { class: "card", id: "cleanup-card" }, h("h3", {}, "Cleanup and storage"), h("p", { class: "muted small" }, "Loading…"));
+  c.append(services, models, cleanup, sketch, installed, check, settings);
+  if (typeof modelsCard === "function") modelsCard(models);
+  if (typeof cleanupCard === "function") cleanupCard(cleanup);
+  api("sketchup").then((su) => {
+    const row = (v) => h("li", {}, h("span", { class: "led " + (v.installed ? "good" : "") }), h("div", { class: "grow" }, `SketchUp ${v.year}`,
+      h("div", { class: "muted small" }, v.installed ? "Add-on installed" : "Add-on not installed")),
+      h("button", { class: "btn" + (v.installed ? " ghost" : ""), onclick: async () => { const r = await api(`sketchup/${v.installed ? "remove" : "install"}`, { year: v.year });
+        toast(r.note || "Done."); show("system"); } }, v.installed ? "Remove" : "Install the add-on"));
+    sketch.replaceChildren(h("h3", {}, "SketchUp add-on"),
+      h("p", { class: "muted small" }, "The small Vyru add-on lets Vyru build and edit designs in SketchUp. It only listens on this PC. Installing it copies two files into that SketchUp's Plugins folder; restart SketchUp afterwards."),
+      su.connected ? h("p", { class: "good small" }, `Connected to SketchUp ${su.hello.sketchup}.`) : null,
+      su.versions.length ? h("ul", { class: "list" }, su.versions.map(row)) : h("p", { class: "muted" }, "No SketchUp found on this PC. Designs are built in Blender."));
+  }).catch(() => sketch.replaceChildren(h("h3", {}, "SketchUp add-on"), h("p", { class: "muted" }, "Couldn't look for SketchUp.")));
   api("services").then((s) => services.replaceChildren(h("h3", {}, "Connections"), h("ul", { class: "list" },
     Object.entries(s).map(([k, up]) => h("li", {}, h("span", { class: "led " + (up ? "good" : "bad") }), h("span", { class: "grow" }, k === "comfyui" ? "ComfyUI (Comfy Desktop)" : "Ollama (Gemma)"), h("span", { class: up ? "ok" : "bad" }, up ? "answering" : "not answering"))))));
   const loadLog = async () => { const r = await api("selfcheck/latest"); if (r.log && $("selfcheck-log")) $("selfcheck-log").textContent = r.log; };
@@ -704,8 +719,70 @@ function watchJob(jid, done) {
   setTimeout(tick, 1200);
 }
 
+// ------------------------------------------------------------------ 3D design and the material maker
+async function design3dScreen(c) {
+  const input = h("input", { "aria-label": "What do you want to design?", id: "cmd", placeholder: "What do you want to design? Any object: a side table, a cup, a sign, a room…" });
+  const go = async () => {
+    const text = input.value.trim(); if (!text) return input.focus();
+    const res = await api("guide/plan", { text, template: state.templateHint && state.templateHint.id });
+    if (res.pick_template) { state.plan = null; renderPick(res.pick_template); return; }
+    state.plan = res; state.templateHint = null; renderPlan();
+  };
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+  c.append(h("section", { class: "card" }, h("h3", {}, "New design"),
+    h("label", { class: "cmdbox" }, input, h("button", { class: "btn primary", onclick: go }, "Plan it")),
+    h("p", { class: "muted small" }, "Gemma asks about anything unclear — real sizes first, since a wrong size is costly — and nothing is built until you press Start. A sketch, photo or floor plan can be added as the start."),
+    h("div", { id: "plan" })));
+  const [designs, su] = await Promise.all([api("designs"), api("sketchup").catch(() => ({}))]);
+  if (state.plan && $("plan")) renderPlan();
+  const pickDesign = (id) => { state.design = id; show("design3d"); };
+  c.append(h("section", { class: "card" }, h("div", { class: "row between" }, h("h3", {}, `Designs (${designs.length})`),
+      h("span", { class: "muted small" }, su.connected ? `SketchUp ${su.hello.sketchup} is connected` : "Built in Blender (SketchUp isn't connected; see System)")),
+    designs.length ? h("div", { class: "row" }, designs.map((d) => h("button", { class: "dcard" + (d.id === state.design ? " on" : ""), onclick: () => pickDesign(d.id) },
+      (d.files.image || []).length ? h("img", { src: `/api/library/${d.id}/image`, alt: "" }) : null, h("span", {}, d.name)))) : h("p", { class: "muted" }, "No designs yet.")));
+  const d = designs.find((x) => x.id === state.design) || null;
+  if (d) {
+    const act = async (verb, body = {}) => { const res = await api(`designs/${d.id}/${verb}`, { ...body, project: state.project });
+      toast("Started — follow it in the Queue."); watchJob(res.job, () => show("design3d")); };
+    const change = h("input", { "aria-label": "Change a part", placeholder: "Change one part, e.g. make the handle 5 mm thicker", class: "wide" });
+    change.addEventListener("keydown", (e) => { if (e.key === "Enter" && change.value.trim()) act("edit", { change: change.value.trim() }); });
+    const style = h("select", { "aria-label": "Draw it as" }, ["painted", "manhwa", "anime", "cartoon", "realistic"].map((v) => h("option", { value: v }, v)));
+    const spec = d.data.spec || { parts: [] };
+    const views = d.files.view || [], before = d.files.before || [];
+    c.append(h("section", { class: "card" }, h("div", { class: "row between" }, h("h3", {}, d.name), h("span", { class: "muted small" }, d.data.built_in || "")),
+      h("div", { class: "row" }, views.map((_, n) => fileThumb(d.id, "view", n, `${d.name}, view ${n + 1}`)),
+        before.length ? h("div", { class: "pick" }, fileThumb(d.id, "before", 0, "Before the last change"), h("span", { class: "muted small" }, "Before")) : null),
+      d.data.last_change ? h("p", { class: "small" }, "Last change: " + d.data.last_change) : null,
+      h("div", { class: "row" }, change, h("button", { class: "btn primary", onclick: () => change.value.trim() && act("edit", { change: change.value.trim() }) }, "Change it"),
+        h("button", { class: "btn", disabled: !(d.data.history || []).length, onclick: () => act("undo") }, "Undo")),
+      h("div", { class: "row" }, h("button", { class: "btn", onclick: () => act("render") }, "Realistic renders"),
+        h("button", { class: "btn", onclick: () => act("turntable", { seconds: 6 }) }, "Turntable video"),
+        style, h("button", { class: "btn", onclick: () => act("styled", { style: style.value }) }, "Draw it in this style")),
+      h("table", { class: "parts" }, h("tr", {}, h("th", {}, "Part"), h("th", {}, "Shape"), h("th", {}, "Size (mm)"), h("th", {}, "Material")),
+        spec.parts.map((p) => h("tr", {}, h("td", {}, p.name), h("td", {}, p.shape), h("td", {}, p.size_mm.map((v) => Math.round(v * 10) / 10).join(" × ")), h("td", {}, p.material))))));
+  }
+  // material maker
+  const photo = h("input", { type: "file", accept: "image/*", "aria-label": "Photo of the surface" });
+  const size = h("input", { "aria-label": "Real size the photo shows", placeholder: "Real size, e.g. 60 cm" });
+  const finish = h("select", { "aria-label": "Finish" }, ["matte", "satin", "honed", "polished"].map((v) => h("option", { value: v }, v)));
+  const mname = h("input", { "aria-label": "Material name", placeholder: "Name" });
+  const make = async () => {
+    if (!photo.files[0]) return toast("Add a photo of the surface first.");
+    if (!/^\s*[\d.,]+\s*(mm|cm|m|in|ft)\s*$/.test(size.value)) return toast("Give the real size with its unit, for example 60 cm.");
+    const up = await upload(photo.files[0]);
+    const res = await api("materials", { photo: up.path, size: size.value.trim(), finish: finish.value, name: mname.value.trim() || "New material" });
+    toast("Making the material — it appears below when ready."); watchJob(res.job, () => show("design3d"));
+  };
+  const mats = await api("library?kind=material");
+  c.append(h("section", { class: "card" }, h("h3", {}, "Material maker"),
+    h("p", { class: "muted small" }, "A photo of any surface becomes a seamless material: straightened, lighting evened out, with its real size and finish."),
+    h("div", { class: "row" }, photo, size, finish, mname, h("button", { class: "btn primary", onclick: make }, "Make the material")),
+    mats.length ? h("div", { class: "row" }, mats.map((m) => h("div", { class: "pick" }, (m.files.image || []).length ? thumb(m.id, m.name) : null,
+      h("span", { class: "small" }, `${m.name} · ${m.data.finish || ""} · ${Math.round((m.data.size_mm || 0) / 10)} cm`)))) : null));
+}
+
 const SCREENS = { home: homeScreen, project: projectScreen, queue: queueScreen, templates: templatesScreen, library: libraryScreen,
-  timeline: timelineScreen, help: helpScreen, system: systemScreen, later: laterScreen };
+  timeline: timelineScreen, design3d: design3dScreen, help: helpScreen, system: systemScreen, later: laterScreen };
 
 // ------------------------------------------------------------------ top bar and live updates
 function applyLook(theme, mode) {

@@ -345,6 +345,8 @@ class FakeSketchUp:
             return {"sketchup": self.version, "addon": "standin"}
         if cmd == "build":
             self.undo_stack.append(copy.deepcopy(self.parts))
+            if args.get("replace"):
+                self.parts = {}
             for p in args["parts"]:
                 if p["name"] in self.parts:
                     raise ValueError(f"a part called {p['name']} already exists")

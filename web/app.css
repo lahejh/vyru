@@ -109,3 +109,6 @@ textarea:focus,input:focus,select:focus{outline:2px solid var(--accent);outline-
 .cname{flex:1;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 4px}
 .grip{flex:0 0 7px;height:100%;cursor:ew-resize;background:rgba(255,255,255,.12)}
 .playline{position:absolute;top:0;bottom:0;width:2px;background:var(--accent);margin-left:120px;pointer-events:none;z-index:3}
+.dcard{display:flex;flex-direction:column;gap:6px;align-items:center;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:8px;cursor:pointer;color:inherit;font:inherit;width:180px}
+.dcard img{width:160px;height:120px;object-fit:cover;border-radius:8px}.dcard.on{outline:2px solid var(--accent)}
+table.parts{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}table.parts th,table.parts td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}

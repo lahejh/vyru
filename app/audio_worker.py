@@ -33,12 +33,46 @@ def sentences(text: str, limit: int = 280) -> list[str]:
     return out
 
 
+def load_multilingual(ckpt_dir: str, device: str):
+    """Chatterbox Multilingual from its folder. The installed package (0.1.7) names the files of the V2
+    release; the V3 release (what Vyru installs) ships them as safetensors under new names, so both are
+    looked for here and loaded into the same model."""
+    from pathlib import Path
+
+    import torch
+    from safetensors.torch import load_file
+    from chatterbox import mtl_tts as m
+    d = Path(ckpt_dir)
+
+    def state(*names):
+        for n in names:
+            f = d / n
+            if f.is_file():
+                return load_file(str(f)) if f.suffix == ".safetensors" else torch.load(f, map_location="cpu", weights_only=True)
+        raise FileNotFoundError(" or ".join(names))
+    ve = m.VoiceEncoder()
+    ve.load_state_dict(state("ve.pt", "ve.safetensors"))
+    ve.to(device).eval()
+    t3 = m.T3(m.T3Config.multilingual())
+    t3_state = state("t3_mtl23ls_v3.safetensors", "t3_mtl23ls_v2.safetensors")
+    if "model" in t3_state:
+        t3_state = t3_state["model"][0]
+    t3.load_state_dict(t3_state)
+    t3.to(device).eval()
+    s3 = m.S3Gen()
+    s3.load_state_dict(state("s3gen.pt", "s3gen_v3.safetensors", "s3gen.safetensors"))
+    s3.to(device).eval()
+    tok = d / "grapheme_mtl_merged_expanded_v1.json"
+    tokenizer = m.MTLTokenizer(str(tok))
+    conds = m.Conditionals.load(d / "conds.pt", map_location="cpu").to(device) if (d / "conds.pt").is_file() else None
+    return m.ChatterboxMultilingualTTS(t3, s3, ve, tokenizer, device, conds=conds)
+
+
 def voice(job: dict) -> dict:
     import torch
     import torchaudio
-    from chatterbox.mtl_tts import ChatterboxMultilingualTTS
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = ChatterboxMultilingualTTS.from_local(job["model_dir"], device)
+    model = load_multilingual(job["model_dir"], device)
     pieces = []
     gap = torch.zeros(1, int(model.sr * 0.25))
     for k, s in enumerate(sentences(job["text"])):

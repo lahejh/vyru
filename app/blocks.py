@@ -398,3 +398,4 @@ from . import edit_blocks as _edit_blocks  # noqa: E402,F401 — fix a spot, ext
 from . import video_blocks as _video_blocks  # noqa: E402,F401 — animate, carry on, long video, smoothing
 from . import audio_blocks as _audio_blocks  # noqa: E402,F401 — voices, effects, subtitles, timeline, export
 from . import more_blocks as _more_blocks  # noqa: E402,F401 — strips, titles, character variants, variations
+from . import design_blocks as _design_blocks  # noqa: E402,F401 — 3D design and materials
