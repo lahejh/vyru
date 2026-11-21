@@ -2,6 +2,7 @@
 import io
 import json
 import sys
+import unittest
 from pathlib import Path
 
 import numpy as np
@@ -181,8 +182,30 @@ class AudioTests(Base):
         speech.write_bytes(sample_wav(2.0))
         t = Timeline.new(self.app, "made-up")
         res = self.run_job("audio.transcribe", {"audio": str(speech), "timeline": t.data["id"]})
-        self.assertIn("Made-up words.", Path(res["files"][0]).read_text())
+        self.assertIn("Welcome to the made-up harbor.", Path(res["files"][0]).read_text())
         self.assertEqual(len(Timeline.load(self.app, t.data["id"]).track("subtitles")["clips"]), 2)
+
+
+class SpeechCheckTests(unittest.TestCase):
+    def test_babble_after_the_line_is_found_and_cut(self):
+        """What the voice says is compared with the line; babble after it gets a cut point; spellings agree"""
+        from app.audio_worker import match_speech
+        said = "Welcome to the made-up harbor. Welk. In the copy and in ya, welg shia."
+        heard = [(w, i * 0.4, i * 0.4 + 0.4) for i, w in enumerate(said.split())]
+        score, end = match_speech("Welcome to the made-up harbour.", heard)
+        self.assertEqual((score, end), (1.0, 2.0))
+        score, end = match_speech("Nobody knows why.", [("Something", 0, 1), ("else", 1, 2)])
+        self.assertLess(score, 0.5)
+        self.assertIsNone(end)
+
+    def test_one_misheard_word_still_passes(self):
+        """'lit' heard as 'wet' is one word in fifteen: still a good take, cut after 'quiet'"""
+        from app.audio_worker import match_speech
+        said = "The lanterns are wet, the boats are in, and tonight the gulls are unusually quiet. Ah!"
+        heard = [(w, i * 0.4, i * 0.4 + 0.4) for i, w in enumerate(said.split())]
+        score, end = match_speech("The lanterns are lit, the boats are in, and tonight the gulls are unusually quiet.", heard)
+        self.assertGreaterEqual(score, 0.85)
+        self.assertAlmostEqual(end, 6.0)
 
 
 class TimelineTests(Base):

@@ -252,3 +252,14 @@ class FrontPartTests(unittest.TestCase):
         knob = next(p for p in fixed["parts"] if p["name"] == "knob")
         self.assertEqual(knob["position_mm"][1], -30)
         self.assertEqual(d.problems(fixed), [])
+
+
+    def test_knob_set_into_the_front_is_fine(self):
+        """A knob half set into a thin drawer front, sticking out in front, is not a problem"""
+        from app import design3d as d
+        spec = {"parts": [
+            {"name": "bottom", "shape": "box", "size_mm": [450, 350, 18], "position_mm": [0, 0, 0], "material": "oak"},
+            {"name": "drawer front", "shape": "box", "size_mm": [450, 18, 150], "position_mm": [0, 0, 18], "material": "oak"},
+            {"name": "knob", "shape": "sphere", "size_mm": [30, 30, 30], "position_mm": [210, -15, 80], "material": "brass"}],
+            "materials": []}
+        self.assertEqual(d.problems(spec), [])

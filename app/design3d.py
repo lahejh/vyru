@@ -187,6 +187,8 @@ def problems(spec: dict, tol: float = 2.0) -> list[str]:
         for b in parts[i + 1:]:
             if id(a) in hidden or id(b) in hidden:
                 continue
+            if any(_faces_front(x) and _sticks_out_front(x, parts) for x in (a, b)):
+                continue   # a knob or handle set a little into the front it is fixed to is normal
             if _shared(a, b) > 0.5 * min(_volume(a), _volume(b)):
                 out.append(f"'{a['name']}' and '{b['name']}' fill the same space")
     return out

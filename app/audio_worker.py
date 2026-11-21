@@ -72,25 +72,106 @@ def load_multilingual(ckpt_dir: str, device: str):
     return m.ChatterboxMultilingualTTS(t3, s3, ve, tokenizer, device, conds=conds)
 
 
+def words_of(text: str) -> list[str]:
+    """Words to compare what was said with what was written: lower case, no punctuation, British and
+    American spellings made the same ("harbour" = "harbor")."""
+    out = []
+    for w in re.findall(r"[^\W_]+", text.lower()):
+        w = re.sub(r"our(s?)$", r"or\1", w)
+        w = re.sub(r"is(e|ed|es|ing)$", r"iz\1", w)
+        out.append(w)
+    return out
+
+
+def match_speech(text: str, heard: list[tuple[str, float, float]]) -> tuple[float, float | None]:
+    """How much of the line was heard (0..1), and where the last word of the line ends in the audio, so
+    anything the voice model babbles after the line can be cut off."""
+    import difflib
+    want = words_of(text)
+    got, ends = [], []
+    for w, _start, end in heard:
+        for piece in words_of(w):
+            got.append(piece)
+            ends.append(end)
+    if not want:
+        return 1.0, None
+    sm = difflib.SequenceMatcher(a=want, b=got, autojunk=False)
+    blocks = [b for b in sm.get_matching_blocks() if b.size]
+    matched = sum(b.size for b in blocks)
+    near = sum(1 for a in want if a not in got and any(difflib.SequenceMatcher(a=a, b=g).ratio() >= 0.8 for g in got))
+    score = min(1.0, (matched + 0.5 * near) / len(want))
+    last = blocks[-1] if blocks else None
+    end = ends[last.b + last.size - 1] if last and last.a + last.size >= len(want) - 1 else None
+    return round(score, 3), end
+
+
+def _heard(whisper, wav, sr: int, language: str) -> list[tuple[str, float, float]]:
+    import torchaudio
+    mono = wav.mean(dim=0) if wav.dim() == 2 else wav
+    arr = torchaudio.functional.resample(mono, sr, 16000).numpy().astype("float32")
+    segs, _ = whisper.transcribe(arr, language=language or None, word_timestamps=True, vad_filter=False,
+                                 condition_on_previous_text=False)
+    return [(w.word, w.start, w.end) for seg in segs for w in (seg.words or [])]
+
+
+def _load_whisper(model_dir: str | None):
+    if not model_dir or not os.path.isdir(model_dir):
+        return None
+    _cuda_libraries_from_torch()
+    try:
+        from faster_whisper import WhisperModel
+        try:
+            return WhisperModel(model_dir, device="cuda", compute_type="float16")
+        except Exception:  # noqa: BLE001
+            return WhisperModel(model_dir, device="cpu", compute_type="int8")
+    except Exception:  # noqa: BLE001 — speech can still be made without the listening check
+        return None
+
+
 def voice(job: dict) -> dict:
+    """Each sentence is spoken, then listened to with faster-whisper: babble after the sentence is cut off,
+    and a sentence that wasn't said right is spoken again (up to twice; the best take is kept)."""
     import torch
     import torchaudio
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = load_multilingual(job["model_dir"], device)
-    pieces = []
+    whisper = _load_whisper(job.get("check_model_dir"))
+    lang = job.get("language") or "en"
+    pieces, checks = [], []
     gap = torch.zeros(1, int(model.sr * 0.25))
     for k, s in enumerate(sentences(job["text"])):
-        kw = {"language_id": job.get("language") or "en", "exaggeration": float(job.get("exaggeration", 0.5)),
+        kw = {"language_id": lang, "exaggeration": float(job.get("exaggeration", 0.5)),
               "cfg_weight": float(job.get("cfg_weight", 0.5))}
         if job.get("sample"):
             kw["audio_prompt_path"] = job["sample"]
-        wav = model.generate(s, **kw).detach().cpu()
-        if wav.dim() == 1:
-            wav = wav.unsqueeze(0)
+        best = None
+        for attempt in range(3 if whisper else 1):
+            wav = model.generate(s, **kw).detach().cpu()
+            if wav.dim() == 1:
+                wav = wav.unsqueeze(0)
+            if not whisper:
+                best = (1.0, wav, None, 0.0)
+                break
+            heard = _heard(whisper, wav, model.sr, lang)
+            score, end = match_speech(s, heard)
+            cut = 0.0
+            if end is not None and end + 0.25 < wav.shape[1] / model.sr:
+                keep = int((end + 0.2) * model.sr)
+                cut = round(wav.shape[1] / model.sr - keep / model.sr, 2)
+                wav = wav[:, :keep]
+            take = (score, wav, " ".join(w for w, _, _ in heard).strip(), cut)
+            if best is None or score > best[0]:
+                best = take
+            if score >= 0.85:
+                break
+        score, wav, heard_text, cut = best
+        checks.append({"sentence": s[:120], "match": score, "heard": (heard_text or "")[:160], "cut_s": cut,
+                       "tries": attempt + 1})
         pieces += ([gap] if k else []) + [wav]
     audio = torch.cat(pieces, dim=1)
     torchaudio.save(job["out"], audio, model.sr)
-    return {"ok": True, "file": job["out"], "seconds": round(audio.shape[1] / model.sr, 2), "device": device}
+    return {"ok": True, "file": job["out"], "seconds": round(audio.shape[1] / model.sr, 2), "device": device,
+            "checks": checks, "listened": bool(whisper)}
 
 
 def read_wav16k(path: str):

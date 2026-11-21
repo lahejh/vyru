@@ -13,9 +13,12 @@ def main(path):
         result = {"ok": False, "error": "RuntimeError: made-up failure"}
     elif job["task"] == "voice":
         Path(job["out"]).write_bytes(sample_wav(1.0 + len(job["text"]) / 40, 24000))
-        result = {"ok": True, "file": job["out"], "seconds": 1.0, "device": "standin", "sample": job.get("sample", "")}
+        result = {"ok": True, "file": job["out"], "seconds": 1.0, "device": "standin", "sample": job.get("sample", ""),
+                  "listened": bool(job.get("check_model_dir")),
+                  "checks": [{"sentence": job["text"][:120], "match": 1.0, "heard": job["text"][:160], "cut_s": 0.0,
+                              "tries": 1}]}
     else:
-        result = {"ok": True, "language": "en", "segments": [{"start": 0.0, "end": 0.8, "text": "Made-up words."},
+        result = {"ok": True, "language": "en", "segments": [{"start": 0.0, "end": 0.8, "text": "Welcome to the made-up harbor."},
                                                              {"start": 0.9, "end": 1.6, "text": "Spoken here."}]}
     Path(job["result_file"]).write_text(json.dumps(result), encoding="utf-8")
 

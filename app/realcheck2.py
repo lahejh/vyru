@@ -187,8 +187,11 @@ def check_audio(c: Check) -> None:
                             "per_line": False})
     first = (res.get("files") or [None])[0]
     info = media.probe(c.app, Path(first)) if first else {}
-    c.record("Chatterbox speaks a made-up line (default voice)", job["state"] == "done" and info.get("audio"),
-             f"{secs} s; {round(info.get('duration', 0), 1)} s of speech")
+    heard = res.get("speech_checks") or []
+    c.record("Chatterbox speaks a made-up line (default voice), listened to and trimmed",
+             job["state"] == "done" and info.get("audio") and all(h.get("match", 0) >= 0.85 for h in heard),
+             f"{secs} s; {round(info.get('duration', 0), 1)} s of speech; "
+             + "; ".join(f"{h['match']} ({h['tries']} tries, cut {h['cut_s']} s): {h['heard'][:60]}" for h in heard))
     job, res, secs = c.job("Real check: sound effect", "audio.effects",
                            {"description": "a made-up wooden door creaking open slowly", "seconds": 3})
     c.record("Stable Audio 3 small makes a sound effect", job["state"] == "done", f"{secs} s")
@@ -212,9 +215,10 @@ def check_audio(c: Check) -> None:
     job, res, secs = c.job("Real check: subtitles from speech", "audio.transcribe", {"audio": first}, "light")
     srt = (res.get("files") or [None])[0]
     text = Path(srt).read_text(encoding="utf-8") if srt else ""
-    c.record("faster-whisper writes subtitles from the speech", job["state"] == "done" and (res.get("segments") or 0) > 0,
+    c.record("faster-whisper writes subtitles from the speech", job["state"] == "done" and (res.get("segments") or 0) > 0
+             and ("harbour" in text.lower() or "harbor" in text.lower()),
              f"{secs} s; {res.get('segments')} lines; language {res.get('language')}; "
-             f"heard 'harbour': {'harbour' in text.lower()}")
+             f"heard 'harbo(u)r': {'harbour' in text.lower() or 'harbor' in text.lower()}")
     c.keep("subtitles", [srt] if srt else [])
     c.made["speech"] = first
 

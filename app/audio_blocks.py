@@ -92,18 +92,23 @@ def _audio_voice(ctx, params):
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()] if params.get("per_line", True) else [text]
     folder = ctx.app.output_folder(ctx.job)
     folder.mkdir(parents=True, exist_ok=True)
-    files, items = [], []
+    files, items, checks = [], [], []
     for k, line in enumerate(lines[:50]):
         out = folder / f"voice_{int(time.time())}_{k + 1:02d}.wav"
         res = run_worker(ctx, {"task": "voice", "text": line, "language": language, "sample": sample,
                                "model_dir": str(model_dir), "out": str(out),
-                               "exaggeration": params.get("exaggeration", 0.5)})
+                               "exaggeration": params.get("exaggeration", 0.5),
+                               "check_model_dir": str(ctx.app.paths.models / "speech" / "whisper-large-v3-turbo")})
         files.append(res["file"])
+        heard = res.get("checks") or []
+        poor = [h for h in heard if h.get("match", 1) < 0.85]
         items.append(_keep_audio(ctx, Path(res["file"]), f"{(item or {}).get('name', 'Voice')}: {line[:50]}",
                                  {"asked": {"text": line, "voice": params.get("voice"), "language": language},
-                                  "seconds": res.get("seconds")}, ["voice"]))
+                                  "seconds": res.get("seconds"), "listened": heard},
+                                 ["voice"] + (["review"] if poor else [])))
+        checks += heard
         ctx.progress((k + 1) / len(lines))
-    return {"files": files, "items": items}
+    return {"files": files, "items": items, "speech_checks": checks}
 
 
 @register("audio.effects", "Sound effects", "Audio", "standard", "comfyui",
