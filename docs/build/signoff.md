@@ -11,7 +11,7 @@ A part is signed off only when its automatic tests and its real check both pass.
 | Library and characters | core passes; sheets and LoRA flow not built | — | no |
 | Image, edit and templates | draw (MOSS), upscale and background removal pass; fix a spot, extend, restyle, outfit swap not built | RealCheck.bat waiting to run | no |
 | Quality checks | not built | — | no |
-| Writing and comics | not built | — | no |
+| Writing and comics | webtoon slices (800×1280, 1.0's gaps) pass; writing with memory, novel import, storyboard not built | — | no |
 | Video | not built | — | no |
 | Audio and timeline | not built | — | no |
 | 3D design and materials | SketchUp protocol and stand-in pass; add-on not built | — | no |

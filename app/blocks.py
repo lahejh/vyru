@@ -189,6 +189,21 @@ def _edit_remove_background(ctx, params):
     return _edit_images(ctx, params, "remove_background")
 
 
+@register("export.webtoon", "Webtoon slices", "Export", "light", None,
+          "Stacks finished panels into one long strip (800 px wide, 1.0's gaps) and cuts it into 800×1280 slices.",
+          accepts=("image",), produces=("file",))
+def _export_webtoon(ctx, params):
+    from .exporting import webtoon_slices
+    sources = params.get("images") or ctx.earlier_files()
+    if not sources:
+        raise ValueError("There are no finished panels to slice yet.")
+    folder = ctx.app.output_folder(ctx.job).parent / "exports" / time.strftime("webtoon-%Y%m%d-%H%M%S")
+    files = webtoon_slices(sources, folder, width=int(params.get("width", 800)), height=int(params.get("height", 1280)),
+                           gap=int(params.get("gap", 200)), quality=int(params.get("quality", 92)))
+    ctx.progress(1.0)
+    return {"files": [str(f) for f in files]}
+
+
 @register("test.wait", "Test step", "System", "light", None,
           "Used by the self-check: waits in small steps with safe points.")
 def _test_wait(ctx, params):
@@ -238,7 +253,6 @@ planned("audio.voice", "Character voice", "Audio", "standard", "audio", "Voice l
 planned("audio.effects", "Sound effects", "Audio", "standard", "comfyui", "Sound effects from a description.", ("text",), ("audio",))
 planned("audio.transcribe", "Subtitles from voice", "Audio", "light", "audio", "Speech to subtitles.", ("audio",), ("text",))
 planned("timeline.render", "Timeline render", "Timeline", "heavy", None, "Final render of the timeline with ffmpeg.", ("timeline",), ("video",))
-planned("export.webtoon", "Webtoon slices", "Export", "light", None, "800×1280 slices for webtoon platforms.", ("image",), ("file",))
 planned("export.pdf", "Print PDF", "Export", "light", None, "Comic pages as a print PDF.", ("image",), ("file",))
 planned("export.video_preset", "Platform video", "Export", "standard", None, "Vertical or landscape platform presets.", ("video",), ("file",))
 planned("design3d.build", "Build in SketchUp", "3D design", "light", None,
