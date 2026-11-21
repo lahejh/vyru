@@ -201,7 +201,29 @@ def _checks(app: VyruApp, out: Path, record, temps: TempLog) -> None:
         src = out / made[0] if made else None
         job = _job(app, f"Real check: {label}", [{"name": label, "block": block, "params": {
             "images": [str(src)] if src else [], "style": "manhwa"}}])
-        record(label, job["state"] == "done", job["error_plain"] or "", files=_copy_results(job, out, block))
+        files = _copy_results(job, out, block)
+        ok, detail = job["state"] == "done", job["error_plain"] or ""
+        if ok and block == "edit.remove_background" and files:
+            ok, detail = cutout_looks_right(out / files[0])
+        record(label, ok, detail, files=files)
+
+
+def cutout_looks_right(path: Path) -> tuple[bool, str]:
+    """The subject (middle) must stay solid and the edges turn see-through, not the other way round."""
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            if im.mode != "RGBA":
+                return False, f"no transparency ({im.mode})"
+            a = im.getchannel("A")
+            w, h = a.size
+            mid = a.crop((w // 3, h // 3, 2 * w // 3, 2 * h // 3))
+            edge = a.crop((0, 0, w, max(h // 12, 1)))
+            m = sum(mid.getdata()) / (mid.width * mid.height)
+            e = sum(edge.getdata()) / (edge.width * edge.height)
+        return m > e + 60, f"alpha middle {m:.0f}, top edge {e:.0f}"
+    except Exception as ex:  # noqa: BLE001
+        return False, f"couldn't read the cut-out: {ex}"
 
 
 def report_files(out: Path) -> list[str]:

@@ -177,7 +177,8 @@ class FakeComfy(_Server):
                                          "LoadImage", "CheckpointLoaderSimple", "VAEDecode", "UNETLoader", "CLIPLoader",
                                          "VAELoader", "EmptyFlux2LatentImage", "SkipLayerGuidanceDiTSimple",
                                          "ComfySwitchNode", "UpscaleModelLoader", "ImageUpscaleWithModel",
-                                         "LoadBackgroundRemovalModel", "RemoveBackground"]
+                                         "LoadBackgroundRemovalModel", "RemoveBackground", "InvertMask",
+                                         "JoinImageWithAlpha"]
         super().__init__(_ComfyHandler)
 
     def _run(self, pid: str, graph: dict):
