@@ -58,3 +58,45 @@ class WritingCheckRehearsal(AppTestCase):
         self.assertTrue((out / "story-written" / "chapters" / "0001.md").exists())
         self.assertTrue(list((out / "slices").glob("*.jpg")))
         self.assertIn(code, (0, 1))
+
+
+class GuideComparisonRehearsal(AppTestCase):
+    ollama_responder = staticmethod(scripted_gemma)
+
+    def test_guide_models_compared_on_the_same_requests(self):
+        """Every local model that fits the card plans the same made-up requests; the report says how each did"""
+        self.assertEqual(realcheck.compare_guides(app=self.app, say=lambda *_: None), 0)
+        [out] = list(self.app.paths.logs.glob("guidecheck-*"))
+        [row] = json.loads((out / "report.json").read_text())
+        self.assertEqual(row["model"], "gemma-test:latest")
+        self.assertEqual(len(row["tasks"]), len(realcheck.GUIDE_TASKS))
+        self.assertTrue(row["tasks"][0]["template_ok"])
+
+
+class ServeRehearsal(AppTestCase):
+    def test_page_served_for_a_while_and_stopped_by_a_note(self):
+        """The live-page mode serves Vyru's real page and stops when the stop note appears"""
+        import threading
+        import urllib.request
+        self.app.settings.set("port", 18790)
+        t = threading.Thread(target=realcheck.serve_for, kwargs={"minutes": 1, "app": self.app, "say": lambda *_: None})
+        t.start()
+        page = b""
+        for _ in range(50):
+            try:
+                page = urllib.request.urlopen("http://127.0.0.1:18790/", timeout=2).read()
+                break
+            except OSError:
+                import time
+                time.sleep(0.1)
+        (self.app.paths.root / "inbox").mkdir(exist_ok=True)
+        (self.app.paths.root / "inbox" / "stop-serve").write_text("")
+        t.join(15)
+        self.assertIn(b"Vyru", page)
+        self.assertFalse(t.is_alive())
+
+    def tearDown(self):
+        try:
+            super().tearDown()
+        except Exception:  # noqa: BLE001 — serve_for already closed the app
+            pass

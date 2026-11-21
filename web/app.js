@@ -204,7 +204,7 @@ async function projectScreen(c) {
     const custom = h("input", { "aria-label": label + " (your own range)", placeholder: "for example 2500-3500", value: s.lengths[key].join("-") });
     const set = async (v) => { await api(`${P}/story`, { changes: { lengths: { [key]: v } } }); toast(`${label}: kept until you change it.`); show("project"); };
     custom.addEventListener("keydown", (e) => { if (e.key === "Enter") set(custom.value); });
-    return h("div", { class: "row" }, h("strong", { style: "min-width:170px" }, label),
+    return h("div", { class: "row" }, h("strong", { class: "lab" }, label),
       Object.entries(PRESETS[key]).map(([k, v]) => h("button", { class: "chip" + (v.replace("–", "-") === s.lengths[key].join("-") ? " on" : ""), onclick: () => set(k) }, `${k[0].toUpperCase() + k.slice(1)} ${v}`)),
       custom, h("button", { class: "btn ghost", onclick: () => set(custom.value) }, "Use"));
   };
@@ -213,7 +213,7 @@ async function projectScreen(c) {
     h("p", { class: "muted small" }, "Long chapters are written scene by scene. Chapters with many panels are heavy jobs: Start them yourself or queue them for the night.")));
 
   // write, help, import
-  const count = h("input", { type: "number", min: 1, max: 100, value: 1, "aria-label": "How many chapters", style: "width:90px" });
+  const count = h("input", { type: "number", min: 1, max: 100, value: 1, "aria-label": "How many chapters", class: "num" });
   const note = h("input", { "aria-label": "Direction for these chapters (optional)", placeholder: "Anything these chapters should do (optional)" });
   const write = (overnight) => async () => { await api(`${P}/write`, { count: Number(count.value) || 1, note: note.value, start_now: !overnight, overnight });
     toast(overnight ? "Queued for the overnight window." : "Writing — follow it in the Queue."); refreshJobs(); };
@@ -236,7 +236,7 @@ async function projectScreen(c) {
   const waiting = d.cast.filter((x) => x.confirmed === false);
   const castOp = async (body) => { await api(`${P}/cast`, body); show("project"); };
   const addName = h("input", { "aria-label": "New character's name", placeholder: "Name" });
-  const addNote = h("input", { "aria-label": "Notes about the character", placeholder: "Notes (who they are, how they look)", style: "flex:1 1 320px" });
+  const addNote = h("input", { "aria-label": "Notes about the character", placeholder: "Notes (who they are, how they look)", class: "wide" });
   c.append(h("section", { class: "card" }, h("div", { class: "row between" }, h("h3", {}, `Characters (${d.cast.length})`),
       waiting.length ? h("button", { class: "btn primary", onclick: () => castOp({ op: "confirm_all" }) }, waiting.length === 1 ? "Keep the one found" : `Keep all ${waiting.length} found`) : null),
     waiting.length ? h("p", { class: "warn small" }, "Gemma found these characters in your novel. Keep them, remove the ones that aren't characters, or mark two names as the same person.") : null,

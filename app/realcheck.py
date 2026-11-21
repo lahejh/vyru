@@ -195,6 +195,27 @@ def _checks(app: VyruApp, out: Path, record, temps: TempLog) -> None:
            paused_free and job["state"] == "done", f"card freed: {paused_free}, job: {job['state']}",
            files=_copy_results(job, out, "after-pause"))
 
+    temps.phase = "stop test"
+    jid = app.jobs.create("Real check: stop", [{"name": "draw", "block": "image.draw", "params": {
+        "prompt": MADE_UP[3], "style": "painted", "poll": 0.5, "checks": []}}], "standard", start_now=True)
+    worker = threading.Thread(target=lambda: app.runner.run_job(app.jobs.get(jid)))
+    worker.start()
+    time.sleep(PAUSE_AFTER)
+    app.runner.stop_job(jid)
+    worker.join(120)
+    job = app.jobs.get(jid)
+    idle = False
+    for _ in range(20):   # ComfyUI's own queue must be empty too: the picture was really cancelled
+        q = app.comfy.queue_state()
+        if not q.get("queue_running") and not q.get("queue_pending"):
+            idle = True
+            break
+        time.sleep(1)
+    files = [f for s in job["steps"] for f in ((s.get("result") or {}).get("files") or [])]
+    record("Stop mid-picture ends the job and cancels the picture in ComfyUI",
+           job["state"] == "stopped" and idle and not files,
+           f"job: {job['state']}, ComfyUI idle: {idle}, pictures kept: {len(files)}")
+
     temps.phase = "edits"
     for block, label in (("edit.upscale", "Upscale"), ("edit.remove_background", "Background removal")):
         made = report_files(out)
@@ -680,6 +701,87 @@ def writing(app: VyruApp | None = None, say=print, parts=("write", "webtoon", "i
     return 1 if failed else 0
 
 
+GUIDE_TASKS = [
+    ("a made-up fox detective in a rainy neon alley, manhwa style, as a tall picture",
+     "scene_from_description", {"style": "manhwa", "shape": "portrait"}),
+    ("write 3 chapters of my story, about 2000 to 2500 words each", "write_chapters", {"count": 3, "words": "2000-2500"}),
+    ("turn chapter 2 into a webtoon in anime style", "webtoon_chapter", {"chapter": 2, "style": "anime"}),
+    ("help me with a scene where two made-up rivals argue on a rooftop", "help_with_scene", {}),
+]
+
+
+def compare_guides(app: VyruApp | None = None, say=print, max_models: int = 4) -> int:
+    """The same made-up requests planned by each local model that fits the card: right template, the right
+    values taken from the words, nothing guessed silently, how long it took. Nothing is downloaded."""
+    app = app or VyruApp()
+    out = app.paths.logs / time.strftime("guidecheck-%Y%m%d-%H%M")
+    out.mkdir(parents=True, exist_ok=True)
+    tags = (app.ollama.get("/api/tags") or {}).get("models", [])
+    models = [m for m in tags if "embed" not in m["name"].lower() and (m.get("size") or 0) < 13 * 1024 ** 3][:max_models]
+    lines = [f"Vyru guide-model comparison — {time.strftime('%Y-%m-%d %H:%M')} (made-up requests only)", "",
+             f"Local models found: {', '.join(m['name'] for m in tags) or 'none'}", ""]
+    results = []
+    for m in models:
+        name = m["name"]
+        app._guide_model = name
+        row = {"model": name, "size_gb": round((m.get("size") or 0) / 1024 ** 3, 1), "tasks": []}
+        for text, want_t, want_vals in GUIDE_TASKS:
+            t0 = time.time()
+            try:
+                plan = app.guide.plan(text)
+                got_t = plan.template.id if not isinstance(plan, dict) else None
+                vals = {k: v.value for k, v in plan.values.items() if v.confirmed} if got_t else {}
+                right = [k for k, v in want_vals.items() if str(vals.get(k)) == str(v)]
+                silent = [k for k, v in plan.values.items() if v.confirmed and v.source == "guess"] if got_t else []
+                row["tasks"].append({"request": text, "template_ok": got_t == want_t, "template": got_t,
+                                     "values_right": f"{len(right)}/{len(want_vals)}", "silent_guesses": silent,
+                                     "questions": len(plan.questions) if got_t else None,
+                                     "seconds": round(time.time() - t0, 1)})
+            except Exception as e:  # noqa: BLE001
+                row["tasks"].append({"request": text, "error": f"{type(e).__name__}: {e}"[:200],
+                                     "seconds": round(time.time() - t0, 1)})
+        ok = sum(1 for t in row["tasks"] if t.get("template_ok"))
+        row["score"] = f"{ok}/{len(GUIDE_TASKS)} templates"
+        results.append(row)
+        lines.append(f"{name} ({row['size_gb']} GB): {row['score']}, "
+                     f"{round(sum(t['seconds'] for t in row['tasks']) / len(row['tasks']), 1)} s a plan")
+        for t in row["tasks"]:
+            lines.append(f"   {t.get('template', '-')!s:24} values {t.get('values_right', '-')}, "
+                         f"{t.get('questions', '-')} questions, {t['seconds']} s" + (f" — {t['error']}" if t.get("error") else ""))
+        say(lines[-len(row["tasks"]) - 1])
+    app._guide_model = None
+    app.ollama.unload_all()
+    (out / "report.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (out / "report.json").write_text(json.dumps(results, indent=1), encoding="utf-8")
+    say("\n".join(lines))
+    return 0 if results else 1
+
+
+def serve_for(minutes: float = 20, app: VyruApp | None = None, say=print) -> int:
+    """Vyru's real page on this PC for a while (no window), so Claude can click through it; stops early
+    when inbox\\stop-serve exists."""
+    from .server import serve
+    app = app or VyruApp()
+    try:
+        httpd = serve(app)
+    except OSError:
+        httpd = serve(app, port=8795)
+    app.runner.start()
+    stop = app.paths.root / "inbox" / "stop-serve"
+    stop.unlink(missing_ok=True)
+    say(f"Vyru's page is up at http://127.0.0.1:{httpd.server_address[1]}/ for {minutes} minutes.")
+    end = time.monotonic() + minutes * 60
+    try:
+        while time.monotonic() < end and not stop.exists():
+            time.sleep(2)
+    finally:
+        stop.unlink(missing_ok=True)
+        httpd.shutdown()
+        httpd.server_close()
+        app.close()
+    return 0
+
+
 def queued_mode(paths) -> dict | None:
     """A build-helper started before an update only knows 'realcheck'; Claude leaves a small note
     (inbox\realcheck-mode.json: node-info or heat) to pick which of Vyru's own checks it runs."""
@@ -690,7 +792,7 @@ def queued_mode(paths) -> dict | None:
         data = json.loads(note.read_text(encoding="utf-8"))
     finally:
         note.unlink()
-    return data if isinstance(data, dict) and data.get("mode") in ("node-info", "heat", "quality", "writing") else None
+    return data if isinstance(data, dict) and data.get("mode") in ("node-info", "heat", "quality", "writing", "guides", "serve") else None
 
 
 if __name__ == "__main__":
@@ -701,6 +803,10 @@ if __name__ == "__main__":
         raise SystemExit(node_info())
     if mode and mode["mode"] == "heat":
         raise SystemExit(heat(max(1, min(int(mode.get("n", 20)), 60))))
+    if mode and mode["mode"] == "guides":
+        raise SystemExit(compare_guides())
+    if mode and mode["mode"] == "serve":
+        raise SystemExit(serve_for(float(mode.get("minutes", 20))))
     if mode and mode["mode"] == "writing":
         raise SystemExit(writing(parts=tuple(mode.get("parts") or ("write", "webtoon", "import"))))
     if "--writing" in sys.argv:

@@ -74,3 +74,4 @@ textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-rad
 textarea:focus,input:focus,select:focus{outline:2px solid var(--accent);outline-offset:1px}
 .card select,.card input:not([type=file]):not(.cmdbox input){min-height:44px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:0 10px}
 .prose{white-space:pre-wrap;max-height:60vh;overflow:auto;font-size:15px;line-height:1.6}
+.lab{min-width:170px}.num{width:90px}.wide{flex:1 1 320px}

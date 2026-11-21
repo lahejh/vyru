@@ -8,7 +8,7 @@ from app.config import Settings, SettingsError
 from app.logs import TechLog, clean
 from app.paths import Paths
 from app.server import serve
-from tests.helpers import AppTestCase
+from tests.helpers import REPO, AppTestCase
 from tests.test_guide import scripted_gemma
 
 
@@ -160,3 +160,12 @@ class DocsTests(AppTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PageRulesTests(unittest.TestCase):
+    def test_page_uses_no_inline_styles(self):
+        """The page sets no inline style attributes (its own safety rules would block them); classes only"""
+        import re
+        js = (REPO / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r"\bstyle:\s*[\"']", js), [])
+        self.assertNotIn('setAttribute("style"', js)
