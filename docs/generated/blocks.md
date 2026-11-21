@@ -11,6 +11,7 @@
 | Sound effects | Audio | standard | comfyui | planned | Sound effects from a description. |
 | Subtitles from voice | Audio | light | audio | planned | Speech to subtitles. |
 | LoRA training package | Characters | light | no | planned | Picks images, writes captions and packs a training set for HBL. |
+| Draw the panels | Comics | heavy | comfyui | built | Draws every panel of a chapter's storyboard in the project's style, each one checked and redrawn if it fails; panels that still fail wait in the review tray. |
 | Extend | Edit | standard | comfyui | planned | Extends the canvas outward. |
 | Fix a spot | Edit | standard | comfyui | planned | Redraws one marked area. |
 | Remove background | Edit | standard | comfyui | built | Cuts the subject out with BiRefNet; the result keeps transparency. |
@@ -19,17 +20,20 @@
 | Upscale | Edit | standard | comfyui | built | Upscales pictures 4× (anime model for drawn styles, general model for realistic). |
 | Platform video | Export | standard | no | planned | Vertical or landscape platform presets. |
 | Print PDF | Export | light | no | planned | Comic pages as a print PDF. |
-| Webtoon slices | Export | light | no | built | Stacks finished panels into one long strip (800 px wide, 1.0's gaps) and cuts it into 800×1280 slices. |
+| Webtoon slices | Export | light | no | built | Stacks finished panels into one long strip (800 px wide, 1.0's gaps) and cuts it into 800×1280 slices. For a storyboarded chapter the speech bubbles, thoughts, narration and sound effects are lettered in the white space above each panel. |
 | Gemma guide | Guide | light | gemma | planned | Turns your words into a plan for a template and asks about the gaps. |
 | Draw | Image | standard | comfyui | built | Text to image in a style, with Manhwa Studio 1.0's proven prompt lines; every picture keeps its recipe, is checked (blur, stray text, people count, prompt match, character match) and is redrawn if it fails. |
 | Run a ComfyUI workflow | Image | standard | comfyui | built | Runs a saved ComfyUI workflow (API format) with the prompt, seed, size and images filled in. Pictures it makes are checked and redrawn like Draw's. |
 | Material from a photo | Materials | standard | no | planned | Straightens, de-shadows and tiles a photo, works out surface maps, asks real size. |
+| Gemma's story check | Quality | standard | gemma | built | Gemma looks at each drawn panel that passed the measuring checks: writing, the right moment, who faces where, one single picture, no duplicates. Flagged panels are redrawn once with Gemma's fix; what still fails goes to the review tray. |
 | Quality check | Quality | light | no | built | Checks pictures made earlier (or given): blur, stray text, people and object count, prompt match and character match. Pictures that fail go to the review tray; nothing is redrawn here. |
 | Timeline render | Timeline | heavy | no | planned | Final render of the timeline with ffmpeg. |
 | Animate | Video | heavy | comfyui | planned | Image to video, camera moves, first and last frame. |
 | Carry on a video | Video | heavy | comfyui | planned | New shots start from a video's end and match its faces and style. |
 | Smooth and upscale video | Video | heavy | comfyui | planned | Frame smoothing and upscaling. |
 | Gemma writes | Writing | light | gemma | built | Gemma writes or rewrites text from instructions. Keep Alive 0 frees the card after each reply. |
-| Import a novel | Writing | light | no | planned | Splits a Word, text or PDF novel into chapters. |
-| Story memory | Writing | light | gemma | planned | Builds and checks the story memory after each chapter. |
-| Storyboard | Writing | light | gemma | planned | Breaks a script or idea into shots with size, angle and characters. |
+| Help with a scene | Writing | light | gemma | built | Gemma drafts one scene you describe, true to the story memory. It's saved as a draft and doesn't change the story or its memory. |
+| Import a novel | Writing | light | no | built | Splits your Word, text or PDF novel into chapters at its chapter headings and adds them to the project. |
+| Story memory | Writing | heavy | gemma | built | Builds the story memory chapter by chapter (summaries, characters, open threads), each update checked against its chapter. Characters it finds in an imported novel wait for you to confirm. |
+| Storyboard | Writing | light | gemma | built | Breaks a chapter into panels with shot, place, light, who stands where, action and dialogue, within your panels-per-chapter range; long chapters part by part. |
+| Write chapters | Writing | heavy | gemma | built | Gemma writes the next chapters scene by scene, within your words-per-chapter range, then updates the story memory and checks that update against the chapter before keeping it. |

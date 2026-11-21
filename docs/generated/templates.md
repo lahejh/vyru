@@ -41,16 +41,15 @@ What it asks about:
 
 ## Webtoon chapter
 
-Turns a chapter into panels and 800×1280 webtoon slices, with your characters kept consistent.
+Turns a chapter of the open project into panels and lettered 800×1280 webtoon slices: storyboard, drawing with checks, Gemma's story check, bubbles.
 
 Group: Comics. Weight: heavy.
 
 What it asks about:
 
-- **Chapter**: Which chapter should become a webtoon?
+- **Chapter**: Which chapter number should become a webtoon?
 - **Style**: Which style should it be drawn in?
-- **Panels per chapter**: How many panels per chapter (for example 40-60)?
-- **Characters** (optional): Which characters from the library appear?
+- **Panels per chapter** (optional): How many panels per chapter (for example 40-60)? Leave it to keep the project's setting.
 
 ## Fix a spot
 
@@ -97,13 +96,36 @@ What it asks about:
 - **What happens**: What should happen in the clip?
 - **Length**: How many seconds (a few seconds per clip)?
 
-## Import your own novel
+## Help with a scene
 
-Splits your Word, text or PDF novel into chapters; Gemma builds the story memory once and you confirm the characters.
+Gemma drafts one scene you describe, true to the open project's story memory; it's saved as a draft.
 
 Group: Writing. Weight: light.
 
 What it asks about:
 
-- **Novel file**: Which file is the novel?
+- **The scene**: What should happen in the scene?
+- **Length** (optional): About how many words (for example 600-1000)?
+
+## Import your own novel
+
+Splits your Word, text or PDF novel into chapters of the open project; Gemma builds the story memory once and you confirm the characters.
+
+Group: Writing. Weight: heavy.
+
+What it asks about:
+
+- **Novel file**: Which file is the novel (Word, text or PDF)?
+
+## Write chapters
+
+Gemma writes the next chapters of the open project scene by scene, keeping the story memory up to date and checked.
+
+Group: Writing. Weight: heavy.
+
+What it asks about:
+
+- **How many chapters**: How many chapters should Gemma write?
+- **Words per chapter** (optional): How many words per chapter (for example 2500-3500)? Leave it to keep the project's setting.
+- **Direction** (optional): Anything these chapters should do (optional)?
 
