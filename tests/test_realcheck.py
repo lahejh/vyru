@@ -195,7 +195,7 @@ class PartsRehearsal(AppTestCase):
         self.assertEqual(code, 0, text[:1500])
         report = sorted(self.app.paths.logs.glob("partscheck-*/report.json"))[-1]
         names = [c["name"] for c in json.loads(report.read_text())["checks"]]
-        for want in ("Character card and four sheet options", "Scene drawn from the reference sheet", "Fix a spot",
+        for want in ("Character card and four sheet options", "Scene drawn from the reference sheet; the character matches it", "Fix a spot",
                      "Extend wider", "Style kit saved from frames"):
             self.assertIn(want, names)
 

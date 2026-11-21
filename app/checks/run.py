@@ -279,7 +279,9 @@ FIXES = {
     "blur": {"prompt": "Sharp focus, crisp clean detail.", "negative": "blurry, out of focus, soft focus, motion blur"},
     "count": {"prompt": "", "negative": "extra people, background people, bystanders, crowd, duplicate person, twins"},
     "prompt_match": {"prompt": "", "negative": ""},
-    "character_match": {"prompt": "", "negative": ""},
+    "character_match": {"prompt": "Every person keeps exactly their face, skin tone, hair colour and hairstyle from the "
+                                  "reference.", "negative": "different person, changed skin tone, lighter skin, "
+                                                            "different hair colour"},
 }
 
 

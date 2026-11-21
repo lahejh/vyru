@@ -94,9 +94,13 @@ def check_characters(c: Check) -> None:
     job, res, secs = c.job("Real check: scene with the character", "image.draw",
                            {"prompt": "Rhea Voss cycling through a made-up harbour market in light rain, three-quarter view",
                             "style": "manhwa", "shape": "landscape", "characters": [cid], "people": 1})
-    checks = (res.get("checks") or [{}])[0]
-    c.record("Scene drawn from the reference sheet", job["state"] == "done",
-             f"{secs} s; {checks.get('tries')} tries; scores {json.dumps(checks.get('scores', {}))[:300]}")
+    checks = (res.get("checks") or [{}])[0] or {}
+    why = checks.get("why") or []
+    c.record("Scene drawn from the reference sheet; the character matches it",
+             job["state"] == "done" and not any("doesn't look like" in w for w in why),
+             f"{secs} s; {checks.get('tries')} tries; scores {json.dumps(checks.get('scores', {}))[:200]}")
+    if why:
+        c.note("Other checks on that scene (the picture waits in the review tray)", "; ".join(why)[:300])
     c.keep("scene-with-character", res.get("files"))
     c.made["scene"] = (res.get("items") or [None])[0]
     job, res, secs = c.job("Real check: LoRA package", "lora.package", {"character": cid}, "light")

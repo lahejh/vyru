@@ -21,7 +21,7 @@ def _source(ctx, params) -> Path:
 
 
 def _run_edit(ctx, params, src: Path, instruction: str, extra_images: list[str] | None = None, checks=("blur",),
-              mask: Path | None = None, reference: Path | None = None):
+              mask: Path | None = None, reference: Path | None = None, characters: list | None = None):
     """One MOSS edit of src (Picture 1) with checks and automatic redraws; returns (file, recipe, report).
     With a mask, only its white part may change (the sampler leaves the rest alone)."""
     from .checks import Request
@@ -32,7 +32,8 @@ def _run_edit(ctx, params, src: Path, instruction: str, extra_images: list[str] 
     else:
         images = [str(src)] + list(extra_images or [])
         graph = moss_edit(len(images), size_from_image=True)
-    request = Request(subject="", style=params.get("style"), checks=list(checks) if params.get("checks") != [] else [])
+    request = Request(subject="", style=params.get("style"), characters=list(characters or []),
+                      checks=list(checks) if params.get("checks") != [] else [])
 
     def draw(fixes, seed):
         prompt = instruction + ("" if not fixes["prompt"] else " " + " ".join(fixes["prompt"]))
@@ -146,6 +147,16 @@ def _extend(ctx, params):
     return _finish(ctx, params, out, recipe, report, "extend")
 
 
+def _likeness(ctx, params, src: Path) -> list[dict]:
+    """Who the edited picture is compared with: the library characters' sheets, else the picture itself
+    (the check skips pictures with nobody in them)."""
+    from . import characters as ch
+    item = ctx.app.library.get(str(params.get("image") or params.get("picture") or ""))
+    asked = ((item or {}).get("recipe") or {}).get("asked") or {}
+    chars = ch.check_characters(ch.resolve_characters(ctx.app, asked.get("characters") or params.get("characters")))
+    return chars or [{"name": "the person", "references": [str(src)]}]
+
+
 def _people_refs(ctx, params) -> tuple[list[str], str]:
     """When the picture came from Vyru with library characters, their sheets come along as Picture 2 (and 3),
     so a restyle or outfit swap keeps who they are (the first real check turned a dark-skinned woman light)."""
@@ -173,7 +184,14 @@ def _restyle(ctx, params):
     instruction = (f"Redraw Picture 1 as {words.rstrip('.')}. Keep exactly the same people, faces, skin "
                    "tones, hair colours, clothes and their colours, poses, weather, light and layout; change only "
                    "the drawing style." + (f" {who} The other pictures are only references for the people." if who else ""))
-    edited, recipe, report = _run_edit(ctx, {**params, "style": style}, src, instruction, extra_images=refs)
+    from .checks.marks import family
+    item = ctx.app.library.get(str(params.get("image") or params.get("picture") or ""))
+    before = (((item or {}).get("recipe") or {}).get("asked") or {}).get("style")
+    # likeness can't be measured between a photo-like and a drawn picture (different measuring models)
+    across = before and (family(before) == "realistic") != (family(style) == "realistic")
+    edited, recipe, report = _run_edit(ctx, {**params, "style": style}, src, instruction, extra_images=refs,
+                                       checks=("blur",) if across else ("blur", "character_match"),
+                                       characters=_likeness(ctx, params, src))
     return _finish(ctx, {**params, "style": style}, Path(edited), recipe, report, "restyle")
 
 
@@ -189,5 +207,6 @@ def _outfit_swap(ctx, params):
     refs, keep = _people_refs(ctx, params)
     instruction = (f"In Picture 1, change only {who}'s clothes to {outfit.rstrip('.')}. Keep the face, skin tone, hair, "
                    "body, pose, hands and background exactly the same." + (f" {keep}" if keep else ""))
-    edited, recipe, report = _run_edit(ctx, params, src, instruction, extra_images=refs)
+    edited, recipe, report = _run_edit(ctx, params, src, instruction, extra_images=refs,
+                                       checks=("blur", "character_match"), characters=_likeness(ctx, params, src))
     return _finish(ctx, params, Path(edited), recipe, report, "outfit_swap")
