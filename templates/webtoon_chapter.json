@@ -1,0 +1,120 @@
+{
+  "id": "webtoon_chapter",
+  "name": "Webtoon chapter",
+  "group": "Comics",
+  "weight": "heavy",
+  "description": "Turns a chapter into panels and 800×1280 webtoon slices, with your characters kept consistent.",
+  "keywords": [
+    "webtoon",
+    "manhwa",
+    "chapter",
+    "comic",
+    "panels",
+    "episode"
+  ],
+  "needs": [
+    {
+      "key": "chapter",
+      "label": "Chapter",
+      "kind": "item",
+      "item_kind": "result",
+      "question": "Which chapter should become a webtoon?"
+    },
+    {
+      "key": "style",
+      "label": "Style",
+      "kind": "choice",
+      "question": "Which style should it be drawn in?",
+      "choices": [
+        {
+          "value": "manhwa",
+          "label": "Manhwa",
+          "picture": "styles/manhwa.webp"
+        },
+        {
+          "value": "anime",
+          "label": "Anime",
+          "picture": "styles/anime.webp"
+        },
+        {
+          "value": "realistic",
+          "label": "Realistic",
+          "picture": "styles/realistic.webp"
+        },
+        {
+          "value": "cartoon",
+          "label": "Cartoon",
+          "picture": "styles/cartoon.webp"
+        },
+        {
+          "value": "painted",
+          "label": "Painted",
+          "picture": "styles/painted.webp"
+        }
+      ]
+    },
+    {
+      "key": "panels",
+      "label": "Panels per chapter",
+      "kind": "range",
+      "question": "How many panels per chapter (for example 40-60)?",
+      "default": "40-60"
+    },
+    {
+      "key": "characters",
+      "label": "Characters",
+      "kind": "item",
+      "item_kind": "character",
+      "required": false,
+      "question": "Which characters from the library appear?"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Plan the shots",
+      "block": "writing.storyboard",
+      "params": {
+        "chapter": "{chapter}",
+        "panels": "{panels}"
+      }
+    },
+    {
+      "name": "Draw the panels",
+      "block": "image.draw",
+      "params": {
+        "style": "{style}",
+        "characters": "{characters}"
+      }
+    },
+    {
+      "name": "Check the panels",
+      "block": "check.image",
+      "params": {}
+    },
+    {
+      "name": "Make webtoon slices",
+      "block": "export.webtoon",
+      "params": {
+        "width": 800,
+        "height": 1280
+      }
+    }
+  ],
+  "checks": [
+    "character_match",
+    "prompt_match",
+    "stray_text",
+    "count",
+    "blur",
+    "story"
+  ],
+  "models": [
+    {
+      "family": "MOSS",
+      "fallbacks": [
+        "NovaAnime XL",
+        "Anima"
+      ]
+    }
+  ]
+}

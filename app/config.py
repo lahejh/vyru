@@ -1,0 +1,162 @@
+"""Settings with safe defaults. Stored as JSON in data/settings.json.
+
+Every setting has a default, a type and a plain description; the
+description also feeds the generated settings page in docs/.
+"""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+
+@dataclass(frozen=True)
+class Setting:
+    key: str
+    default: Any
+    help: str
+    choices: tuple = ()
+    minimum: float | None = None
+    maximum: float | None = None
+
+    @property
+    def label(self) -> str:
+        return LABELS.get(self.key, self.key.replace("_", " ").capitalize())
+
+
+LABELS = {
+    "ollama_url": "Ollama address", "comfy_url": "ComfyUI address", "comfy_output_dir": "ComfyUI output folder",
+    "comfy_models_dir": "ComfyUI models folder", "blender_exe": "Blender program", "sketchup_port": "SketchUp add-on port",
+    "guide_model": "Guide model", "port": "Vyru page port", "temp_pause_c": "Pause at (°C)",
+    "temp_resume_c": "Carry on under (°C)", "temp_sustain_s": "Hot for (seconds)", "game_resume": "After a game",
+    "game_list": "My games", "overnight_start": "Overnight from", "overnight_end": "Overnight until",
+    "stall_seconds": "Stuck after (seconds)", "question_level": "Questions before starting",
+    "max_redraws": "Automatic redraws", "low_space_gb": "Low-space warning (GB)", "budget_total_gb": "Total budget (GB)",
+    "budget_project_gb": "Budget per project (GB)", "update_check": "Update check", "internet_allowed": "Internet use",
+    "mode": "Mode", "theme": "Theme", "storyboard_previews": "Storyboard previews",
+}
+
+
+SETTINGS: list[Setting] = [
+    # connections (this PC only)
+    Setting("ollama_url", "http://127.0.0.1:11434", "Where Ollama answers on this PC."),
+    Setting("comfy_url", "http://127.0.0.1:8188", "Where ComfyUI (Comfy Desktop) answers on this PC."),
+    Setting("comfy_output_dir", "", "ComfyUI's output folder; Vyru deletes ComfyUI's own copies after saving."),
+    Setting("comfy_models_dir", "", "ComfyUI's models folder, used to check and install models."),
+    Setting("blender_exe", "", "Path to blender.exe, run in the background without its window."),
+    Setting("sketchup_port", 8791, "Port the Vyru add-on inside SketchUp listens on (this PC only).", minimum=1024, maximum=65535),
+    Setting("guide_model", "", "Local model that guides you. Empty means the Gemma model Ollama has."),
+    Setting("port", 8790, "Port of Vyru's page on this PC.", minimum=1024, maximum=65535),
+    # engine room
+    Setting("temp_pause_c", 85, "Pause at the next safe point if the card stays this hot (°C) for the time below.", minimum=60, maximum=89),
+    Setting("temp_resume_c", 75, "Carry on once the card is back under this temperature (°C).", minimum=50, maximum=85),
+    Setting("temp_sustain_s", 60, "How long (seconds) the card must stay hot before Vyru pauses; shorter spikes are ignored.", minimum=10, maximum=600),
+    Setting("game_resume", "auto", "After a game closes: carry on by itself, or ask first.", choices=("auto", "ask")),
+    Setting("game_list", [], "Extra program names you count as games (for example mygame.exe)."),
+    Setting("overnight_start", "01:00", "Start of the window for heavy jobs you queue for the night."),
+    Setting("overnight_end", "07:00", "End of the overnight window; Vyru stops there and writes a morning summary."),
+    Setting("stall_seconds", 300, "A step that shows no progress for this long counts as stuck.", minimum=30, maximum=7200),
+    # guide
+    Setting("question_level", "normal", "How many questions Gemma asks before starting.", choices=("fewer", "normal", "more")),
+    Setting("max_redraws", 3, "Automatic redraws of a picture that fails the checks, before it waits for you.", minimum=0, maximum=10),
+    # storage
+    Setting("low_space_gb", 50, "Warn when free space on the drive drops below this (GB).", minimum=1, maximum=2000),
+    Setting("budget_total_gb", 0, "Storage budget for all of Vyru in GB (0 = no limit).", minimum=0),
+    Setting("budget_project_gb", 0, "Storage budget per project in GB (0 = no limit).", minimum=0),
+    # updates and internet
+    Setting("update_check", "weekly", "How often Vyru looks for updates and useful new models.", choices=("off", "daily", "weekly", "monthly")),
+    Setting("internet_allowed", True, "Allow approved downloads and the update check. Off means Vyru never goes online."),
+    # interface
+    Setting("mode", "simple", "Simple mode (template forms) or advanced mode (every setting).", choices=("simple", "advanced")),
+    Setting("theme", "dark", "Colour theme.", choices=("dark", "light")),
+    Setting("storyboard_previews", True, "Rough sketches before full renders (can be switched off per project)."),
+]
+
+_BY_KEY = {s.key: s for s in SETTINGS}
+
+
+class SettingsError(ValueError):
+    pass
+
+
+class Settings:
+    def __init__(self, path: Path | None):
+        self.path = Path(path) if path else None
+        self._lock = threading.Lock()
+        self._values: dict[str, Any] = {}
+        if self.path and self.path.exists():
+            try:
+                self._values = json.loads(self.path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                # a damaged file falls back to defaults; the old one is kept aside
+                self.path.replace(self.path.with_suffix(".damaged.json"))
+                self._values = {}
+
+    def get(self, key: str) -> Any:
+        if key not in _BY_KEY:
+            raise KeyError(key)
+        return self._values.get(key, _BY_KEY[key].default)
+
+    __getitem__ = get
+
+    def all(self) -> dict[str, Any]:
+        return {s.key: self.get(s.key) for s in SETTINGS}
+
+    def set(self, key: str, value: Any) -> None:
+        self.update({key: value})
+
+    def update(self, changes: dict[str, Any]) -> None:
+        with self._lock:
+            new = dict(self._values)
+            for key, value in changes.items():
+                new[key] = self._check(key, value)
+            merged = {s.key: new.get(s.key, s.default) for s in SETTINGS}
+            if merged["temp_resume_c"] >= merged["temp_pause_c"]:
+                raise SettingsError("The resume temperature must be lower than the pause temperature.")
+            self._values = new
+            self._save()
+
+    def _check(self, key: str, value: Any) -> Any:
+        if key not in _BY_KEY:
+            raise SettingsError(f"Unknown setting: {key}")
+        s = _BY_KEY[key]
+        d = s.default
+        if isinstance(d, bool):
+            if not isinstance(value, bool):
+                raise SettingsError(f"{key} must be on or off.")
+        elif isinstance(d, int):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise SettingsError(f"{key} must be a number.")
+            value = int(value)
+        elif isinstance(d, list):
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise SettingsError(f"{key} must be a list of names.")
+        elif isinstance(d, str):
+            if not isinstance(value, str):
+                raise SettingsError(f"{key} must be text.")
+            if key in ("overnight_start", "overnight_end"):
+                from .engine.window import parse_hhmm
+                try:
+                    parse_hhmm(value)
+                except ValueError as e:
+                    raise SettingsError(str(e)) from None
+        if s.choices and value not in s.choices:
+            raise SettingsError(f"{key} must be one of: {', '.join(s.choices)}.")
+        if s.minimum is not None and value < s.minimum:
+            raise SettingsError(f"{key} must be at least {s.minimum}.")
+        if s.maximum is not None and value > s.maximum:
+            raise SettingsError(f"{key} must be at most {s.maximum}.")
+        return value
+
+    def _save(self) -> None:
+        if not self.path:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".settings-")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(self._values, f, indent=2, ensure_ascii=False)
+        os.replace(tmp, self.path)

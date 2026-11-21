@@ -1,0 +1,162 @@
+"""Interface — local page, API, live updates and privacy."""
+import http.client
+import json
+import time
+import unittest
+
+from app.config import Settings, SettingsError
+from app.logs import TechLog, clean
+from app.paths import Paths
+from app.server import serve
+from tests.helpers import AppTestCase
+from tests.test_guide import scripted_gemma
+
+
+class ServerTests(AppTestCase):
+    ollama_responder = staticmethod(scripted_gemma)
+
+    def setUp(self):
+        super().setUp()
+        self.httpd = serve(self.app, port=0)
+        self.port = self.httpd.server_address[1]
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        super().tearDown()
+
+    def req(self, method, path, body=None, headers=None, host=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        h = {"Host": host or f"127.0.0.1:{self.port}"}
+        if method == "POST":
+            h["X-Vyru"] = "1"
+            h["Content-Type"] = "application/json"
+        h.update(headers or {})
+        c.request(method, path, body=json.dumps(body) if body is not None else None, headers=h)
+        r = c.getresponse()
+        data = r.read()
+        c.close()
+        return r.status, r.getheader("Cache-Control"), data
+
+    def test_only_listens_on_this_pc(self):
+        """The page answers on 127.0.0.1 only"""
+        self.assertEqual(self.httpd.server_address[0], "127.0.0.1")
+
+    def test_refuses_other_sites(self):
+        """Requests from other sites are refused (wrong host, other origin, cross-site, missing header)"""
+        self.assertEqual(self.req("GET", "/api/status", host="evil.example")[0], 403)
+        self.assertEqual(self.req("GET", "/api/status", headers={"Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(self.req("GET", "/api/status", headers={"Sec-Fetch-Site": "cross-site"})[0], 403)
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        c.request("POST", "/api/pause-all", body="{}", headers={"Host": f"127.0.0.1:{self.port}"})
+        self.assertEqual(c.getresponse().status, 403)  # no X-Vyru header: refused
+        c.close()
+
+    def test_browser_told_not_to_cache(self):
+        """Every answer tells the browser not to keep a copy"""
+        self.assertEqual(self.req("GET", "/api/status")[1], "no-store")
+
+    def test_status_and_templates(self):
+        """Status shows the card and queue; templates are listed"""
+        status, _, data = self.req("GET", "/api/status")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data)["gpu"]["profile"], "12gb")
+        templates = json.loads(self.req("GET", "/api/templates")[2])
+        self.assertTrue(any(t["id"] == "webtoon_chapter" for t in templates))
+
+    def test_guide_flow_from_words_to_job(self):
+        """Words → plan with questions → answers → yes → a job in the queue"""
+        plan = json.loads(self.req("POST", "/api/guide/plan", {"text": "a made-up fox in the snow"})[2])
+        self.assertFalse(plan["ready"])
+        status, _, data = self.req("POST", "/api/guide/approve", {"plan": plan["id"]})
+        self.assertEqual(status, 409)  # questions still open
+        plan = json.loads(self.req("POST", "/api/guide/answer", {"plan": plan["id"], "key": "style",
+                                                                 "you_choose": True})[2])
+        self.assertTrue(plan["ready"])
+        job = json.loads(self.req("POST", "/api/guide/approve", {"plan": plan["id"]})[2])
+        self.assertIn("job", job)
+        self.assertEqual(json.loads(self.req("GET", f"/api/jobs/{job['job']}")[2])["template_id"],
+                         "scene_from_description")
+
+    def test_actions_and_undo(self):
+        """Actions run through the fixed list and can be undone"""
+        self.assertEqual(self.req("POST", "/api/action", {"action": "set_theme", "params": {"value": "light"}})[0], 200)
+        self.assertEqual(self.app.settings.get("theme"), "light")
+        self.req("POST", "/api/undo", {})
+        self.assertEqual(self.app.settings.get("theme"), "dark")
+        self.assertEqual(self.req("POST", "/api/action", {"action": "rm_rf", "params": {}})[0], 400)
+
+    def test_static_files_cannot_escape(self):
+        """The page can't be tricked into serving files outside its folder"""
+        self.assertEqual(self.req("GET", "/../data/vyru.db")[0], 404)
+        self.assertEqual(self.req("GET", "/%2e%2e/app/core.py")[0], 404)
+
+    def test_live_updates(self):
+        """Live updates stream to the page over one open connection"""
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        c.request("GET", "/api/events", headers={"Host": f"127.0.0.1:{self.port}"})
+        r = c.getresponse()
+        self.assertEqual(r.getheader("Content-Type"), "text/event-stream")
+        self.app.events.publish("test", {"n": 1})
+        deadline = time.time() + 3
+        buf = b""
+        while b'"test"' not in buf and time.time() < deadline:
+            buf += r.fp.readline()
+        self.assertIn(b'"test"', buf)
+        c.close()
+
+
+class PrivacyTests(unittest.TestCase):
+    def test_logs_never_hold_story_text(self):
+        """Logs keep codes and counts but never story text or prompts"""
+        log = TechLog(None)
+        story = "a made-up princess walks into the dark forest"
+        e = log.write("job_failed", prompt=story, code="comfy_down", n=3)
+        self.assertEqual(e["prompt"], f"<text:{len(story)}>")
+        self.assertEqual(e["code"], "comfy_down")
+        self.assertEqual(clean({"nested": ["two words"]}), {"nested": ["<text:9>"]})
+
+    def test_deletes_only_inside_vyru(self):
+        """Vyru recognises what is inside its own folder before deleting anything"""
+        p = Paths("/tmp/vyru-root-x")
+        self.assertTrue(p.inside("/tmp/vyru-root-x/cache/a.png"))
+        self.assertFalse(p.inside("/tmp/elsewhere/a.png"))
+
+
+class SettingsTests(unittest.TestCase):
+    def test_defaults_and_validation(self):
+        """Settings have safe defaults and refuse bad values with plain messages"""
+        s = Settings(None)
+        self.assertEqual((s["temp_pause_c"], s["temp_resume_c"], s["overnight_start"]), (85, 75, "01:00"))
+        for key, value in (("temp_pause_c", 95), ("theme", "neon"), ("overnight_end", "7am"),
+                           ("temp_resume_c", 90), ("internet_allowed", "yes")):
+            with self.assertRaises(SettingsError):
+                s.set(key, value)
+
+    def test_saved_and_reloaded(self):
+        """Settings are saved to the Vyru folder and come back after a restart"""
+        import tempfile
+        from pathlib import Path
+        path = Path(tempfile.mkdtemp()) / "settings.json"
+        Settings(path).set("question_level", "fewer")
+        self.assertEqual(Settings(path)["question_level"], "fewer")
+
+
+class DocsTests(AppTestCase):
+    def test_generated_docs_match_the_code(self):
+        """The lists of blocks, templates, settings and actions are rebuilt from the code"""
+        gen = self.root / "docs" / "generated"
+        for name in ("blocks.md", "templates.md", "settings.md", "actions.md"):
+            self.assertTrue((gen / name).exists(), name)
+        self.assertIn("Webtoon chapter", (gen / "templates.md").read_text())
+        self.assertIn("temp_pause_c", (gen / "settings.md").read_text())
+
+    def test_gemma_gets_only_relevant_sections(self):
+        """Gemma is given only the few doc sections that match a question"""
+        found = self.app.docs.relevant("how hot can the card get before pausing", k=2)
+        self.assertLessEqual(len(found), 2)
+        self.assertTrue(found)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vyru</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<div class="shell">
+  <nav class="rail" aria-label="Main">
+    <div class="logo"><span class="dot"></span>Vyru</div>
+    <button class="ri" data-screen="home"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg><span>Home</span></button>
+    <button class="ri" data-screen="project"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Project</span></button>
+    <button class="ri" data-screen="library"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg><span>Library</span></button>
+    <button class="ri" data-screen="templates"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/></svg><span>Templates</span></button>
+    <button class="ri" data-screen="timeline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 10h16M9 5v5M15 5v5"/></svg><span>Timeline</span></button>
+    <button class="ri" data-screen="design3d"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9 5v10l-9 5-9-5V7zM12 12l9-5M12 12L3 7M12 12v10"/></svg><span>3D design</span></button>
+    <button class="ri" data-screen="queue"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span>Queue</span></button>
+    <button class="ri" data-screen="system"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span>System</span></button>
+    <button class="ri help" data-screen="help"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01"/></svg><span>Help</span></button>
+  </nav>
+  <div class="main">
+    <header class="top">
+      <div class="title"><h1 id="screen-title">Home</h1><span class="muted small" id="pc-line">Checking the card…</span></div>
+      <div class="ctl">
+        <div class="seg" role="group" aria-label="Interface mode">
+          <button id="mode-simple" aria-pressed="true">Simple</button><button id="mode-advanced" aria-pressed="false">Advanced</button>
+        </div>
+        <span class="gpu" id="gpu-chip" title="Who holds the card and how hot it is"><span class="led" id="gpu-led"></span><span id="gpu-text">GPU</span></span>
+        <button class="btn ghost" id="pause-all" title="Pause every job and free the card">Pause everything</button>
+        <button class="icon" id="theme" aria-label="Switch dark or light theme"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/></svg></button>
+      </div>
+    </header>
+    <main class="content" id="content" aria-live="polite"></main>
+  </div>
+</div>
+<div class="toast hidden" id="toast" role="status"></div>
+</body>
+</html>

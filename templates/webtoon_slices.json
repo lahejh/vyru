@@ -1,0 +1,35 @@
+{
+  "id": "webtoon_slices",
+  "name": "Webtoon slices",
+  "group": "Export",
+  "weight": "light",
+  "description": "Cuts finished panels into 800×1280 slices for webtoon platforms.",
+  "keywords": [
+    "export",
+    "slices",
+    "webtoon",
+    "upload"
+  ],
+  "needs": [
+    {
+      "key": "panels",
+      "label": "Panels",
+      "kind": "item",
+      "item_kind": "result",
+      "question": "Which finished panels?"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Slice",
+      "block": "export.webtoon",
+      "params": {
+        "panels": "{panels}",
+        "width": 800,
+        "height": 1280
+      }
+    }
+  ],
+  "checks": [],
+  "models": []
+}

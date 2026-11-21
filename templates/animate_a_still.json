@@ -1,0 +1,57 @@
+{
+  "id": "animate_a_still",
+  "name": "Animate a still",
+  "group": "Video",
+  "weight": "heavy",
+  "description": "Brings a picture to life as a short clip, anchored to the original so faces stay the same.",
+  "keywords": [
+    "animate",
+    "video",
+    "clip",
+    "move",
+    "motion",
+    "still"
+  ],
+  "needs": [
+    {
+      "key": "picture",
+      "label": "Picture",
+      "kind": "image",
+      "question": "Which picture should move?"
+    },
+    {
+      "key": "motion",
+      "label": "What happens",
+      "kind": "text",
+      "question": "What should happen in the clip?"
+    },
+    {
+      "key": "seconds",
+      "label": "Length",
+      "kind": "number",
+      "question": "How many seconds (a few seconds per clip)?",
+      "default": 5
+    }
+  ],
+  "steps": [
+    {
+      "name": "Animate",
+      "block": "video.animate",
+      "params": {
+        "image": "{picture}",
+        "motion": "{motion}",
+        "seconds": "{seconds}"
+      }
+    }
+  ],
+  "checks": [
+    "character_match",
+    "blur"
+  ],
+  "models": [
+    {
+      "family": "MiniMax H3",
+      "fallbacks": []
+    }
+  ]
+}

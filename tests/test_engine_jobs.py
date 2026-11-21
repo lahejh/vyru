@@ -1,0 +1,226 @@
+"""Engine room — job queue, GPU handover and watchdog."""
+import datetime as dt
+import threading
+import time
+import unittest
+
+from app.clients.http import ServiceDown
+from app.engine.gpu import DoesNotFit
+from app.engine.jobs import JobStore
+from app.engine.watchdog import explain
+from tests.helpers import AppTestCase
+
+
+def steps(*blocks, **params):
+    return [{"name": f"step {i}", "block": b, "params": dict(params)} for i, b in enumerate(blocks)]
+
+
+class QueueTests(AppTestCase):
+    def test_job_runs_steps_in_order_and_finishes(self):
+        """A job runs its steps in order and ends as done with full progress"""
+        jid = self.app.jobs.create("made-up job", steps("test.wait", "test.wait"), "light")
+        self.assertEqual(self.app.runner.run_next(), jid)
+        job = self.app.jobs.get(jid)
+        self.assertEqual(job["state"], "done")
+        self.assertEqual(job["progress"], 1.0)
+        self.assertEqual([s["state"] for s in job["steps"]], ["done", "done"])
+
+    def test_progress_saved_and_job_resumes_after_restart(self):
+        """Progress is saved after each step, so a job carries on where it stopped after a restart"""
+        jid = self.app.jobs.create("made-up job", steps("test.wait", "test.wait", "test.wait"), "light")
+        self.app.jobs.set(jid, state="running", current_step=2)  # as if Vyru crashed during step 3
+        store = JobStore(self.app.db)
+        self.assertEqual(store.recover(), 1)
+        self.app.runner.run_next()
+        job = self.app.jobs.get(jid)
+        self.assertEqual(job["state"], "done")
+        self.assertEqual([s["state"] for s in job["steps"]][:2], ["queued", "queued"])  # never re-run
+
+    def test_heavy_jobs_wait_for_start(self):
+        """Heavy jobs never start by themselves: they wait for Start"""
+        jid = self.app.jobs.create("made-up render", steps("test.wait"), "heavy")
+        self.assertEqual(self.app.jobs.get(jid)["state"], "waiting")
+        self.assertIsNone(self.app.runner.run_next())
+        self.app.runner.start_job(jid)
+        self.assertEqual(self.app.runner.run_next(), jid)
+        self.assertEqual(self.app.jobs.get(jid)["state"], "done")
+
+    def test_overnight_jobs_run_only_in_the_window(self):
+        """Heavy jobs queued for the night run only inside the overnight window"""
+        jid = self.app.jobs.create("made-up render", steps("test.wait"), "heavy", overnight=True)
+        self.clock.now = dt.datetime(2026, 11, 21, 22, 0)
+        self.assertIsNone(self.app.runner.run_next())
+        self.clock.now = dt.datetime(2026, 11, 22, 2, 0)
+        self.assertEqual(self.app.runner.run_next(), jid)
+        summary = self.app.runner.morning_summary()
+        self.assertEqual(summary["finished"], 1)
+
+    def test_overnight_job_stops_at_window_end(self):
+        """A night job still running when the window ends stops at the next safe point and waits"""
+        jid = self.app.jobs.create("made-up render", steps("test.wait", ticks=50), "heavy", overnight=True)
+        self.clock.now = dt.datetime(2026, 11, 22, 6, 59)
+        job = self.app.runner.next_job()
+
+        def later():
+            time.sleep(0.05)
+            self.clock.now = dt.datetime(2026, 11, 22, 7, 1)
+        threading.Thread(target=later).start()
+        self.app.runner.run_job(job)
+        self.assertEqual(self.app.jobs.get(jid)["state"], "waiting")
+
+    def test_stop_and_pause_a_running_job(self):
+        """Stop and Pause work on a running job at its next safe point"""
+        for action, expected in (("stop_job", "stopped"), ("pause_job", "paused")):
+            jid = self.app.jobs.create("made-up job", steps("test.wait", ticks=200, tick_s=0.005), "light")
+            t = threading.Thread(target=self.app.runner.run_next)
+            t.start()
+            time.sleep(0.1)
+            getattr(self.app.runner, action)(jid)
+            t.join(5)
+            self.assertEqual(self.app.jobs.get(jid)["state"], expected)
+
+    def test_out_of_memory_retries_once_lighter(self):
+        """Out of memory: tries once more with lighter settings, then carries on"""
+        jid = self.app.jobs.create("made-up job", steps("test.oom_once"), "standard")
+        self.app.runner.run_next()
+        job = self.app.jobs.get(jid)
+        self.assertEqual(job["state"], "done")
+        self.assertEqual(job["steps"][0]["attempts"], 2)
+        self.assertEqual(job["steps"][0]["result"], {"lighter": True})
+
+    def test_failure_is_explained_in_plain_words(self):
+        """A failing step stops cleanly with a plain message and no technical text"""
+        jid = self.app.jobs.create("made-up job", steps("image.draw"), "standard")
+        self.app.runner.run_next()
+        job = self.app.jobs.get(jid)
+        self.assertEqual(job["state"], "failed")
+        self.assertTrue(job["error_plain"])
+        self.assertNotIn("Traceback", job["error_plain"])
+
+    def test_queue_empty_frees_the_card(self):
+        """When the queue is empty, everything is released so the PC is free"""
+        self.app.jobs.create("made-up job", steps("test.gpu"), "standard")
+        self.app.runner.run_next()
+        self.assertEqual(self.app.gpu.holder, "comfyui")
+        self.assertIsNone(self.app.runner.run_next())
+        self.assertIsNone(self.app.gpu.holder)
+
+
+class PauseTests(AppTestCase):
+    def run_with(self, change, undo, ticks=200):
+        jid = self.app.jobs.create("made-up job", steps("test.gpu", ticks=ticks, tick_s=0.01), "standard")
+        t = threading.Thread(target=self.app.runner.run_next)
+        t.start()
+        time.sleep(0.08)
+        change()
+        self.app.runner._last_tick = 0
+        time.sleep(1.3)
+        paused_state = (sorted(self.app.runner.pause_reasons), self.app.gpu.holder)
+        undo()
+        self.app.runner._last_tick = 0
+        t.join(10)
+        return jid, paused_state
+
+    def test_game_pauses_job_and_frees_card(self):
+        """When a game starts, the job stops at a safe point, the card is freed, and it resumes after"""
+        game = (5150, "C+G", r"C:\Program Files (x86)\Steam\steamapps\common\Made Up\madeup.exe", 4000)
+        jid, (reasons, holder) = self.run_with(lambda: self.smi.processes.append(game),
+                                               lambda: self.smi.processes.clear())
+        self.assertIn("game", reasons)
+        self.assertIsNone(holder)
+        self.assertEqual(self.app.jobs.get(jid)["state"], "done")
+        self.assertTrue(self.app.log.find("paused_game"))
+
+    def test_game_closed_waits_for_resume_when_set_to_ask(self):
+        """With 'ask first', Vyru waits for Resume after the game closes"""
+        self.app.settings.set("game_resume", "ask")
+        self.smi.processes.append((1, "C+G", r"C:\Riot Games\x\x.exe", 100))
+        self.app.runner.tick(force=True)
+        self.smi.processes.clear()
+        self.app.runner.tick(force=True)
+        self.assertIn("game_closed", self.app.runner.pause_reasons)
+        self.app.runner.resume_all()
+        self.assertEqual(self.app.runner.pause_reasons, set())
+
+    def test_heat_pauses_and_resumes(self):
+        """A hot card pauses the job at a safe point; under 75 °C it carries on"""
+        self.app.thermal.configure(85, 75, 0.1)
+
+        def cool():
+            self.smi.temp = 70
+        jid, (reasons, holder) = self.run_with(lambda: setattr(self.smi, "temp", 88), cool)
+        self.assertIn("heat", reasons)
+        self.assertEqual(self.app.jobs.get(jid)["state"], "done")
+        self.assertTrue(self.app.log.find("paused_heat"))
+
+    def test_pause_everything_button(self):
+        """Pause everything stops new work until Resume"""
+        self.app.runner.pause_all()
+        jid = self.app.jobs.create("made-up job", steps("test.wait"), "light")
+        self.assertIsNone(self.app.runner.run_next())
+        self.app.runner.resume_all()
+        self.assertEqual(self.app.runner.run_next(), jid)
+
+
+class HandoverTests(AppTestCase):
+    unload_delay = 0.3
+
+    def test_comfy_waits_until_gemma_is_confirmed_gone(self):
+        """Before ComfyUI draws, every Ollama model is unloaded and confirmed gone"""
+        self.ollama.load("gemma-test:latest")
+        started = time.monotonic()
+        self.app.gpu.acquire("comfyui")
+        self.assertGreaterEqual(time.monotonic() - started, 0.25)  # waited for the slow unload
+        self.assertEqual(self.ollama.still_loaded(), [])
+        self.assertEqual(self.app.gpu.holder, "comfyui")
+
+    def test_gemma_frees_comfy_first(self):
+        """Before Gemma runs, ComfyUI frees its models"""
+        self.app.gpu.acquire("comfyui")
+        self.comfy.models_loaded = True
+        self.app.gpu.acquire("gemma")
+        self.assertFalse(self.comfy.models_loaded)
+        self.assertGreaterEqual(self.comfy.free_calls, 1)
+
+    def test_blender_frees_both(self):
+        """Before Blender renders, both Gemma and ComfyUI are freed"""
+        self.ollama.load("gemma-test:latest")
+        self.comfy.models_loaded = True
+        self.app.gpu.acquire("blender")
+        self.assertEqual(self.ollama.still_loaded(), [])
+        self.assertFalse(self.comfy.models_loaded)
+
+    def test_job_too_big_for_the_card(self):
+        """If a job won't fit in the card's free memory, Vyru says so"""
+        self.smi.used = 11000
+        with self.assertRaises(DoesNotFit):
+            self.app.gpu.acquire("comfyui", need_mb=4000)
+
+    def test_hardware_profile_detected(self):
+        """Each PC detects its own card size (12 GB on PC one, 16 GB on HBL)"""
+        self.assertEqual(self.app.monitor.read().profile, "12gb")
+        self.smi.total = 16376
+        self.assertEqual(self.app.monitor.read().profile, "16gb")
+
+    def test_missing_nvidia_smi_is_harmless(self):
+        """Without nvidia-smi the readings are empty instead of crashing"""
+        self.smi.broken = True
+        self.assertIsNone(self.app.monitor.read().temp_c)
+
+
+class WatchdogTests(unittest.TestCase):
+    def test_plain_messages_with_fix_buttons(self):
+        """Programs going down are explained in plain words with a fix button"""
+        p = explain(ServiceDown("ComfyUI", "http://127.0.0.1:8188"))
+        self.assertIn("Comfy Desktop", p.plain)
+        self.assertEqual(p.fix, "open_comfy")
+        self.assertEqual(explain(ServiceDown("Ollama", "x")).fix, "start_ollama")
+
+    def test_out_of_memory_recognised(self):
+        """Out-of-memory errors are recognised and retried lighter"""
+        self.assertTrue(explain(RuntimeError("CUDA error: out of memory")).retry_lighter)
+        self.assertFalse(explain(ValueError("x")).retry_lighter)
+
+
+if __name__ == "__main__":
+    unittest.main()

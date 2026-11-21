@@ -1,0 +1,168 @@
+"""Wires every part together. One VyruApp per running Vyru."""
+from __future__ import annotations
+
+import datetime as dt
+import os
+import secrets
+import time
+from pathlib import Path
+
+from . import VERSION, docsgen
+from .blocks import REGISTRY
+from .clients.comfy import ComfyClient
+from .clients.http import ServiceDown, ServiceError
+from .clients.ollama import OllamaClient
+from .config import Settings
+from .db import Database
+from .engine.games import GameWatch
+from .engine.gpu import GpuMonitor, GpuScheduler
+from .engine.jobs import JobStore, Runner
+from .engine.thermal import TemperatureWatch
+from .events import EventBus
+from .guide.actions import Action, ActionList
+from .guide.gemma import Guide
+from .guide.templates import load_templates
+from .history import History
+from .library import Library
+from .logs import TechLog
+from .paths import Paths
+
+
+class VyruApp:
+    def __init__(self, root=None, *, smi_runner=None, ollama_url: str | None = None, comfy_url: str | None = None,
+                 clock=dt.datetime.now, runner_poll: float = 0.5, confirm_timeout: float = 30):
+        self.paths = Paths(root).ensure()
+        self.settings = Settings(self.paths.settings_file)
+        self.log = TechLog(self.paths.logs)
+        self.events = EventBus()
+        self.db = Database(self.paths.database)
+        self.ollama = OllamaClient(ollama_url or self.settings.get("ollama_url"))
+        self.comfy = ComfyClient(comfy_url or self.settings.get("comfy_url"))
+        self.monitor = GpuMonitor(smi_runner) if smi_runner else GpuMonitor()
+        self.gpu = GpuScheduler(self.monitor, self.ollama, self.comfy, self.log, self.events, confirm_timeout)
+        s = self.settings
+        self.thermal = TemperatureWatch(s.get("temp_pause_c"), s.get("temp_resume_c"), s.get("temp_sustain_s"))
+        self.games = GameWatch(s.get("game_list"), own_pids={os.getpid()})
+        self.jobs = JobStore(self.db)
+        self.blocks = REGISTRY
+        self.templates = load_templates(self.paths.templates, self.blocks)
+        self.history = History(self.db)
+        self.library = Library(self.db, self.paths.library)
+        self.actions = self._build_actions()
+        docsgen.generate(self.paths.docs, self.blocks, self.templates, self.actions)
+        self.docs = docsgen.DocsIndex(self.paths.docs)
+        self._guide_model: str | None = None
+        self.guide = Guide(self.ollama, self.guide_model, self.templates, self.actions, self.docs, self.log, s)
+        self.runner = Runner(self, self.jobs, self.blocks, self.gpu, self.monitor, self.thermal, self.games, s,
+                             self.log, self.events, clock=clock, poll=runner_poll)
+        self.plans: dict = {}
+        self.session_token = secrets.token_urlsafe(16)
+        self.started = time.time()
+        self.log.write("start", version=VERSION)
+
+    # ------------------------------------------------------------ helpers used by blocks
+    def guide_model(self) -> str:
+        if self._guide_model is None:
+            self._guide_model = self.ollama.pick_guide_model(self.settings.get("guide_model"))
+            if not self._guide_model:
+                raise ServiceDown("Ollama", self.ollama.base, "no model")
+        return self._guide_model
+
+    def output_folder(self, job: dict) -> Path:
+        if job.get("project_id"):
+            row = self.db.one("SELECT folder FROM projects WHERE id=?", (job["project_id"],))
+            if row:
+                return self.paths.projects / row["folder"] / "results"
+        return self.paths.library / "results" / dt.date.today().isoformat()
+
+    def delete_comfy_copy(self, f: dict) -> bool:
+        """Delete ComfyUI's own copy of a result once Vyru has saved it (as 1.0 did)."""
+        out_dir = self.settings.get("comfy_output_dir")
+        if not out_dir or f.get("type", "output") != "output":
+            return False
+        path = Path(out_dir) / f.get("subfolder", "") / f["filename"]
+        try:
+            if path.resolve().is_relative_to(Path(out_dir).resolve()) and path.is_file():
+                path.unlink()
+                return True
+        except OSError:
+            pass
+        return False
+
+    def create_project(self, name: str) -> str:
+        pid = secrets.token_hex(6)
+        folder = secrets.token_hex(8)  # random folder names: nothing about the story shows on disk
+        (self.paths.projects / folder).mkdir(parents=True)
+        self.db.execute("INSERT INTO projects(id, name, folder, created) VALUES (?,?,?,?)",
+                        (pid, name, folder, time.time()))
+        return pid
+
+    def apply_settings(self) -> None:
+        s = self.settings
+        self.thermal.configure(s.get("temp_pause_c"), s.get("temp_resume_c"), s.get("temp_sustain_s"))
+        self.games.extra = {g.lower() for g in s.get("game_list")}
+        self.runner.watchdog.stall_seconds = s.get("stall_seconds")
+
+    def services(self) -> dict:
+        def up(client):
+            try:
+                client.ping()
+                return True
+            except (ServiceDown, ServiceError):
+                return False
+        return {"ollama": up(self.ollama), "comfyui": up(self.comfy)}
+
+    def status(self) -> dict:
+        r = self.monitor.read()
+        counts = {}
+        for row in self.db.query("SELECT state, COUNT(*) n FROM jobs GROUP BY state"):
+            counts[row["state"]] = row["n"]
+        return {"version": VERSION, "gpu": {"name": r.name, "temp_c": r.temp_c, "used_mb": r.used_mb,
+                                            "total_mb": r.total_mb, "profile": r.profile, "holder": self.gpu.holder},
+                "paused": sorted(self.runner.pause_reasons), "jobs": counts, "thermal": self.thermal.summary(),
+                "mode": self.settings.get("mode"), "theme": self.settings.get("theme")}
+
+    # ------------------------------------------------------------ the fixed action list
+    def _build_actions(self) -> ActionList:
+        al = ActionList()
+        s = self.settings
+
+        def setter(key):
+            def handler(value):
+                s.set(key, value)
+                self.apply_settings()
+                self.events.publish("settings", {key: value})
+                return {key: value}
+            return handler
+
+        def undo_setter(key):
+            return lambda params: {"action": f"set_{key}", "params": {"value": s.get(key)}}
+
+        al.add(Action("set_theme", "Switch between dark and light.", {"value": "choice"}, setter("theme"),
+                      undo_setter("theme"), choices={"value": ("dark", "light")}))
+        al.add(Action("set_mode", "Switch between simple and advanced mode.", {"value": "choice"}, setter("mode"),
+                      undo_setter("mode"), choices={"value": ("simple", "advanced")}))
+        al.add(Action("set_question_level", "Ask fewer or more questions before starting.", {"value": "choice"},
+                      setter("question_level"), undo_setter("question_level"),
+                      choices={"value": ("fewer", "normal", "more")}))
+        al.add(Action("pause_everything", "Pause every job and free the card.", {}, lambda: self.runner.pause_all()))
+        al.add(Action("resume_everything", "Carry on after a pause.", {}, lambda: self.runner.resume_all()))
+        al.add(Action("start_job", "Start or retry a job.", {"job": "id"}, lambda job: self.runner.start_job(job)))
+        al.add(Action("pause_job", "Pause one job at its next safe point.", {"job": "id"},
+                      lambda job: self.runner.pause_job(job)))
+        al.add(Action("stop_job", "Stop one job.", {"job": "id"}, lambda job: self.runner.stop_job(job), confirm=True))
+        al.add(Action("lock_item", "Lock a library item so it can't be changed by accident.", {"item": "id"},
+                      lambda item: self.library.lock(item, True),
+                      lambda p: {"action": "unlock_item", "params": {"item": p["item"]}}))
+        al.add(Action("unlock_item", "Unlock a library item.", {"item": "id"},
+                      lambda item: self.library.lock(item, False),
+                      lambda p: {"action": "lock_item", "params": {"item": p["item"]}}))
+        al.add(Action("favourite_item", "Mark a library item as a favourite.", {"item": "id", "on": "yesno"},
+                      lambda item, on: self.library.favourite(item, on),
+                      lambda p: {"action": "favourite_item", "params": {"item": p["item"], "on": not p["on"]}}))
+        return al
+
+    def close(self) -> None:
+        self.runner.shutdown()
+        self.log.write("stop")
+        self.db.close()

@@ -1,0 +1,73 @@
+"""Watchdog: spots stuck steps, programs going down and out-of-memory errors,
+and explains each in plain words with a fix button where a fix exists."""
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass
+
+from ..clients.http import ServiceDown, ServiceError
+
+OOM = re.compile(r"out of memory|outofmemory|cuda error: out of memory|allocation on device|"
+                 r"not enough memory|cublas_status_alloc_failed", re.I)
+
+
+@dataclass(frozen=True)
+class Problem:
+    code: str
+    plain: str            # shown to the user
+    fix: str | None = None  # id of a fix action, if one exists
+    retry_lighter: bool = False
+
+
+FIXES = {
+    "open_comfy": "Open Comfy Desktop",
+    "start_ollama": "Start Ollama",
+    "open_sketchup": "Open SketchUp",
+    "lighter_settings": "Try lighter settings",
+    "free_space": "Open Cleanup",
+}
+
+
+def explain(error: BaseException) -> Problem:
+    """Turn any failure into a plain message. Never includes prompts or story text."""
+    if isinstance(error, ServiceDown):
+        if error.service == "ComfyUI":
+            return Problem("comfy_down", "Comfy Desktop is closed or not answering — open it, then press Retry.",
+                           "open_comfy")
+        if error.service == "Ollama":
+            return Problem("ollama_down", "Ollama isn't answering — start it, then press Retry.", "start_ollama")
+        if error.service == "SketchUp":
+            return Problem("sketchup_down", "SketchUp isn't open, or the Vyru add-on isn't running in it.",
+                           "open_sketchup")
+        return Problem("service_down", f"{error.service} isn't answering.")
+    text = f"{type(error).__name__}: {error} {getattr(error, 'body', '')}"
+    if OOM.search(text):
+        return Problem("out_of_memory", "The card ran out of memory. Vyru will try once more with lighter settings.",
+                       "lighter_settings", retry_lighter=True)
+    if isinstance(error, TimeoutError):
+        return Problem("timeout", "This step took far longer than expected and was stopped.", "lighter_settings",
+                       retry_lighter=True)
+    if isinstance(error, ServiceError):
+        return Problem("service_error", f"{error.service} reported an error while working on this step.")
+    if isinstance(error, OSError) and getattr(error, "errno", None) == 28:
+        return Problem("disk_full", "The drive is full. Free some space, then press Retry.", "free_space")
+    return Problem("unexpected", "Something unexpected went wrong in this step. The technical log has the details.")
+
+
+class Watchdog:
+    def __init__(self, stall_seconds: float = 300, clock=time.monotonic):
+        self.stall_seconds = stall_seconds
+        self.clock = clock
+        self._last: dict[str, float] = {}
+
+    def progress(self, key: str) -> None:
+        self._last[key] = self.clock()
+
+    def done(self, key: str) -> None:
+        self._last.pop(key, None)
+
+    def stalled(self, stall_seconds: float | None = None) -> list[str]:
+        limit = stall_seconds or self.stall_seconds
+        now = self.clock()
+        return [k for k, t in self._last.items() if now - t > limit]

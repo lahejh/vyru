@@ -1,0 +1,47 @@
+{
+  "id": "character_voice_lines",
+  "name": "Character voice lines",
+  "group": "Audio",
+  "weight": "standard",
+  "description": "Speaks lines in a character's voice from the library.",
+  "keywords": [
+    "voice",
+    "lines",
+    "speak",
+    "dialogue",
+    "narration",
+    "audio"
+  ],
+  "needs": [
+    {
+      "key": "voice",
+      "label": "Voice",
+      "kind": "item",
+      "item_kind": "voice",
+      "question": "Whose voice?"
+    },
+    {
+      "key": "lines",
+      "label": "Lines",
+      "kind": "text",
+      "question": "Which lines should be spoken?"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Speak",
+      "block": "audio.voice",
+      "params": {
+        "voice": "{voice}",
+        "text": "{lines}"
+      }
+    }
+  ],
+  "checks": [],
+  "models": [
+    {
+      "family": "Chatterbox",
+      "fallbacks": []
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "id": "fix_a_spot",
+  "name": "Fix a spot",
+  "group": "Edits",
+  "weight": "standard",
+  "description": "Redraws only the area you mark, for example hair that shouldn't be there.",
+  "keywords": [
+    "fix",
+    "spot",
+    "repair",
+    "inpaint",
+    "change part",
+    "remove"
+  ],
+  "needs": [
+    {
+      "key": "picture",
+      "label": "Picture",
+      "kind": "image",
+      "question": "Which picture?"
+    },
+    {
+      "key": "change",
+      "label": "What to change",
+      "kind": "text",
+      "question": "What should the marked area become?"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Redraw the spot",
+      "block": "edit.fix_spot",
+      "params": {
+        "image": "{picture}",
+        "change": "{change}"
+      }
+    }
+  ],
+  "checks": [
+    "prompt_match",
+    "blur"
+  ],
+  "models": [
+    {
+      "family": "MOSS",
+      "fallbacks": [
+        "NovaAnime XL"
+      ]
+    }
+  ]
+}

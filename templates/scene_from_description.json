@@ -1,0 +1,105 @@
+{
+  "id": "scene_from_description",
+  "name": "Scene from a description",
+  "group": "Images",
+  "weight": "standard",
+  "description": "One picture from what you describe, in the style you pick.",
+  "keywords": [
+    "picture",
+    "image",
+    "scene",
+    "draw",
+    "illustration",
+    "make"
+  ],
+  "needs": [
+    {
+      "key": "scene",
+      "label": "The scene",
+      "kind": "text",
+      "question": "What should the picture show?"
+    },
+    {
+      "key": "style",
+      "label": "Style",
+      "kind": "choice",
+      "question": "Which style should it be drawn in?",
+      "choices": [
+        {
+          "value": "manhwa",
+          "label": "Manhwa",
+          "picture": "styles/manhwa.webp"
+        },
+        {
+          "value": "anime",
+          "label": "Anime",
+          "picture": "styles/anime.webp"
+        },
+        {
+          "value": "realistic",
+          "label": "Realistic",
+          "picture": "styles/realistic.webp"
+        },
+        {
+          "value": "cartoon",
+          "label": "Cartoon",
+          "picture": "styles/cartoon.webp"
+        },
+        {
+          "value": "painted",
+          "label": "Painted",
+          "picture": "styles/painted.webp"
+        }
+      ]
+    },
+    {
+      "key": "shape",
+      "label": "Shape",
+      "kind": "choice",
+      "question": "Which shape?",
+      "default": "square",
+      "choices": [
+        {
+          "value": "square",
+          "label": "Square"
+        },
+        {
+          "value": "portrait",
+          "label": "Tall"
+        },
+        {
+          "value": "landscape",
+          "label": "Wide"
+        }
+      ],
+      "required": false
+    }
+  ],
+  "steps": [
+    {
+      "name": "Draw",
+      "block": "comfy.workflow",
+      "params": {
+        "workflow": "moss_txt2img",
+        "prompt": "{scene}",
+        "style": "{style}",
+        "shape": "{shape}"
+      }
+    }
+  ],
+  "checks": [
+    "prompt_match",
+    "stray_text",
+    "count",
+    "blur"
+  ],
+  "models": [
+    {
+      "family": "MOSS",
+      "fallbacks": [
+        "NovaAnime XL",
+        "Anima"
+      ]
+    }
+  ]
+}

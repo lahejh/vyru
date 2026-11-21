@@ -1,0 +1,66 @@
+{
+  "id": "furniture_piece",
+  "name": "Furniture piece",
+  "group": "3D design",
+  "weight": "standard",
+  "description": "Designs a piece of furniture in SketchUp from your description, sketch or photo; sizes are confirmed first.",
+  "keywords": [
+    "furniture",
+    "table",
+    "chair",
+    "shelf",
+    "cabinet",
+    "desk",
+    "design",
+    "3d"
+  ],
+  "needs": [
+    {
+      "key": "what",
+      "label": "What it is",
+      "kind": "text",
+      "question": "What piece of furniture is it?"
+    },
+    {
+      "key": "width",
+      "label": "Width",
+      "kind": "size",
+      "question": "How wide is it, with the unit (for example 120 cm)?"
+    },
+    {
+      "key": "depth",
+      "label": "Depth",
+      "kind": "size",
+      "question": "How deep is it, with the unit?"
+    },
+    {
+      "key": "height",
+      "label": "Height",
+      "kind": "size",
+      "question": "How tall is it, with the unit?"
+    },
+    {
+      "key": "material",
+      "label": "Material",
+      "kind": "item",
+      "item_kind": "material",
+      "required": false,
+      "question": "Which material from the library?"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Build in SketchUp",
+      "block": "design3d.build",
+      "params": {
+        "what": "{what}",
+        "width": "{width}",
+        "depth": "{depth}",
+        "height": "{height}",
+        "material": "{material}"
+      }
+    }
+  ],
+  "checks": [],
+  "models": []
+}

@@ -1,0 +1,41 @@
+{
+  "id": "import_novel",
+  "name": "Import your own novel",
+  "group": "Writing",
+  "weight": "light",
+  "description": "Splits your Word, text or PDF novel into chapters; Gemma builds the story memory once and you confirm the characters.",
+  "keywords": [
+    "novel",
+    "import",
+    "book",
+    "chapters",
+    "story",
+    "word",
+    "pdf"
+  ],
+  "needs": [
+    {
+      "key": "file",
+      "label": "Novel file",
+      "kind": "item",
+      "item_kind": "result",
+      "question": "Which file is the novel?"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Split into chapters",
+      "block": "writing.import_novel",
+      "params": {
+        "file": "{file}"
+      }
+    },
+    {
+      "name": "Build story memory",
+      "block": "gemma.story_memory",
+      "params": {}
+    }
+  ],
+  "checks": [],
+  "models": []
+}

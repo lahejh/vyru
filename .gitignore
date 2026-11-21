@@ -1,0 +1,13 @@
+# Vyru: only code, templates, workflows, the add-on and docs go into Git.
+# Projects, the library, outputs, models, logs and the private Python never do.
+python/
+tools/
+data/
+library/
+projects/
+cache/
+backups/
+logs/
+models/
+__pycache__/
+*.pyc

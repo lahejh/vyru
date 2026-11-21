@@ -1,0 +1,94 @@
+{
+  "id": "character_sheet",
+  "name": "Character sheet",
+  "group": "Characters",
+  "weight": "standard",
+  "description": "Makes a new library character: card, four sheet options to pick from, then the full reference sheet.",
+  "keywords": [
+    "character",
+    "sheet",
+    "reference",
+    "turnaround",
+    "new character",
+    "design"
+  ],
+  "needs": [
+    {
+      "key": "description",
+      "label": "What the character looks like",
+      "kind": "text",
+      "question": "Describe the character: look, age, hair, clothes."
+    },
+    {
+      "key": "style",
+      "label": "Style",
+      "kind": "choice",
+      "question": "Which style should it be drawn in?",
+      "choices": [
+        {
+          "value": "manhwa",
+          "label": "Manhwa",
+          "picture": "styles/manhwa.webp"
+        },
+        {
+          "value": "anime",
+          "label": "Anime",
+          "picture": "styles/anime.webp"
+        },
+        {
+          "value": "realistic",
+          "label": "Realistic",
+          "picture": "styles/realistic.webp"
+        },
+        {
+          "value": "cartoon",
+          "label": "Cartoon",
+          "picture": "styles/cartoon.webp"
+        },
+        {
+          "value": "painted",
+          "label": "Painted",
+          "picture": "styles/painted.webp"
+        }
+      ]
+    },
+    {
+      "key": "fixed_traits",
+      "label": "Traits that never change",
+      "kind": "text",
+      "required": false,
+      "question": "Anything that must never change, such as a bald head or a scar?"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Draft the card",
+      "block": "gemma.text",
+      "params": {
+        "prompt": "Write a short character card from this description: {description}. Never-changing traits: {fixed_traits}"
+      }
+    },
+    {
+      "name": "Draw sheet options",
+      "block": "image.draw",
+      "params": {
+        "style": "{style}",
+        "count": 4,
+        "kind": "sheet"
+      }
+    }
+  ],
+  "checks": [
+    "prompt_match",
+    "stray_text",
+    "blur"
+  ],
+  "models": [
+    {
+      "family": "MOSS",
+      "fallbacks": [
+        "NovaAnime XL"
+      ]
+    }
+  ]
+}
