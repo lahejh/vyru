@@ -87,7 +87,7 @@ class ModelStore:
                     raise ModelMissing(name)
                 import onnxruntime as ort
                 opts = ort.SessionOptions()
-                opts.log_severity_level = 3
+                opts.log_severity_level = 4  # errors come back as exceptions; no console noise
                 if self.threads:
                     opts.intra_op_num_threads = self.threads
                 providers = self.providers()
@@ -95,7 +95,18 @@ class ModelStore:
                     opts.enable_mem_pattern = False
                     opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
                 t0 = time.perf_counter()
-                self._sessions[name] = ort.InferenceSession(str(p), opts, providers=providers)
+                # Some ONNX Runtime versions trip over their own most aggressive fusions on fp16 models
+                # (1.24 on SigLIP 2's text model); a gentler optimisation level gives the same results.
+                levels = (ort.GraphOptimizationLevel.ORT_ENABLE_ALL, ort.GraphOptimizationLevel.ORT_ENABLE_EXTENDED,
+                          ort.GraphOptimizationLevel.ORT_ENABLE_BASIC)
+                for i, level in enumerate(levels):
+                    opts.graph_optimization_level = level
+                    try:
+                        self._sessions[name] = ort.InferenceSession(str(p), opts, providers=providers)
+                        break
+                    except Exception:  # noqa: BLE001 — onnxruntime raises its own Fail type
+                        if i == len(levels) - 1:
+                            raise
                 self.load_seconds[name] = round(time.perf_counter() - t0, 2)
             return self._sessions[name]
 
