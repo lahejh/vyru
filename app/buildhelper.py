@@ -48,6 +48,17 @@ def read_request(path: Path) -> tuple[str, list[str]] | None:
     return name, ALLOWED[name]
 
 
+_STARTED = time.time()
+
+
+def _code_changed() -> bool:
+    here = Path(__file__)
+    try:
+        return here.stat().st_mtime > _STARTED + 1
+    except OSError:
+        return False
+
+
 def serve(paths: Paths, once: bool = False, python: str = sys.executable, say=print) -> None:
     inbox, logs = paths.root / "inbox", paths.logs
     inbox.mkdir(exist_ok=True)
@@ -75,6 +86,9 @@ def serve(paths: Paths, once: bool = False, python: str = sys.executable, say=pr
             say(time.strftime("%H:%M ") + f"{name} finished (exit {code}).")
         if once:
             return
+        if _code_changed():  # Claude updated Vyru: start again with the new code
+            say("Vyru was updated; restarting the helper with the new version …")
+            os.execv(python, [python, "-m", "app.buildhelper"])
         time.sleep(3)
 
 

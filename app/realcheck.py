@@ -247,8 +247,27 @@ def heat(n: int = 20, app: VyruApp | None = None, say=print) -> int:
     return 0 if job["state"] == "done" else 1
 
 
+def queued_mode(paths) -> dict | None:
+    """A build-helper started before an update only knows 'realcheck'; Claude leaves a small note
+    (inbox\realcheck-mode.json: node-info or heat) to pick which of Vyru's own checks it runs."""
+    note = paths.root / "inbox" / "realcheck-mode.json"
+    if not note.exists():
+        return None
+    try:
+        data = json.loads(note.read_text(encoding="utf-8"))
+    finally:
+        note.unlink()
+    return data if isinstance(data, dict) and data.get("mode") in ("node-info", "heat") else None
+
+
 if __name__ == "__main__":
     import sys
+    from .paths import Paths
+    mode = queued_mode(Paths())
+    if mode and mode["mode"] == "node-info":
+        raise SystemExit(node_info())
+    if mode and mode["mode"] == "heat":
+        raise SystemExit(heat(max(1, min(int(mode.get("n", 20)), 60))))
     if "--node-info" in sys.argv:
         raise SystemExit(node_info())
     if "--heat" in sys.argv:
