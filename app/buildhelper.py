@@ -1,0 +1,76 @@
+"""Build helper — only for the build, started by you with BuildHelper.bat.
+
+Claude's shell on this PC can't start Windows programs, so while this window is
+open it watches C:\\Vyru\\inbox\\ for a request file and runs ONE of Vyru's own
+checks — nothing else:
+
+  selfcheck        every automatic test
+  realcheck        the real check on the graphics card (made-up pictures only)
+  check-installed  the read-only list of what's installed
+  setup            installs what's still missing from the approved list
+
+Each run is a fresh Vyru process, so the newest code is always used. Output goes
+live to logs\\helper-<id>.txt. Close this window to stop it.
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from .paths import Paths
+
+ALLOWED = {
+    "selfcheck": ["-m", "app.selfcheck"],
+    "realcheck": ["-m", "app.realcheck", "--yes"],
+    "check-installed": ["-m", "app.setup_pc", "--check-only"],
+    "setup": ["-m", "app.setup_pc", "--yes"],
+}
+
+
+def read_request(path: Path) -> tuple[str, list[str]] | None:
+    """A request is {"run": "<one of ALLOWED>"}. Anything else is ignored and left for you to see."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    name = data.get("run") if isinstance(data, dict) else None
+    if not isinstance(name, str) or name not in ALLOWED or not re.fullmatch(r"[\w-]{1,40}", path.stem):
+        return None
+    return name, ALLOWED[name]
+
+
+def serve(paths: Paths, once: bool = False, python: str = sys.executable, say=print) -> None:
+    inbox, logs = paths.root / "inbox", paths.logs
+    inbox.mkdir(exist_ok=True)
+    logs.mkdir(exist_ok=True)
+    say(__doc__)
+    say("Waiting for requests …")
+    while True:
+        for req in sorted(inbox.glob("*.request")):
+            parsed = read_request(req)
+            if not parsed:
+                req.rename(req.with_suffix(".ignored"))
+                say(f"Ignored {req.name} (not one of Vyru's checks).")
+                continue
+            name, args = parsed
+            rid = req.stem
+            log = logs / f"helper-{rid}.txt"
+            say(time.strftime("%H:%M ") + f"Running {name} …")
+            req.rename(req.with_suffix(".running"))
+            with open(log, "w", encoding="utf-8", buffering=1) as out:
+                code = subprocess.call([python, "-u", *args], cwd=paths.root, stdout=out, stderr=subprocess.STDOUT,
+                                       stdin=subprocess.DEVNULL)
+            (inbox / f"{rid}.done").write_text(json.dumps({"run": name, "exit": code, "log": log.name}), encoding="utf-8")
+            req.with_suffix(".running").unlink(missing_ok=True)
+            say(time.strftime("%H:%M ") + f"{name} finished (exit {code}).")
+        if once:
+            return
+        time.sleep(3)
+
+
+if __name__ == "__main__":
+    serve(Paths())

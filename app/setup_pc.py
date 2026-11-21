@@ -68,11 +68,23 @@ class Runner:
         self.log = log
 
     def __call__(self, cmd: list[str], timeout: float = 3600) -> int:
+        """Runs a command and shows its output live, so long installs don't look stuck."""
         self.log.append("$ " + " ".join(cmd))
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, creationflags=NO_WINDOW)
-        tail = (p.stdout + p.stderr).strip().splitlines()[-15:]
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+                             creationflags=NO_WINDOW)
+        tail: list[str] = []
+        start = time.monotonic()
+        for line in p.stdout:
+            line = line.rstrip()
+            if line:
+                print("     " + line[:150], flush=True)
+                tail = (tail + [line])[-40:]
+            if time.monotonic() - start > timeout:
+                p.kill()
+                break
+        code = p.wait()
         self.log += ["  " + line for line in tail]
-        return p.returncode
+        return code
 
 
 def build_plan(paths: Paths, report: inventory.Report, run, comfy_models: Path | None, opener=downloads._open,
@@ -112,6 +124,9 @@ def build_plan(paths: Paths, report: inventory.Report, run, comfy_models: Path |
     partial = paths.cache / "downloads"
     for item in downloads.CATALOG:
         if item.part != "now":
+            continue
+        if item.number == 4 and report.ffmpeg:
+            plan.notes.append(f"Item 4 (ffmpeg) is already installed ({report.ffmpeg}) and will be reused.")
             continue
         if item.target == "comfy" and comfy_models is None:
             plan.notes.append(f"Item {item.number} ({item.name}) skipped: ComfyUI's models folder wasn't found.")
@@ -194,7 +209,10 @@ def main(argv: list[str] | None = None, ask=input, say=print, opener=downloads._
     if "--check-only" in argv or not plan.steps:
         _write_log(paths, log)
         return 0
-    answer = ask("Install all of this now? Type Y and press Enter (anything else stops): ").strip().lower()
+    if "--yes" in argv:  # started by the build helper: the list is already approved
+        answer = "y"
+    else:
+        answer = ask("Install all of this now? Type Y and press Enter (anything else stops): ").strip().lower()
     if answer != "y":
         say("Nothing was installed.")
         log.append("You chose not to install.")

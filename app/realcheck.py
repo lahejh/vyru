@@ -201,4 +201,5 @@ def report_files(out: Path) -> list[str]:
 
 
 if __name__ == "__main__":
-    raise SystemExit(run())
+    import sys
+    raise SystemExit(run(ask=(lambda _: "") if "--yes" in sys.argv else input))
