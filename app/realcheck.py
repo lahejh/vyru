@@ -827,6 +827,52 @@ def games_now(monitor=None, settings=None, say=print) -> int:
     return 0
 
 
+def comfy_templates(comfy=None, out=None, say=print,
+                    want=("moss", "minimax", "audio", "sound", "edit", "inpaint", "outpaint", "video", "music")) -> int:
+    """Save ComfyUI's own example workflows for the models on this PC (read-only), so Vyru's workflows follow
+    the settings the model makers ship (sampler, steps, shift)."""
+    from .clients.comfy import ComfyClient
+    from .clients.http import ServiceDown, ServiceError
+    from .config import Settings
+    from .paths import Paths
+    paths = Paths()
+    comfy = comfy or ComfyClient(Settings(paths.settings_file).get("comfy_url"))
+    out = Path(out or paths.logs / "comfy-templates")
+    out.mkdir(parents=True, exist_ok=True)
+    index = None
+    for path in ("/templates/index.json", "/api/workflow_templates"):
+        try:
+            index = comfy.get(path, timeout=60)
+            (out / ("index.json" if path.endswith(".json") else "workflow_templates.json")).write_text(
+                json.dumps(index, indent=1), encoding="utf-8")
+            break
+        except (ServiceDown, ServiceError, ValueError):
+            continue
+    names: list[str] = []
+
+    def walk(x):
+        if isinstance(x, dict):
+            if isinstance(x.get("name"), str):
+                names.append(x["name"])
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk(index)
+    picked = sorted({n for n in names if any(w in n.lower() for w in want)})
+    saved = 0
+    for n in picked:
+        try:
+            wf = comfy.get(f"/templates/{n}.json", timeout=60)
+        except (ServiceDown, ServiceError, ValueError):
+            continue
+        (out / f"{n.replace('/', '_')}.json").write_text(json.dumps(wf, indent=1), encoding="utf-8")
+        saved += 1
+    say(f"Templates listed: {len(names)}; matching: {len(picked)}; saved: {saved} in {out}")
+    return 0 if index is not None else 1
+
+
 def queued_mode(paths) -> dict | None:
     """A build-helper started before an update only knows 'realcheck'; Claude leaves a small note
     (inbox\realcheck-mode.json: node-info or heat) to pick which of Vyru's own checks it runs."""
@@ -849,9 +895,9 @@ if __name__ == "__main__":
         _peek = json.loads(_note.read_text(encoding="utf-8")) if _note.exists() else {}
     except ValueError:
         _peek = {}
-    if isinstance(_peek, dict) and _peek.get("mode") == "games":  # only looks; fine while Vyru is open
+    if isinstance(_peek, dict) and _peek.get("mode") in ("games", "comfy-templates"):  # only look; fine while Vyru is open
         _note.unlink()
-        raise SystemExit(games_now())
+        raise SystemExit(games_now() if _peek["mode"] == "games" else comfy_templates())
     _lock = lock_for(Paths().ensure())
     if not _lock.acquire():  # a check and an open Vyru must not share the queue
         print("Vyru is open. Close Vyru (its window and the black window behind it), then run this check again.")
