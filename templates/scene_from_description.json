@@ -78,9 +78,8 @@
   "steps": [
     {
       "name": "Draw",
-      "block": "comfy.workflow",
+      "block": "image.draw",
       "params": {
-        "workflow": "moss_txt2img",
         "prompt": "{scene}",
         "style": "{style}",
         "shape": "{shape}"

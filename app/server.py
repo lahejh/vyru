@@ -32,6 +32,13 @@ SECURITY_HEADERS = {
 }
 
 
+class FileReply:
+    """A file to send as it is (a picture from the library), not JSON."""
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+
+
 class ApiError(Exception):
     def __init__(self, status: int, plain: str):
         super().__init__(plain)
@@ -109,6 +116,8 @@ def make_handler(app):
                     return self._events()
                 result = route(app, method, url.path, parse_qs(url.query),
                                self._body() if method == "POST" else {})
+                if isinstance(result, FileReply):
+                    return self._file(result.path)
                 self._json(result)
             except ApiError as e:
                 self._json({"error": e.plain}, e.status)
@@ -134,6 +143,13 @@ def make_handler(app):
             if ctype.startswith("text/") or ctype in ("application/javascript",):
                 ctype += "; charset=utf-8"
             self._send(200, target.read_bytes(), ctype)
+
+        def _file(self, path: Path):
+            if not app.paths.inside(path) or not path.is_file():
+                self._send(404, b"Not found", "text/plain")
+                return
+            ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+            self._send(200, path.read_bytes(), ctype)
 
         def _events(self):
             q = app.events.subscribe()
@@ -186,6 +202,17 @@ def route(app, method: str, path: str, query: dict, body: dict):
             return [t.to_dict() for t in app.templates.values()]
         if parts == ["library"]:
             return app.library.search(q("q"), q("kind") or None, q("tag") or None)
+        if len(parts) == 3 and parts[0] == "library" and parts[2] == "image":
+            item = app.library.get(parts[1])
+            files = (item or {}).get("files", {}).get("image") or []
+            if not files:
+                raise ApiError(404, "That picture isn't in the library.")
+            return FileReply(Path(files[0]))
+        if parts == ["review"]:
+            return [{"id": i["id"], "name": i["name"], "why": (i["data"].get("checks") or {}).get("why", []),
+                     "tries": (i["data"].get("checks") or {}).get("tries", 1),
+                     "can_redo": bool(i["recipe"].get("asked")), "updated": i["updated"]}
+                    for i in app.library.review_tray()]
         if parts == ["settings"]:
             from .config import SETTINGS
             return {"values": app.settings.all(),
@@ -215,6 +242,27 @@ def route(app, method: str, path: str, query: dict, body: dict):
         return {"ok": True}
     if len(parts) == 3 and parts[0] == "jobs" and parts[2] in ("start", "pause", "stop"):
         getattr(app.runner, f"{parts[2]}_job")(parts[1])
+        return {"ok": True}
+    if len(parts) == 3 and parts[0] == "review" and parts[2] in ("accept", "redo"):
+        item = app.library.get(parts[1])
+        if not item:
+            raise ApiError(404, "That picture isn't in the review tray any more.")
+        if parts[2] == "accept":
+            app.library.accept(item["id"])
+            return {"ok": True}
+        asked = item["recipe"].get("asked")
+        if not asked:
+            raise ApiError(409, "This picture has no recipe to redo it from; fix it by hand instead.")
+        params = {k: v for k, v in asked.items() if v not in (None, "")}
+        jid = app.jobs.create("Redo a picture", [{"name": "Draw again", "block": "image.draw", "params": params}],
+                              "standard", project_id=body.get("project"), start_now=True)
+        app.library.retag(item["id"], add=["redone"], remove=["review"])
+        app.runner.publish_job(jid)
+        return {"job": jid}
+    if len(parts) == 3 and parts[0] == "library" and parts[2] == "reject":
+        if not app.library.get(parts[1]):
+            raise ApiError(404, "No such item.")
+        app.library.reject(parts[1])
         return {"ok": True}
     if parts == ["guide", "plan"]:
         text = str(body.get("text", "")).strip()

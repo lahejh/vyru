@@ -56,6 +56,9 @@ class VyruApp:
         self._comfy_nodes: set[str] | None = None
         from .modelcheck import ModelIndex
         self.model_index = ModelIndex(s.get("comfy_models_dir") or None)
+        from .checks import Marks, ModelStore
+        self.check_models = ModelStore(self.paths.models / "checks", device=s.get("check_device"))
+        self.check_marks = Marks(self.paths.data / "check_marks.json")
         self.guide = Guide(self.ollama, self.guide_model, self.templates, self.actions, self.docs, self.log, s)
         self.runner = Runner(self, self.jobs, self.blocks, self.gpu, self.monitor, self.thermal, self.games, s,
                              self.log, self.events, clock=clock, poll=runner_poll)
@@ -98,6 +101,11 @@ class VyruApp:
             pass
         return False
 
+    def check(self, path, request) -> dict:
+        """Run the quality checks on one picture (measuring models on the processor by default)."""
+        from .checks import check_image
+        return check_image(path, request, self.check_models, self.check_marks)
+
     def comfy_nodes(self) -> set[str] | None:
         """ComfyUI's node list, read once per session (None if ComfyUI isn't answering yet)."""
         if self._comfy_nodes is None:
@@ -123,6 +131,8 @@ class VyruApp:
         from .modelcheck import ModelIndex
         self.model_index = ModelIndex(s.get("comfy_models_dir") or None)
         self._comfy_nodes = None
+        self.check_models.release()
+        self.check_models.device = s.get("check_device")
 
     def services(self) -> dict:
         def up(client):

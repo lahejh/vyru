@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from .templates import Need, Template, fill_params
 
 YOU_CHOOSE = "__you_choose__"
+CHECKED_BLOCKS = ("image.draw", "comfy.workflow", "check.image")  # steps whose pictures get the template's checks
 SOURCES = ("stated", "answered", "you_choose", "guess", "default")
 UNITS = {"mm": 1.0, "millimetre": 1.0, "millimeter": 1.0, "cm": 10.0, "centimetre": 10.0, "centimeter": 10.0,
          "m": 1000.0, "metre": 1000.0, "meter": 1000.0, "in": 25.4, "inch": 25.4, "inches": 25.4, '"': 25.4,
@@ -106,8 +107,14 @@ class Plan:
         if not self.approved:
             raise PlanNotReady({"approval"})
         vals = self.confirmed_values()
-        return [{"name": s["name"], "block": s["block"], "params": fill_params(s.get("params", {}), vals)}
-                for s in self.template.steps]
+        out = [{"name": s["name"], "block": s["block"], "params": fill_params(s.get("params", {}), vals)}
+               for s in self.template.steps]
+        from ..checks import CHECK_ORDER
+        measured = [c for c in self.template.checks if c in CHECK_ORDER]
+        for s in out:  # the template's checks list decides which checks its pictures get
+            if s["block"] in CHECKED_BLOCKS and "checks" not in s["params"]:
+                s["params"]["checks"] = measured
+        return out
 
     def to_dict(self) -> dict:
         return {"id": self.id, "template": self.template.id, "template_name": self.template.name,

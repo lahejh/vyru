@@ -85,6 +85,44 @@ class Library:
                        (iid, new_name, " ".join(new_tags), str(new_data.get("notes", ""))))
         return iid
 
+    def find_by_file(self, path: str) -> str | None:
+        row = self.db.one("SELECT f.item_id FROM item_files f JOIN items i ON i.id = f.item_id "
+                          "WHERE f.path=? AND i.deleted=0 ORDER BY i.updated DESC", (str(path),))
+        return row["item_id"] if row else None
+
+    def retag(self, iid: str, add=(), remove=(), data: dict | None = None) -> str:
+        item = self.get(iid)
+        if not item:
+            raise KeyError(iid)
+        tags = (set(item["tags"]) - set(remove)) | set(add)
+        return self.update(iid, tags=sorted(tags), data=data)
+
+    # ------------------------------------------------------------ review tray
+    def to_review(self, path: str, checks: dict) -> str:
+        """A picture that failed its checks: into the review tray with the reasons."""
+        iid = self.find_by_file(path)
+        if iid:
+            return self.retag(iid, add=["review"], remove=["accepted"], data={"checks": checks})
+        return self.add("result", Path(path).stem, files={"image": [str(path)]}, tags=["review"],
+                        data={"checks": checks})
+
+    def review_tray(self) -> list[dict]:
+        return self.search(kind="result", tag="review")
+
+    def accept(self, iid: str) -> str:
+        """You accept a picture as it is: out of the review tray."""
+        return self.retag(iid, add=["accepted"], remove=["review"])
+
+    def reject(self, iid: str, why: str = "You rejected it.") -> str:
+        """You reject an accepted picture: back into the review tray to redo or fix."""
+        item = self.get(iid)
+        if not item:
+            raise KeyError(iid)
+        checks = dict(item["data"].get("checks") or {})
+        checks["why"] = list(checks.get("why") or []) + [why]
+        checks["ok"] = False
+        return self.retag(iid, add=["review"], remove=["accepted"], data={"checks": checks})
+
     def lock(self, iid: str, locked: bool = True) -> None:
         self.db.execute("UPDATE items SET locked=? WHERE id=?", (int(locked), iid))
 

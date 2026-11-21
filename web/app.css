@@ -69,3 +69,4 @@ pre.log{white-space:pre-wrap;font-family:Consolas,ui-monospace,monospace;font-si
 .toast{position:fixed;right:20px;bottom:20px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 16px;max-width:420px;box-shadow:0 8px 24px rgba(0,0,0,.3)}
 .hidden{display:none!important}
 @media (max-width:760px){.shell{flex-direction:column}.rail{width:auto;flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line)}.logo{margin:0 8px}.ri{flex:none}.ri.help{margin-top:0}}
+.thumb{width:88px;height:88px;object-fit:cover;border-radius:10px;flex:none;background:var(--line,#333)}

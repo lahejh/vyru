@@ -35,7 +35,8 @@ LABELS = {
     "temp_resume_c": "Carry on under (°C)", "temp_sustain_s": "Hot for (seconds)", "game_resume": "After a game",
     "game_list": "My games", "overnight_start": "Overnight from", "overnight_end": "Overnight until",
     "stall_seconds": "Stuck after (seconds)", "question_level": "Questions before starting",
-    "max_redraws": "Automatic redraws", "low_space_gb": "Low-space warning (GB)", "budget_total_gb": "Total budget (GB)",
+    "max_redraws": "Automatic redraws", "check_device": "Checks run on",
+    "low_space_gb": "Low-space warning (GB)", "budget_total_gb": "Total budget (GB)",
     "budget_project_gb": "Budget per project (GB)", "update_check": "Update check", "internet_allowed": "Internet use",
     "mode": "Mode", "theme": "Theme", "storyboard_previews": "Storyboard previews",
 }
@@ -63,6 +64,8 @@ SETTINGS: list[Setting] = [
     # guide
     Setting("question_level", "normal", "How many questions Gemma asks before starting.", choices=("fewer", "normal", "more")),
     Setting("max_redraws", 3, "Automatic redraws of a picture that fails the checks, before it waits for you.", minimum=0, maximum=10),
+    Setting("check_device", "cpu", "Where the quality checks' measuring models run: the processor keeps the card free for "
+            "ComfyUI between redraws; the card (DirectML) is faster but shares memory with ComfyUI.", choices=("cpu", "gpu")),
     # storage
     Setting("low_space_gb", 50, "Warn when free space on the drive drops below this (GB).", minimum=1, maximum=2000),
     Setting("budget_total_gb", 0, "Storage budget for all of Vyru in GB (0 = no limit).", minimum=0),

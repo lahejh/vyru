@@ -1,0 +1,301 @@
+"""Running the quality checks on one picture, in a fixed order, cheapest first:
+blur, stray text, people and object count, prompt match, character match.
+(Gemma's story-side check comes after these and is built with Writing.)
+
+Each check answers passed, failed (with a plain reason) or skipped (with why:
+nothing to compare with, a model not installed yet, or a picture too small to
+measure). A skipped check never fails a picture.
+"""
+from __future__ import annotations
+
+import difflib
+import re
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from . import measures as m
+from .marks import Marks, family
+from .models import ModelMissing
+
+CHECK_ORDER = ("blur", "stray_text", "count", "prompt_match", "character_match")
+LATER = ("story",)
+QUOTED = re.compile(r"[\"“”«»](.+?)[\"“”«»]")
+
+
+@dataclass
+class Request:
+    """What was asked for, in the words that matter to the checks (never written to logs)."""
+    subject: str = ""
+    style: str | None = None
+    people: int | None = None
+    objects: dict = field(default_factory=dict)          # {"cat": 2}
+    characters: list = field(default_factory=list)       # [{"name": "Mira", "references": [paths]}]
+    allowed_text: list = field(default_factory=list)     # words you asked to appear in the picture
+    text_areas: list = field(default_factory=list)       # boxes where letters are fine (speech bubbles)
+    checks: list | None = None                           # None = every check that applies
+
+    @classmethod
+    def from_params(cls, params: dict) -> "Request":
+        subject = str(params.get("prompt") or params.get("scene") or "")
+        allowed = [w.strip() for w in QUOTED.findall(subject) if w.strip()] + list(params.get("allowed_text") or [])
+        chars = [c for c in (params.get("characters") or []) if isinstance(c, dict) and c.get("references")]
+        people = params.get("people")
+        return cls(subject=subject, style=params.get("style") or None,
+                   people=int(people) if isinstance(people, (int, float)) and not isinstance(people, bool) else None,
+                   objects=dict(params.get("objects") or {}), characters=chars, allowed_text=allowed,
+                   text_areas=list(params.get("text_areas") or []),
+                   checks=list(params["checks"]) if isinstance(params.get("checks"), list) else None)
+
+
+def _result(check, ok, why="", **extra) -> dict:
+    return {"check": check, "ok": ok, "why": why, **extra}
+
+
+def _skip(check, why) -> dict:
+    return _result(check, None, why)
+
+
+# ---------------------------------------------------------------- the checks
+
+def check_blur(img, req, store, mark) -> dict:
+    score = m.blur_effect(img)
+    ok = score <= mark["max_blur"]
+    return _result("blur", ok, "" if ok else f"Looks blurry (blur {score:.2f}, allowed up to {mark['max_blur']:.2f})",
+                   score=round(score, 3), mark=mark["max_blur"])
+
+
+def _inside(box, areas) -> bool:
+    x0, y0, x1, y1 = box
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    return any(a[0] <= cx <= a[2] and a[1] <= cy <= a[3] for a in areas)
+
+
+def _allowed(text: str, allowed: list[str]) -> bool:
+    t = re.sub(r"\s+", "", text.lower())
+    for w in allowed:
+        w = re.sub(r"\s+", "", w.lower())
+        if w and (w in t or t in w or difflib.SequenceMatcher(None, t, w).ratio() >= 0.6):
+            return True
+    return False
+
+
+def stray_letters(found: list[dict], size: tuple[int, int], mark: dict, allowed=(), areas=()) -> list[dict]:
+    """The boxes that count as letters where none should be."""
+    side = min(size)
+    out = []
+    for f in found:
+        x0, y0, x1, y1 = f["box"]
+        w, h = max(x1 - x0, 1), max(y1 - y0, 1)
+        short, ratio = min(w, h) / side, max(w, h) / min(w, h)
+        letters = len(m.LETTER.findall(f["text"]))
+        if not (mark["min_side"] <= short <= mark["max_side"]) or letters == 0:
+            continue
+        is_line = ratio >= mark["line_ratio"] and f["score"] >= mark["line_score"]
+        is_word = letters >= mark["word_letters"] and f["score"] >= mark["word_score"]
+        if not (is_line or is_word):
+            continue
+        if (allowed and _allowed(f["text"], list(allowed))) or (areas and _inside(f["box"], areas)):
+            continue
+        out.append(f)
+    return out
+
+
+def check_stray_text(img, req, store, mark) -> dict:
+    if not store.has_ocr():
+        return _skip("stray_text", "The text reader (RapidOCR) isn't installed yet.")
+    stray = stray_letters(m.read_text(img, store), img.size, mark, req.allowed_text, req.text_areas)
+    ok = not stray
+    n = len(stray)
+    return _result("stray_text", ok, "" if ok else f"Letters found where none should be ({n} place{'s' * (n != 1)})",
+                   score=n, mark=0, found=[{"box": s["box"], "score": s["score"]} for s in stray])
+
+
+def _tall_enough(boxes, height, min_height):
+    return [b for b in boxes if (b["box"][3] - b["box"][1]) / height >= min_height]
+
+
+def check_count(img, req, store, mark) -> dict:
+    if req.people is None and not req.objects:
+        return _skip("count", "No number of people or things was asked for.")
+    fam = family(req.style)
+    have_objects, have_drawn = store.has("objects"), store.has("person")
+    if not have_objects and not have_drawn:
+        return _skip("count", "The people and object detectors aren't installed yet.")
+    detected = m.objects(img, store, mark["object_score"]) if have_objects else []
+    problems, counted = [], {}
+    if req.people is not None:
+        coco = _tall_enough([d for d in detected if d["label"] == "person" and d["score"] >= mark["person_score"]],
+                            img.height, mark["min_height"])
+        n = len(coco)
+        if fam != "realistic" and have_drawn:
+            drawn = _tall_enough(m.people_drawn(img, store, mark["drawn_score"]), img.height, mark["min_height"])
+            n = max(n, len(drawn))
+        elif not have_objects:
+            return _skip("count", "The people detector for realistic pictures isn't installed yet.")
+        counted["people"] = n
+        if n > req.people or (n < req.people and mark["fail_too_few"]):
+            problems.append(f"{n} {'person' if n == 1 else 'people'} found, {req.people} asked for")
+    unknown = []
+    for word, want in req.objects.items():
+        label = m.coco_label(word)
+        if not label or not have_objects:
+            unknown.append(word)
+            continue
+        n = len([d for d in detected if d["label"] == label])
+        counted[word] = n
+        if n != int(want):
+            problems.append(f"{n} {word} found, {want} asked for")
+    ok = not problems
+    note = f" (can't count {', '.join(unknown)} yet)" if unknown else ""
+    return _result("count", ok, ("; ".join(problems) + note) if problems else note.strip(" ()"),
+                   score=counted, mark={"people": req.people, **req.objects})
+
+
+def check_prompt_match(img, req, store, mark) -> dict:
+    if not req.subject.strip():
+        return _skip("prompt_match", "There were no words to compare with.")
+    key = ("text", req.subject)
+    if key not in store.cache:
+        store.cache[key] = m.text_vectors([req.subject], store)[0]
+    sim = float(store.cache[key] @ m.image_vector(img, store))
+    ok = sim >= mark["min_similarity"]
+    return _result("prompt_match", ok, "" if ok else
+                   f"Doesn't look enough like what was asked (match {sim:.2f}, needs {mark['min_similarity']:.2f})",
+                   score=round(sim, 3), mark=mark["min_similarity"])
+
+
+def _reference_faces(path, store) -> list:
+    key = ("face", str(path))
+    if key not in store.cache:
+        ref = m.load_rgb(path)
+        store.cache[key] = [m.face_vector(ref, f["kps"], store) for f in m.faces(ref, store)]
+    return store.cache[key]
+
+
+def _people_crops(img, store) -> list:
+    boxes = m.people_drawn(img, store, 0.327) if store.has("person") else []
+    if not boxes and store.has("objects"):
+        boxes = [d for d in m.objects(img, store, 0.5) if d["label"] == "person"]
+    return [m.crop(img, b["box"]) for b in boxes]
+
+
+def _reference_characters(path, store) -> np.ndarray:
+    key = ("ccip", str(path))
+    if key not in store.cache:
+        ref = m.load_rgb(path)
+        crops = _people_crops(ref, store) or [ref]  # a sheet with nobody found: the whole sheet
+        store.cache[key] = m.character_vectors(crops, store)
+    return store.cache[key]
+
+
+def check_character_match(img, req, store, mark) -> dict:
+    if not req.characters:
+        return _skip("character_match", "No reference sheet to compare with yet.")
+    realistic = family(req.style) == "realistic"
+    need = ("face_detect", "face_embed") if realistic else ("ccip_feat", "ccip_metrics")
+    if not store.has(*need):
+        return _skip("character_match", "The character-matching model isn't installed yet.")
+    scores, problems = {}, []
+    if realistic:
+        found = m.faces(img, store)
+        if not found:
+            return _skip("character_match", "No face is visible to compare.")
+        vecs = [m.face_vector(img, f["kps"], store) for f in found]
+        for c in req.characters:
+            refs = [v for p in c["references"] for v in _reference_faces(p, store)]
+            best = max((float(a @ b) for a in vecs for b in refs), default=0.0)
+            scores[c["name"]] = round(best, 3)
+            if best < mark["min_face"]:
+                problems.append(f"{c['name']} doesn't look like the reference sheet (likeness {best:.2f}, "
+                                f"needs {mark['min_face']:.2f})")
+    else:
+        crops = _people_crops(img, store)
+        if not crops:
+            return _skip("character_match", "No character was found to compare.")
+        here = m.character_vectors(crops, store)
+        for c in req.characters:
+            refs = np.concatenate([_reference_characters(p, store) for p in c["references"]])
+            diff = m.character_differences(np.concatenate([here, refs]), store)[:len(here), len(here):]
+            best = float(diff.min())
+            scores[c["name"]] = round(best, 3)
+            if best > mark["max_difference"]:
+                problems.append(f"{c['name']} doesn't look like the reference sheet (difference {best:.2f}, "
+                                f"needs under {mark['max_difference']:.2f})")
+    ok = not problems
+    return _result("character_match", ok, "; ".join(problems), score=scores, mark=mark)
+
+
+CHECKS = {"blur": check_blur, "stray_text": check_stray_text, "count": check_count,
+          "prompt_match": check_prompt_match, "character_match": check_character_match}
+
+
+def check_image(path, req: Request, store, marks: Marks | None = None) -> dict:
+    marks = marks or Marks()
+    wanted = [c for c in CHECK_ORDER if req.checks is None or c in req.checks]
+    t_all = time.perf_counter()
+    img = m.load_rgb(path)
+    results = []
+    for name in wanted:
+        if not m.measurable(img):
+            results.append(_skip(name, "The picture is too small to measure."))
+            continue
+        t0 = time.perf_counter()
+        try:
+            r = CHECKS[name](img, req, store, marks.get(name, req.style))
+        except ModelMissing as e:
+            r = _skip(name, f"Not installed yet: {e}.")
+        except ImportError as e:
+            r = _skip(name, f"A package it needs isn't installed ({e.name}).")
+        r["seconds"] = round(time.perf_counter() - t0, 2)
+        results.append(r)
+    failed = [r["check"] for r in results if r["ok"] is False]
+    return {"ok": not failed, "failed": failed, "results": results, "style_family": family(req.style),
+            "seconds": round(time.perf_counter() - t_all, 2), "marks": marks.source}
+
+
+def plain(report: dict) -> list[str]:
+    """The reasons a picture failed, in plain words."""
+    return [r["why"] for r in report["results"] if r["ok"] is False]
+
+
+# ---------------------------------------------------------------- what a redraw changes
+
+FIXES = {
+    "stray_text": {"prompt": "Every sign, screen, label and surface is blank, without any writing or symbols.",
+                   "negative": "text, letters, words, writing, lettering, signage text, glyphs, symbols, numbers, "
+                               "neon letters, logo, captions, hangul, kanji"},
+    "blur": {"prompt": "Sharp focus, crisp clean detail.", "negative": "blurry, out of focus, soft focus, motion blur"},
+    "count": {"prompt": "", "negative": "extra people, background people, bystanders, crowd, duplicate person, twins"},
+    "prompt_match": {"prompt": "", "negative": ""},
+    "character_match": {"prompt": "", "negative": ""},
+}
+
+
+def fixes_for(report: dict, req: Request, earlier: dict | None = None) -> dict:
+    """What the next try changes, on top of a new seed: words added for each failed check.
+    (References get stronger here too once reference workflows are built.)"""
+    out = {"prompt": list((earlier or {}).get("prompt", [])), "negative": list((earlier or {}).get("negative", [])),
+           "reasons": list((earlier or {}).get("reasons", []))}
+    for r in report["results"]:
+        if r["ok"] is not False:
+            continue
+        fix = FIXES.get(r["check"], {})
+        if r["check"] == "count" and isinstance(r.get("score"), dict):
+            found, asked = r["score"].get("people"), req.people
+            if found is not None and asked is not None and found < asked:
+                fix = {"prompt": f"All {asked} people are clearly visible and whole.", "negative": "cropped person"}
+        for key in ("prompt", "negative"):
+            if fix.get(key) and fix[key] not in out[key]:
+                out[key].append(fix[key])
+        if r["check"] not in out["reasons"]:
+            out["reasons"].append(r["check"])
+    return out
+
+
+def badness(report: dict) -> tuple:
+    """For picking the best of several failed tries: fewer failed checks first, then the better prompt match."""
+    sim = next((r.get("score") for r in report["results"] if r["check"] == "prompt_match"
+                and isinstance(r.get("score"), float)), 0.0)
+    return (len(report["failed"]), -sim)

@@ -82,3 +82,32 @@ class InventoryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VyruEnvironmentTests(unittest.TestCase):
+    def test_vyru_own_environments_are_what_count_once_made(self):
+        """Once Vyru's own environments exist, their packages are compared, so Setup doesn't reinstall them"""
+        import tempfile
+        from pathlib import Path
+        root = Path(tempfile.mkdtemp())
+        env, audio = root / "env.exe", root / "audio.exe"
+        env.write_text("")
+        audio.write_text("")
+        base = fake_pc({"Pillow": "11.1.0"})
+        main_pk = {"pillow": "11.3", "numpy": "2.2", "opencv-python-headless": "4.12", "onnxruntime-directml": "1.24",
+                   "rapidocr": "3.10", "tokenizers": "0.23", "pypdf": "6.0", "python-docx": "1.2"}
+        audio_pk = {"torch": "2.6.0+cu124", "torchaudio": "2.6.0", "chatterbox-tts": "0.1.7", "faster-whisper": "1.2.1"}
+
+        def runner(cmd):
+            if cmd[0] in (str(env), str(audio)):
+                pk = main_pk if cmd[0] == str(env) else audio_pk
+                if "pip" in cmd:
+                    return 0, json.dumps([{"name": k, "version": v} for k, v in pk.items()])
+                if "torch" in cmd[-1]:
+                    return 0, json.dumps({"v": "2.6.0+cu124", "cuda": True, "cuda_v": "12.4"})
+                return 0, json.dumps({"v": [3, 13, 17], "venv": True})
+            return base(cmd)
+        r = check(runner, env_python=str(env), audio_python=str(audio))
+        self.assertEqual(r.missing("main"), [])
+        self.assertEqual(r.missing("audio"), [])
+        self.assertIn("Vyru's own environment", plain(r))

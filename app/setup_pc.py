@@ -129,6 +129,7 @@ def build_plan(paths: Paths, report: inventory.Report, run, comfy_models: Path |
         plan.notes.append("Audio: everything needed is already installed and will be reused.")
 
     # 3. Approved downloads for the parts being built now
+    plan.notes.append("Item 10 (text reading) needs no download: its models come inside the RapidOCR package.")
     partial = paths.cache / "downloads"
     for item in downloads.CATALOG:
         if item.part != "now":
@@ -197,7 +198,9 @@ def main(argv: list[str] | None = None, ask=input, say=print, opener=downloads._
     paths = Paths().ensure()
     log: list[str] = [time.strftime("Vyru setup — %Y-%m-%d %H:%M")]
     run = Runner(log)
-    report = inventory.check(extra_pythons=comfy_python_guesses())
+    report = inventory.check(extra_pythons=comfy_python_guesses(),
+                             env_python=str(paths.python / "env" / "Scripts" / "python.exe"),
+                             audio_python=str(paths.python / "audio" / "Scripts" / "python.exe"))
     text = inventory.plain(report)
     say(text)
     log.append(text)

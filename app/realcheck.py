@@ -269,6 +269,191 @@ def heat(n: int = 20, app: VyruApp | None = None, say=print) -> int:
     return 0 if job["state"] == "done" else 1
 
 
+QUALITY_PEOPLE = {
+    "ilsa": "a made-up woman in her thirties named Ilsa, short copper hair, green eyes, a small scar over her left "
+            "eyebrow, navy flight jacket",
+    "orin": "a made-up old bald man with a long grey beard, round glasses and a brown cardigan",
+    "tavi": "a made-up young adult man named Tavi, spiky teal hair, golden eyes, red scarf, black jacket",
+    "suri": "a made-up young adult woman with long pink hair in a white summer dress",
+}
+
+
+def quality(app: VyruApp | None = None, say=print) -> int:
+    """The quality checks' real check: good made-up pictures should pass, prepared bad ones must be caught,
+    and a failing picture must be redrawn. Every picture and every score is saved for Claude to look at."""
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+    from .checks import Request
+    app = app or VyruApp()
+    app.runner.tick(force=True)
+    if "game" in app.runner.pause_reasons:
+        say("A game is running; the quality check waits for another time.")
+        return 2
+    out = app.paths.logs / time.strftime("qualitycheck-%Y%m%d-%H%M")
+    out.mkdir(parents=True, exist_ok=True)
+    lines = [f"Vyru quality-check real check — {time.strftime('%Y-%m-%d %H:%M')} (made-up material only)", ""]
+    report: dict = {"checks": [], "pictures": {}}
+
+    def record(name, ok, detail="", **data):
+        report["checks"].append({"name": name, "ok": ok, "detail": detail, **data})
+        lines.append(f"{'PASS' if ok else 'FAIL'}  {name}" + (f" — {detail}" if detail else ""))
+        say(lines[-1])
+
+    def keep(job, name) -> str | None:
+        files = [f for s in job["steps"] for f in ((s.get("result") or {}).get("files") or [])]
+        if not files:
+            return None
+        dest = out / f"{name}{Path(files[0]).suffix}"
+        shutil.copy(files[0], dest)
+        return str(dest)
+
+    def draw(name, prompt, style, checks=None, **extra) -> str | None:
+        params = {"prompt": prompt, "style": style, "shape": extra.pop("shape", "portrait"), **extra}
+        if checks is not None:
+            params["checks"] = checks
+        job = _job(app, f"Quality check: {name}", [{"name": name, "block": "image.draw", "params": params}])
+        if job["state"] != "done":
+            record(f"Draw {name}", False, job["error_plain"] or job["state"])
+            return None
+        return keep(job, name)
+
+    def measure(label, path, req: Request, expect_ok: bool | None, expect_fail: str | None = None):
+        rep = app.check(path, req)
+        report["pictures"][label] = {"file": Path(path).name, "report": rep}
+        scores = {r["check"]: r.get("score") for r in rep["results"]}
+        if expect_fail:
+            ok = expect_fail in rep["failed"]
+        else:
+            ok = rep["ok"] == expect_ok
+        why = "; ".join(r["why"] for r in rep["results"] if r["ok"] is False) or "all passed"
+        record(label, ok, f"{why} | scores {json.dumps(scores, default=str)}")
+        return rep
+
+    temps = TempLog(app, out / "temperature.csv")
+    temps.start()
+    t_start = time.time()
+    try:
+        services = app.services()
+        record("ComfyUI answers", services["comfyui"], "" if services["comfyui"] else "open Comfy Desktop and run again")
+        if not services["comfyui"]:
+            return 1
+        status = app.check_models.status()
+        missing = {k: v for k, v in status.items() if not v.startswith("installed")}
+        record("Every check model is installed", not missing, json.dumps(missing) if missing else "")
+        for name in ("face_detect", "face_embed", "ccip_feat", "ccip_metrics", "person", "objects", "prompt_image",
+                     "prompt_text"):
+            try:
+                app.check_models.session(name)
+            except Exception as e:  # noqa: BLE001
+                record(f"Model loads: {name}", False, f"{type(e).__name__}: {e}")
+        app.check_models.ocr()
+        record("Check models load", True, json.dumps(app.check_models.load_seconds))
+
+        # good made-up pictures (drawn without checks), then checked: they should pass
+        temps.phase = "good pictures"
+        good = {
+            "good-manhwa": ("a made-up young adult courier on a bicycle racing down a hill in a coastal town", "manhwa"),
+            "good-anime": ("a made-up lighthouse keeper, an old woman with silver braids, reading by lantern light",
+                           "anime"),
+            "good-realistic": ("a made-up chef in a white apron tasting soup in a small kitchen", "realistic"),
+        }
+        made = {}
+        for name, (prompt, style) in good.items():
+            path = draw(name, prompt, style, checks=[], people=1, adults=True)
+            if path:
+                made[name] = (path, prompt, style)
+                measure(f"Good picture passes ({name})", path, Request(subject=prompt, style=style, people=1), True)
+
+        # prepared bad pictures: each must be caught by its check
+        temps.phase = "bad pictures"
+        if "good-anime" in made:
+            path, prompt, style = made["good-anime"]
+            soft = out / "bad-blurred.png"
+            Image.open(path).filter(ImageFilter.GaussianBlur(3)).save(soft)
+            measure("Blurred copy caught", soft, Request(subject=prompt, style=style, people=1), False, "blur")
+            measure("Wrong words caught", path, Request(subject="a made-up bowl of fruit on a kitchen table",
+                                                         style=style), False, "prompt_match")
+            measure("Too many people asked for caught", path, Request(subject=prompt, style=style, people=3), False,
+                    "count")
+            measure("No people asked for caught", path, Request(subject=prompt, style=style, people=0), False, "count")
+        if "good-realistic" in made:
+            path, prompt, style = made["good-realistic"]
+            lettered = out / "bad-letters.png"
+            im = Image.open(path).convert("RGB")
+            if im.width < 400:  # stand-in pictures in the rehearsal are tiny
+                im = im.resize((832, 1216))
+            d = ImageDraw.Draw(im)
+            try:
+                font = ImageFont.truetype("arialbd.ttf", 70)
+            except OSError:
+                font = ImageFont.load_default(size=70)
+            d.rectangle((60, 80, im.width - 60, 190), fill=(250, 250, 245))
+            d.text((80, 95), "MADE UP 42", fill=(20, 20, 20), font=font)
+            im.save(lettered)
+            measure("Pasted letters caught", lettered, Request(subject=prompt, style=style), False, "stray_text")
+        temps.phase = "provoked letters"
+        job = _job(app, "Quality check: neon letters", [{"name": "neon", "block": "comfy.workflow", "params": {
+            "workflow": "moss_txt2img", "prompt": "a made-up night shopping street with many big glowing neon shop "
+            "signs and banners full of lettering, manhwa style", "shape": "portrait", "checks": []}}])
+        neon = keep(job, "provoked-neon") if job["state"] == "done" else None
+        if neon:
+            rep = app.check(neon, Request(subject="a made-up night shopping street with glowing neon signs",
+                                          style="manhwa", checks=["stray_text"]))
+            report["pictures"]["provoked-neon"] = {"file": Path(neon).name, "report": rep}
+            record("Letters MOSS was asked to draw are found", not rep["ok"],
+                   "; ".join(r["why"] for r in rep["results"]) or "no letters found")
+
+        # character match: a sheet, the same person in a scene, and someone else
+        for fam, style, same, other in (("realistic", "realistic", "ilsa", "orin"), ("drawn", "manhwa", "tavi", "suri")):
+            temps.phase = f"character match {fam}"
+            sheet = draw(f"sheet-{same}", QUALITY_PEOPLE[same], style, kind="sheet")
+            scene = draw(f"scene-{same}", QUALITY_PEOPLE[same] + ", standing on a quiet harbour pier at sunset",
+                         style, checks=[], people=1, adults=True)
+            stranger = draw(f"scene-{other}", QUALITY_PEOPLE[other] + ", standing on a quiet harbour pier at sunset",
+                            style, checks=[], people=1, adults=True)
+            if sheet and scene and stranger:
+                chars = [{"name": same.capitalize(), "references": [sheet]}]
+                measure(f"Same character passes ({style})", scene,
+                        Request(style=style, characters=chars, checks=["character_match"]), True)
+                measure(f"Someone else caught ({style})", stranger,
+                        Request(style=style, characters=chars, checks=["character_match"]), False, "character_match")
+
+        # the whole loop: draw with every check on; a failure must be redrawn
+        temps.phase = "redraw loop"
+        for name, prompt, style in (
+                ("loop-neon", "a made-up fox detective in a long coat, standing in a rainy neon alley at night", "manhwa"),
+                ("loop-courier", "a made-up young adult courier on a bicycle racing down a hill in a coastal town",
+                 "manhwa")):
+            jid = app.jobs.create(f"Quality check: {name}", [{"name": name, "block": "image.draw", "params": {
+                "prompt": prompt, "style": style, "shape": "portrait", "people": 1, "adults": True}}], "standard",
+                start_now=True)
+            app.runner.run_job(app.jobs.get(jid))
+            job = app.jobs.get(jid)
+            res = (job["steps"][0].get("result") or {})
+            summary = (res.get("checks") or [{}])[0]
+            kept = keep(job, name)
+            report["pictures"][name] = {"file": Path(kept).name if kept else None, "summary": summary}
+            ok = job["state"] == "done" and bool(summary)
+            record(f"Checked drawing ({name})", ok, f"{summary.get('tries')} tries; final: "
+                   f"{'passed' if summary.get('ok') else 'review tray — ' + '; '.join(summary.get('why', []))}")
+    finally:
+        temps.stop_flag.set()
+        temps.join(10)
+        app.check_models.release()
+        app.gpu.release_all()
+    times: dict = {}
+    for p in report["pictures"].values():
+        for r in (p.get("report") or {}).get("results", []):
+            times.setdefault(r["check"], []).append(r.get("seconds", 0))
+    report["seconds_per_check"] = {k: round(sum(v) / len(v), 2) for k, v in times.items()}
+    lines += ["", f"Average seconds per check: {report['seconds_per_check']}",
+              f"Whole run: {round((time.time() - t_start) / 60, 1)} minutes", f"Pictures and logs: {out}"]
+    (out / "report.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (out / "report.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
+    failed = sum(not c["ok"] for c in report["checks"])
+    say(f"\nDone: {len(report['checks']) - failed} passed, {failed} failed. Report: {out / 'report.txt'}")
+    return 1 if failed else 0
+
+
 def queued_mode(paths) -> dict | None:
     """A build-helper started before an update only knows 'realcheck'; Claude leaves a small note
     (inbox\realcheck-mode.json: node-info or heat) to pick which of Vyru's own checks it runs."""
@@ -279,7 +464,7 @@ def queued_mode(paths) -> dict | None:
         data = json.loads(note.read_text(encoding="utf-8"))
     finally:
         note.unlink()
-    return data if isinstance(data, dict) and data.get("mode") in ("node-info", "heat") else None
+    return data if isinstance(data, dict) and data.get("mode") in ("node-info", "heat", "quality") else None
 
 
 if __name__ == "__main__":
@@ -290,6 +475,8 @@ if __name__ == "__main__":
         raise SystemExit(node_info())
     if mode and mode["mode"] == "heat":
         raise SystemExit(heat(max(1, min(int(mode.get("n", 20)), 60))))
+    if (mode and mode["mode"] == "quality") or "--quality" in sys.argv:
+        raise SystemExit(quality())
     if "--node-info" in sys.argv:
         raise SystemExit(node_info())
     if "--heat" in sys.argv:

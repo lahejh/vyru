@@ -1,0 +1,73 @@
+"""Pass marks for the quality checks, per style family.
+
+Realistic and drawn pictures measure differently, so each mark has a value for
+"realistic" and one for "drawn" (manhwa, anime, cartoon, painted and any other
+drawn style). The starting values come from the first made-up test pictures
+(21 Nov 2026); the real check prints every score so they can be tuned, and a
+tuned set saved in data\\check_marks.json replaces these without a code change.
+"""
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+
+REALISTIC = {"realistic", "photo", "photoreal", "photorealistic", "real"}
+
+DEFAULTS: dict[str, dict] = {
+    # blur: the "blur effect" score (0 = crisp, 1 = completely soft). Made-up test pictures scored 0.25–0.42;
+    # the same pictures softened (Gaussian 2 px) scored 0.54–0.67.
+    "blur": {"realistic": {"max_blur": 0.55}, "drawn": {"max_blur": 0.55}},
+    # stray text: a box counts as letters when it reads as a line of text (long and thin, the reader fairly
+    # sure) or as a word of three or more letters the reader is sure about. Single shapes that happen to look
+    # like one letter (a shield emblem, a robot's screen) never count.
+    "stray_text": {"realistic": {"line_ratio": 1.8, "line_score": 0.3, "word_letters": 3, "word_score": 0.5,
+                                 "min_side": 0.008, "max_side": 0.25},
+                   "drawn": {"line_ratio": 1.8, "line_score": 0.3, "word_letters": 3, "word_score": 0.5,
+                             "min_side": 0.008, "max_side": 0.25}},
+    # count: how sure the detectors must be, and the smallest person that counts (share of the picture's height).
+    # Too few people only fails where the detectors are reliable (simplified cartoon figures are often missed).
+    "count": {"realistic": {"person_score": 0.5, "drawn_score": 0.327, "object_score": 0.5, "min_height": 0.06,
+                            "fail_too_few": True},
+              "drawn": {"person_score": 0.5, "drawn_score": 0.327, "object_score": 0.5, "min_height": 0.06,
+                        "fail_too_few": True},
+              "cartoon": {"person_score": 0.5, "drawn_score": 0.327, "object_score": 0.5, "min_height": 0.06,
+                          "fail_too_few": False}},
+    # prompt match: SigLIP 2 similarity between the picture and your words. Made-up pictures scored 0.16–0.27
+    # with their own words and at most 0.03 with someone else's.
+    "prompt_match": {"realistic": {"min_similarity": 0.09}, "drawn": {"min_similarity": 0.09}},
+    # character match: realistic faces by face likeness (0–1, higher is closer); drawn characters by CCIP
+    # difference (0 = identical; under 0.178 is the same character, the model's own published threshold).
+    "character_match": {"realistic": {"min_face": 0.35}, "drawn": {"max_difference": 0.178}},
+}
+
+
+def family(style: str | None) -> str:
+    s = (style or "").strip().lower()
+    if s in REALISTIC:
+        return "realistic"
+    if s == "cartoon":
+        return "cartoon"
+    return "drawn"
+
+
+class Marks:
+    def __init__(self, override_file: Path | None = None):
+        self.values = copy.deepcopy(DEFAULTS)
+        self.source = "built-in"
+        if override_file and Path(override_file).is_file():
+            try:
+                tuned = json.loads(Path(override_file).read_text(encoding="utf-8"))
+                for check, per_family in tuned.items():
+                    for fam, vals in (per_family or {}).items():
+                        self.values.setdefault(check, {}).setdefault(fam, {}).update(vals)
+                self.source = str(override_file)
+            except (OSError, ValueError, AttributeError):
+                pass  # a damaged file falls back to the built-in marks
+
+    def get(self, check: str, style: str | None) -> dict:
+        per = self.values[check]
+        fam = family(style)
+        if fam in per:
+            return per[fam]
+        return per["realistic" if fam == "realistic" else "drawn"]

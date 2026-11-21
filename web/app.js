@@ -66,8 +66,30 @@ function homeScreen(c) {
   const waiting = state.jobs.filter((j) => ["waiting", "failed", "paused"].includes(j.state));
   c.append(h("section", { class: "card" }, h("h3", {}, "Waiting for you"),
     waiting.length ? h("ul", { class: "list" }, waiting.map(jobRow)) : h("p", { class: "muted" }, "Nothing is waiting.")));
+  const tray = h("section", { class: "card" }, h("h3", {}, "Review tray"), h("p", { class: "muted" }, "Loading…"));
+  c.append(tray);
+  reviewTray(tray);
   if (state.plan) renderPlan();
   input.focus();
+}
+
+// Pictures that still failed their checks after the automatic redraws wait here with the reasons.
+async function reviewTray(box) {
+  const items = await api("review");
+  const head = h("h3", {}, "Review tray");
+  if (!items.length) { box.replaceChildren(head, h("p", { class: "muted" }, "Nothing to review. Pictures that still fail their checks after the automatic redraws wait here.")); return; }
+  const act = (id, verb) => async () => {
+    const res = await api(`review/${id}/${verb}`, {});
+    toast(verb === "redo" ? "Drawing it again — see Queue." : "Accepted.");
+    if (res.job) refreshJobs();
+    reviewTray(box);
+  };
+  box.replaceChildren(head, h("ul", { class: "list" }, items.map((i) => h("li", {},
+    h("img", { class: "thumb", src: `/api/library/${i.id}/image`, alt: "Picture waiting for review", loading: "lazy" }),
+    h("div", { class: "grow" }, h("div", {}, i.why.length ? i.why.join(" · ") : "Waiting for your look"),
+      h("div", { class: "muted small" }, `${i.tries} ${i.tries === 1 ? "try" : "tries"}`)),
+    h("button", { class: "btn primary", onclick: act(i.id, "accept") }, "Accept"),
+    i.can_redo ? h("button", { class: "btn", onclick: act(i.id, "redo") }, "Redo") : null))));
 }
 
 function renderPick(ids) {
@@ -175,7 +197,11 @@ function libraryScreen(c) {
   const list = h("ul", { class: "list" });
   const run = async () => {
     const items = await api(`library?q=${encodeURIComponent(q.value)}&kind=${kind.value}`);
-    list.replaceChildren(...(items.length ? items.map((i) => h("li", {}, h("div", { class: "grow" }, h("div", {}, i.name), h("div", { class: "muted small" }, `${i.kind.replace("_", " ")} · v${i.version}${i.locked ? " · locked" : ""}`)))) : [h("li", { class: "muted" }, "Nothing here yet.")]));
+    const reject = (id) => async () => { await api(`library/${id}/reject`, {}); toast("Back in the review tray on Home."); run(); };
+    list.replaceChildren(...(items.length ? items.map((i) => h("li", {},
+      i.kind === "result" && (i.files.image || []).length ? h("img", { class: "thumb", src: `/api/library/${i.id}/image`, alt: "", loading: "lazy" }) : null,
+      h("div", { class: "grow" }, h("div", {}, i.name), h("div", { class: "muted small" }, `${i.kind.replace("_", " ")} · v${i.version}${i.locked ? " · locked" : ""}${i.tags.includes("review") ? " · in the review tray" : ""}`)),
+      i.kind === "result" && !i.tags.includes("review") ? h("button", { class: "btn ghost", onclick: reject(i.id), title: "Not right after all: back to the review tray" }, "Reject") : null)) : [h("li", { class: "muted" }, "Nothing here yet.")]));
   };
   q.addEventListener("input", run); kind.addEventListener("change", run);
   c.append(h("section", { class: "card" }, h("div", { class: "row" }, h("label", { class: "cmdbox" }, q), kind), list));
@@ -193,7 +219,7 @@ function helpScreen(c) {
 
 // ------------------------------------------------------------------ System: services, self-check, settings
 const EDITABLE = ["temp_pause_c", "temp_resume_c", "temp_sustain_s", "game_resume", "overnight_start", "overnight_end",
-  "question_level", "max_redraws", "low_space_gb", "update_check", "internet_allowed", "guide_model", "comfy_output_dir", "blender_exe"];
+  "question_level", "max_redraws", "check_device", "low_space_gb", "update_check", "internet_allowed", "guide_model", "comfy_output_dir", "blender_exe"];
 
 async function systemScreen(c) {
   const services = h("section", { class: "card" }, h("h3", {}, "Connections"), h("p", { class: "muted" }, "Checking…"));

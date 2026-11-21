@@ -47,13 +47,18 @@ CATALOG = [
          unzip=("ffmpeg.exe", "ffprobe.exe")),
     Item(6, "Face match (realistic)", "vyru", "models/checks/face", "InsightFace: non-commercial research use",
          files=("https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip",),
-         unzip=("det_10g.onnx", "w600k_r50.onnx"), part="Quality checks"),
+         unzip=("det_10g.onnx", "w600k_r50.onnx")),
     Item(7, "Anime character match", "vyru", "models/checks/ccip", "MIT", repo="deepghs/ccip_onnx",
          files=("ccip-caformer-24-randaug-pruned/model_feat.onnx", "ccip-caformer-24-randaug-pruned/model_metrics.onnx",
-                "ccip-caformer-24-randaug-pruned/metrics.json"), part="Quality checks"),
+                "ccip-caformer-24-randaug-pruned/metrics.json")),
+    Item(8, "Anime person detector", "vyru", "models/checks/person", "MIT", repo="deepghs/anime_person_detection",
+         files=("person_detect_v1.1_n/model.onnx", "person_detect_v1.1_n/threshold.json")),
+    Item(9, "Prompt match (SigLIP 2 base, fp16)", "vyru", "models/checks/prompt", "Apache 2.0",
+         repo="onnx-community/siglip2-base-patch16-224-ONNX",
+         files=("onnx/vision_model_fp16.onnx", "onnx/text_model_fp16.onnx", "tokenizer.json", "preprocessor_config.json",
+                "config.json")),
     Item(11, "People and object count", "vyru", "models/checks/dfine", "Apache 2.0",
-         repo="onnx-community/dfine_m_coco-ONNX", files=("onnx/model.onnx", "config.json", "preprocessor_config.json"),
-         part="Quality checks"),
+         repo="onnx-community/dfine_m_coco-ONNX", files=("onnx/model.onnx", "config.json", "preprocessor_config.json")),
     Item(12, "Upscalers", "comfy", "upscale_models", "BSD-3",
          files=("https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth",
                 "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth")),
@@ -69,8 +74,8 @@ CATALOG = [
          repo="Comfy-Org/stable-audio-3",
          files=("stable_audio_3_small_sfx.safetensors", "t5gemma_b_b_ul2.safetensors")),
 ]
-# Items 8 (anime person detector), 9 (prompt match), 10 (text reading) and 18 (materials) are picked and
-# fetched when their part is built; their exact files are shown then.
+# Item 10 (text reading, PP-OCR) needs no download: its models come inside the RapidOCR package (item 3).
+# Item 18 (materials) is picked and fetched when its part is built; its exact files are shown then.
 
 
 def _open(url: str, headers: dict | None = None, timeout: float = 60):

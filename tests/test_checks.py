@@ -1,0 +1,363 @@
+"""Quality checks — blur, stray text, count, prompt match, character match, redraws and the review tray.
+
+Every picture here is made up and drawn by the test itself (shapes and test words); the
+model tests run only once the check models are installed (Setup fetches them)."""
+from __future__ import annotations
+
+import json
+import random
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter
+
+from app.checks import Marks, ModelStore, Request, check_image, family, fixes_for, plain
+from app.checks import measures as m
+from app.checks.run import stray_letters
+from app.server import route
+from tests.helpers import REPO, AppTestCase
+
+try:
+    import cv2  # noqa: F401
+    HAVE_CV2 = True
+except ImportError:
+    HAVE_CV2 = False
+try:
+    import rapidocr  # noqa: F401
+    HAVE_OCR = True
+except ImportError:
+    HAVE_OCR = False
+
+INSTALLED = REPO / "models" / "checks"
+
+
+def made_up_picture(path: Path, words: str | None = None, size=(640, 640), seed=7) -> Path:
+    """Coloured shapes on a light background; optionally a line of test words in big letters."""
+    rnd = random.Random(seed)
+    im = Image.new("RGB", size, (236, 232, 220))
+    d = ImageDraw.Draw(im)
+    for _ in range(14):
+        x, y = rnd.randrange(size[0]), rnd.randrange(size[1])
+        r = rnd.randrange(20, 90)
+        colour = tuple(rnd.randrange(30, 220) for _ in range(3))
+        (d.ellipse if rnd.random() < 0.5 else d.rectangle)((x - r, y - r, x + r, y + r), fill=colour, outline=(20, 20, 20), width=3)
+    if words:
+        try:
+            from PIL import ImageFont
+            font = ImageFont.load_default(size=64)
+        except TypeError:  # an old Pillow without sized default fonts
+            raise unittest.SkipTest("this Pillow can't draw big test letters")
+        d.rectangle((30, size[1] // 2 - 50, size[0] - 30, size[1] // 2 + 50), fill=(250, 250, 250))
+        d.text((50, size[1] // 2 - 40), words, fill=(10, 10, 10), font=font)
+    im.save(path)
+    return path
+
+
+def report(*failed, sim=0.2):
+    results = [{"check": c, "ok": False, "why": f"made-up {c} problem", "score": 1} for c in failed]
+    results.append({"check": "prompt_match", "ok": True, "why": "", "score": sim})
+    return {"ok": not failed, "failed": list(failed), "results": results, "seconds": 0.01, "style_family": "drawn",
+            "marks": "built-in"}
+
+
+class FakeStore:
+    """Says every model is installed; the measurements themselves are patched in each test."""
+    cache: dict
+
+    def __init__(self):
+        self.cache = {}
+
+    def has(self, *names):
+        return True
+
+    def has_ocr(self):
+        return True
+
+
+# ------------------------------------------------------------------ the checks one by one
+
+class CheckRuleTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.dir = Path(tempfile.mkdtemp(prefix="vyru-checks-"))
+        self.marks = Marks()
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    @unittest.skipUnless(HAVE_CV2, "OpenCV isn't installed in this Python")
+    def test_blur_catches_a_soft_picture(self):
+        """Blur: a crisp made-up picture passes; the same picture softened fails, with the score in the reason"""
+        sharp = made_up_picture(self.dir / "sharp.png")
+        soft = self.dir / "soft.png"
+        Image.open(sharp).filter(ImageFilter.GaussianBlur(3)).save(soft)
+        req = Request(subject="shapes", checks=["blur"])
+        self.assertTrue(check_image(sharp, req, ModelStore(self.dir), self.marks)["ok"])
+        rep = check_image(soft, req, ModelStore(self.dir), self.marks)
+        self.assertEqual(rep["failed"], ["blur"])
+        self.assertIn("blurry", plain(rep)[0])
+
+    def test_stray_text_rules(self):
+        """Stray text: lines of letters count; single shapes that look like one letter, tiny specks,
+        words you asked for and speech-bubble areas don't"""
+        mark = self.marks.get("stray_text", "manhwa")
+        found = [
+            {"box": [100, 100, 130, 220], "text": "ok", "score": 0.59},       # a tall neon sign: counts
+            {"box": [300, 300, 480, 340], "text": "OPEN", "score": 0.9},      # a word: counts unless asked for
+            {"box": [600, 700, 785, 938], "text": "米", "score": 0.98},        # a shield emblem: one shape, ignored
+            {"box": [10, 10, 14, 20], "text": "ab", "score": 0.9},            # a speck: ignored
+            {"box": [500, 50, 620, 80], "text": "zz", "score": 0.1},          # the reader isn't sure: ignored
+        ]
+        stray = stray_letters(found, (1024, 1024), mark)
+        self.assertEqual([s["text"] for s in stray], ["ok", "OPEN"])
+        self.assertEqual([s["text"] for s in stray_letters(found, (1024, 1024), mark, allowed=["open"])], ["ok"])
+        self.assertEqual(stray_letters(found, (1024, 1024), mark, areas=[[0, 0, 1024, 1024]]), [])
+
+    @unittest.skipUnless(HAVE_OCR and HAVE_CV2, "the text reader isn't installed in this Python")
+    def test_stray_text_reader_finds_drawn_letters(self):
+        """Stray text with the real reader: drawn test words are found; a picture without words passes;
+        words you asked for in quotes are allowed"""
+        with_words = made_up_picture(self.dir / "words.png", "MADE UP SIGN")
+        without = made_up_picture(self.dir / "plain.png")
+        store = ModelStore(self.dir)
+        req = Request(subject="shapes", checks=["stray_text"])
+        self.assertEqual(check_image(with_words, req, store, self.marks)["failed"], ["stray_text"])
+        self.assertTrue(check_image(without, req, store, self.marks)["ok"])
+        asked = Request.from_params({"prompt": 'a sign that says "MADE UP SIGN"', "checks": ["stray_text"]})
+        self.assertTrue(check_image(with_words, asked, store, self.marks)["ok"])
+
+    def test_count_rules(self):
+        """Count: extra people fail; too few fail where detectors are reliable but not for simplified cartoons;
+        objects are counted by name (cats, sofa) and unknown things are said, not guessed"""
+        img = Image.new("RGB", (800, 1000), "white")
+        path = self.dir / "p.png"
+        img.save(path)
+        person = lambda y: {"label": "person", "score": 0.9, "box": [10, y, 200, y + 400]}  # noqa: E731
+        cat = {"label": "cat", "score": 0.8, "box": [300, 600, 500, 800]}
+        with mock.patch.object(m, "objects", return_value=[person(0), person(500), cat]), \
+                mock.patch.object(m, "people_drawn", return_value=[]):
+            rep = check_image(path, Request(people=1, style="realistic", checks=["count"]), FakeStore(), self.marks)
+            self.assertEqual(rep["failed"], ["count"])
+            self.assertIn("2 people found, 1 asked for", plain(rep)[0])
+            rep = check_image(path, Request(people=3, style="cartoon", checks=["count"]), FakeStore(), self.marks)
+            self.assertTrue(rep["ok"])
+            rep = check_image(path, Request(people=3, style="manhwa", checks=["count"]), FakeStore(), self.marks)
+            self.assertFalse(rep["ok"])
+            rep = check_image(path, Request(objects={"cats": 2, "dragons": 1}, checks=["count"]), FakeStore(), self.marks)
+            self.assertIn("1 cats found, 2 asked for", plain(rep)[0])
+            self.assertIn("can't count dragons", plain(rep)[0])
+        self.assertEqual(m.coco_label("sofa"), "couch")
+        self.assertIsNone(m.coco_label("dragon"))
+
+    def test_prompt_and_character_rules(self):
+        """Prompt match and character match compare with their marks and say by how much a picture missed"""
+        path = self.dir / "p.png"
+        Image.new("RGB", (512, 512), "white").save(path)
+        v = np.ones(4) / 2
+        with mock.patch.object(m, "text_vectors", return_value=np.array([v])), \
+                mock.patch.object(m, "image_vector", return_value=v * 0.05):
+            rep = check_image(path, Request(subject="a made-up kite", checks=["prompt_match"]), FakeStore(), self.marks)
+        self.assertEqual(rep["failed"], ["prompt_match"])
+        self.assertIn("needs 0.09", plain(rep)[0])
+        refs = [{"name": "Made-up Mira", "references": [str(path)]}]
+        with mock.patch.object(m, "people_drawn", return_value=[{"box": [0, 0, 100, 300], "score": 0.9}]), \
+                mock.patch.object(m, "character_vectors", side_effect=lambda crops, store: np.zeros((len(crops), 3))), \
+                mock.patch.object(m, "character_differences", side_effect=[np.array([[0, 0.05], [0.05, 0]]),
+                                                                           np.array([[0, 0.4], [0.4, 0]])]):
+            ok = check_image(path, Request(style="anime", characters=refs, checks=["character_match"]), FakeStore(), self.marks)
+            store = FakeStore()
+            bad = check_image(path, Request(style="anime", characters=refs, checks=["character_match"]), store, self.marks)
+        self.assertTrue(ok["ok"])
+        self.assertIn("Made-up Mira doesn't look like the reference sheet", plain(bad)[0])
+
+    def test_missing_models_and_tiny_pictures_skip_never_fail(self):
+        """A check whose model isn't installed, or a picture too small to measure, is skipped with a reason — never failed"""
+        tiny = self.dir / "tiny.png"
+        Image.new("RGB", (8, 8)).save(tiny)
+        rep = check_image(tiny, Request(subject="x", people=1), ModelStore(self.dir), self.marks)
+        self.assertTrue(rep["ok"])
+        self.assertTrue(all(r["ok"] is None and "too small" in r["why"] for r in rep["results"]))
+        big = self.dir / "big.png"
+        Image.new("RGB", (300, 300), "grey").save(big)
+        rep = check_image(big, Request(subject="x", people=1, checks=["count", "prompt_match"]), ModelStore(self.dir), self.marks)
+        self.assertTrue(rep["ok"])
+        self.assertTrue(all(r["ok"] is None for r in rep["results"]), rep)
+
+    def test_marks_per_style_and_tuned_file(self):
+        """Pass marks differ for realistic and drawn styles; a tuned marks file replaces only what it names"""
+        self.assertEqual(family("Realistic"), "realistic")
+        self.assertEqual(family("manhwa"), "drawn")
+        self.assertFalse(Marks().get("count", "cartoon")["fail_too_few"])
+        tuned = self.dir / "check_marks.json"
+        tuned.write_text(json.dumps({"prompt_match": {"drawn": {"min_similarity": 0.12}}}))
+        marks = Marks(tuned)
+        self.assertEqual(marks.get("prompt_match", "anime")["min_similarity"], 0.12)
+        self.assertEqual(marks.get("prompt_match", "realistic")["min_similarity"], 0.09)
+        tuned.write_text("{broken")
+        self.assertEqual(Marks(tuned).source, "built-in")
+
+    def test_request_from_step_params(self):
+        """What the checks compare with comes from the step: quoted words may appear; characters need a sheet"""
+        r = Request.from_params({"prompt": 'a made-up shop with a sign saying "Kiri Tea"', "style": "anime", "people": 2,
+                                 "characters": ["Mira", {"name": "Tov", "references": ["sheet.png"]}], "checks": ["count"]})
+        self.assertEqual(r.allowed_text, ["Kiri Tea"])
+        self.assertEqual([c["name"] for c in r.characters], ["Tov"])
+        self.assertEqual((r.people, r.checks), (2, ["count"]))
+
+    def test_redraw_words_aim_at_what_failed(self):
+        """Each redraw adds words aimed at what failed (no repeats); a too-few count asks for everyone to show"""
+        req = Request(people=2)
+        f1 = fixes_for(report("stray_text"), req)
+        f2 = fixes_for(report("stray_text", "blur"), req, f1)
+        self.assertEqual(f2["reasons"], ["stray_text", "blur"])
+        self.assertEqual(len(f2["negative"]), 2)
+        few = {"ok": False, "failed": ["count"], "results": [{"check": "count", "ok": False, "score": {"people": 1}}]}
+        self.assertIn("All 2 people", fixes_for(few, req)["prompt"][0])
+
+
+# ------------------------------------------------------------------ redraws, review tray, templates
+
+class RedrawTests(AppTestCase):
+    def scripted(self, *reports):
+        calls = []
+        queue = list(reports)
+
+        def fake_check(path, request):
+            calls.append((path, request))
+            return json.loads(json.dumps(queue.pop(0) if len(queue) > 1 else queue[0]))
+        self.app.check = fake_check
+        return calls
+
+    def draw(self, **params):
+        jid = self.app.jobs.create("made-up picture", [{"name": "draw", "block": "image.draw", "params": {
+            "prompt": "a made-up paper kite over a field", "style": "manhwa", "people": 0, "poll": 0.02, **params}}],
+            "standard")
+        self.app.runner.run_next()
+        return self.app.jobs.get(jid)
+
+    def test_failed_picture_is_redrawn_until_it_passes(self):
+        """A picture that fails is redrawn with a new seed and words aimed at the failure; drafts are deleted"""
+        calls = self.scripted(report("stray_text"), report("count"), report())
+        job = self.draw()
+        self.assertEqual(job["state"], "done", job["error_plain"])
+        self.assertEqual(len(calls), 3)
+        prompts = [g["18:4"]["inputs"]["text"] for g in self.comfy.prompts.values()]
+        self.assertEqual(len(prompts), 3)
+        self.assertNotIn("blank, without any writing", prompts[0])
+        self.assertIn("blank, without any writing", prompts[1])
+        seeds = {json.dumps(g, sort_keys=True).count("seed") and str(g) for g in self.comfy.prompts.values()}
+        self.assertEqual(len(seeds), 3)
+        result = job["steps"][0]["result"]
+        [kept] = result["files"]
+        self.assertTrue(Path(kept).exists())
+        self.assertEqual(sum(1 for c in calls if Path(c[0]).exists()), 1)  # the two failed tries are gone
+        item = self.app.library.get(result["items"][0])
+        self.assertNotIn("review", item["tags"])
+        self.assertEqual(item["recipe"]["tries"], 3)
+        log = "".join(p.read_text(encoding="utf-8") for p in self.app.paths.logs.glob("vyru-*.log"))
+        self.assertIn('"because": "stray_text"', log)
+        self.assertNotIn("kite", log)  # your words never reach the technical log
+
+    def test_still_failing_after_redraws_goes_to_review_tray(self):
+        """After the allowed redraws the best try is kept and waits in the review tray with its reasons;
+        you can accept it, redo it, or reject an accepted picture"""
+        self.app.settings.set("max_redraws", 1)
+        self.scripted(report("stray_text", "blur"), report("blur"))
+        job = self.draw()
+        self.assertEqual(job["state"], "done")
+        self.assertEqual(len(self.comfy.prompts), 2)
+        [iid] = job["steps"][0]["result"]["review"]
+        tray = route(self.app, "GET", "/api/review", {}, {})
+        self.assertEqual([t["id"] for t in tray], [iid])
+        self.assertEqual(tray[0]["why"], ["made-up blur problem"])  # the better try (one problem) was kept
+        img = route(self.app, "GET", f"/api/library/{iid}/image", {}, {})
+        self.assertTrue(img.path.exists())
+        route(self.app, "POST", f"/api/review/{iid}/accept", {}, {})
+        self.assertEqual(route(self.app, "GET", "/api/review", {}, {}), [])
+        route(self.app, "POST", f"/api/library/{iid}/reject", {}, {})
+        self.assertIn("You rejected it.", route(self.app, "GET", "/api/review", {}, {})[0]["why"])
+        redo = route(self.app, "POST", f"/api/review/{iid}/redo", {}, {})
+        again = self.app.jobs.get(redo["job"])
+        self.assertEqual(again["steps"][0]["block"], "image.draw")
+        self.assertEqual(again["steps"][0]["params"]["prompt"], "a made-up paper kite over a field")
+        self.assertEqual(route(self.app, "GET", "/api/review", {}, {}), [])
+
+    def test_checks_can_be_switched_off_per_step(self):
+        """A step with "checks": [] (an export, a quick sketch) is drawn once and never checked"""
+        calls = self.scripted(report("blur"))
+        job = self.draw(checks=[])
+        self.assertEqual(job["state"], "done")
+        self.assertEqual(calls, [])
+        self.assertEqual(len(self.comfy.prompts), 1)
+
+    def test_check_block_sends_failures_to_review(self):
+        """The Quality check block checks earlier pictures, passes them all on, and puts failures in the tray"""
+        self.scripted(report(), report("count"))
+        a, b = self.root / "a.png", self.root / "b.png"
+        Image.new("RGB", (100, 100)).save(a)
+        Image.new("RGB", (100, 100)).save(b)
+        jid = self.app.jobs.create("made-up check", [{"name": "check", "block": "check.image", "params": {
+            "images": [str(a), str(b)], "people": 1}}], "light")
+        self.app.runner.run_next()
+        res = self.app.jobs.get(jid)["steps"][0]["result"]
+        self.assertEqual(res["files"], [str(a), str(b)])
+        self.assertEqual(len(res["review"]), 1)
+        self.assertEqual(self.app.library.get(res["review"][0])["files"]["image"], [str(b)])
+
+    def test_template_checks_reach_the_drawing_step(self):
+        """A template's checks list is handed to its drawing step; the scene template draws with style words"""
+        from app.guide.planner import answer, build_plan
+        plan = build_plan(self.app.templates["scene_from_description"], "made-up words", None)
+        answer(plan, "scene", "a made-up kite")
+        answer(plan, "style", "painted")
+        plan.approve()
+        [step] = plan.steps()
+        self.assertEqual(step["block"], "image.draw")
+        self.assertEqual(step["params"]["checks"], ["prompt_match", "stray_text", "count", "blur"])
+        self.assertEqual(step["params"]["style"], "painted")
+
+    def test_image_endpoint_stays_inside_vyru(self):
+        """The page can show library pictures, but never a file outside the Vyru folder"""
+        outside = Path(__import__("tempfile").mkdtemp()) / "x.png"
+        Image.new("RGB", (10, 10)).save(outside)
+        iid = self.app.library.add("result", "made-up", files={"image": [str(outside)]})
+        reply = route(self.app, "GET", f"/api/library/{iid}/image", {}, {})
+        self.assertFalse(self.app.paths.inside(reply.path))
+
+
+# ------------------------------------------------------------------ the real models, once installed
+
+@unittest.skipUnless((INSTALLED / "prompt" / "vision_model_fp16.onnx").is_file(), "check models not installed yet")
+class InstalledModelTests(unittest.TestCase):
+    """Runs only on a PC where Setup has fetched the check models (items 6–11)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import tempfile
+        cls.dir = Path(tempfile.mkdtemp(prefix="vyru-models-"))
+        cls.store = ModelStore(INSTALLED)
+        cls.pic = Image.open(made_up_picture(cls.dir / "shapes.png")).convert("RGB")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.store.release()
+
+    def test_prompt_model_tells_matching_words_apart(self):
+        """Prompt match model: shapes match "coloured circles and squares" better than "a crowded street at night\""""
+        sims = m.text_vectors(["coloured circles and squares", "a crowded city street at night"], self.store) \
+            @ m.image_vector(self.pic, self.store)
+        self.assertGreater(sims[0], sims[1])
+
+    def test_detectors_find_nobody_in_shapes(self):
+        """People and object detectors, face detector: nobody in a picture of shapes"""
+        self.assertEqual([o for o in m.objects(self.pic, self.store, 0.5) if o["label"] == "person"], [])
+        self.assertEqual(m.people_drawn(self.pic, self.store, 0.327), [])
+        self.assertEqual(m.faces(self.pic, self.store), [])
+
+    def test_character_model_sees_the_same_picture_as_the_same(self):
+        """Character match model: a picture compared with itself has almost no difference"""
+        v = m.character_vectors([self.pic, self.pic], self.store)
+        self.assertLess(float(m.character_differences(v, self.store)[0, 1]), 0.05)

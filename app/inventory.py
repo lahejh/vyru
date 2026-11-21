@@ -73,6 +73,7 @@ class Report:
     audio: list[tuple] = field(default_factory=list)
     ffmpeg: str | None = None
     driver: str | None = None
+    envs: list = field(default_factory=list)   # Vyru's own environments, if made
 
     def missing(self, group: str) -> list[str]:
         return [name for name, _, _, status in getattr(self, group) if status != "have"]
@@ -158,7 +159,11 @@ def choose(pythons: list[PythonInfo]) -> PythonInfo | None:
     return max(usable, key=score)
 
 
-def check(runner=run, extra_pythons: tuple = ()) -> Report:
+def check(runner=run, extra_pythons: tuple = (), env_python: str | None = None,
+          audio_python: str | None = None) -> Report:
+    """env_python / audio_python: Vyru's own environments, once made. Their packages are what Vyru
+    actually uses, so once they exist they are what's compared (not the Python they were made from)."""
+    import os
     report = Report()
     for path in find_pythons(runner, extra_pythons):
         info = probe(path, runner)
@@ -166,9 +171,13 @@ def check(runner=run, extra_pythons: tuple = ()) -> Report:
             report.pythons.append(info)
     report.chosen = choose(report.pythons)
     pk = report.chosen.packages if report.chosen else None
-    report.main = compare(pk, NEEDS_MAIN)
-    report.audio = compare(pk, NEEDS_AUDIO)
-    if report.chosen and report.chosen.torch and not report.chosen.torch.get("cuda"):
+    main_env = probe(env_python, runner) if env_python and os.path.exists(env_python) else None
+    audio_env = probe(audio_python, runner) if audio_python and os.path.exists(audio_python) else None
+    report.envs = [e for e in (main_env, audio_env) if e]
+    report.main = compare(main_env.packages if main_env else pk, NEEDS_MAIN)
+    audio_from = audio_env or report.chosen
+    report.audio = compare(audio_from.packages if audio_from else None, NEEDS_AUDIO)
+    if audio_from and audio_from.torch and not audio_from.torch.get("cuda"):
         report.audio = [(n, m, h, "no CUDA" if n == "torch" else s) for n, m, h, s in report.audio]
     code, out = runner(["ffmpeg", "-version"])
     if code == 0 and out:
@@ -188,6 +197,8 @@ def plain(report: Report) -> str:
         tag = " (ComfyUI's own — never changed)" if p.is_comfy else (" ← Vyru would use this" if p is report.chosen else "")
         pip = "" if p.packages is not None else ", no pip"
         lines.append(f"  {'.'.join(map(str, p.version))} at {p.path}{pip}{tag}")
+    for e in report.envs:
+        lines.append(f"  {'.'.join(map(str, e.version))} at {e.path} (Vyru's own environment)")
     for title, rows in (("Core packages (item 3):", report.main), ("Audio environment (item 5):", report.audio)):
         lines += ["", title]
         for name, need, have, status in rows:

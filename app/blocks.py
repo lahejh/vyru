@@ -109,51 +109,139 @@ def load_workflow(ctx, name: str) -> dict:
     return json.loads((ctx.app.paths.workflows / f"{name}.json").read_text(encoding="utf-8"))
 
 
+def _checks_wanted(params: dict) -> bool:
+    """Every picture is checked unless a template or step turns checks off with "checks": []."""
+    return params.get("checks") != []
+
+
+def _keep_result(ctx, f: str, recipe: dict, report: dict | None, style: str | None) -> str:
+    """Save a picture to the library with its recipe; one that still fails its checks goes to the review tray."""
+    from .checks.redraw import summary
+    tags = [t for t in ("made", style) if t]
+    if report and not report["ok"]:
+        tags.append("review")
+    data = {"checks": summary(report)} if report else None
+    return ctx.app.library.add("result", Path(f).stem, recipe=recipe, files={"image": [f]}, tags=tags, data=data)
+
+
 @register("comfy.workflow", "Run a ComfyUI workflow", "Image", "standard", "comfyui",
-          "Runs a saved ComfyUI workflow (API format) with the prompt, seed, size and images filled in.",
+          "Runs a saved ComfyUI workflow (API format) with the prompt, seed, size and images filled in. "
+          "Pictures it makes are checked and redrawn like Draw's.",
           accepts=("text", "image"), produces=("image", "video", "audio"))
 def _comfy_workflow(ctx, params):
+    from .checks import Request
+    from .checks.redraw import draw_checked, summary
     graph = params.get("graph") or load_workflow(ctx, params["workflow"])
     w, h = params.get("width"), params.get("height")
     if not (w and h) and params.get("shape") in SHAPES:
         w, h = SHAPES[params["shape"]]
-    files, recipe = run_comfy(ctx, graph, prompt=params.get("prompt"), negative=params.get("negative"),
-                              seed=params.get("seed"), width=w, height=h, images=params.get("images"),
-                              need_mb=params.get("need_mb", 0), timeout=params.get("timeout", 3600),
-                              poll=params.get("poll", 1.0))
+
+    def draw(fixes, seed):
+        prompt, negative = params.get("prompt"), params.get("negative")
+        if prompt and fixes["prompt"]:
+            prompt = prompt + " " + " ".join(fixes["prompt"])
+        if fixes["negative"]:
+            negative = ", ".join(([negative] if negative else []) + fixes["negative"])
+        return run_comfy(ctx, graph, prompt=prompt, negative=negative, seed=seed, width=w, height=h,
+                         images=params.get("images"), need_mb=params.get("need_mb", 0),
+                         timeout=params.get("timeout", 3600), poll=params.get("poll", 1.0))
+    try:
+        if _checks_wanted(params):
+            files, recipe, report = draw_checked(ctx, draw, Request.from_params(params), params.get("seed"))
+        else:
+            (files, recipe), report = draw({"prompt": [], "negative": []}, params.get("seed")), None
+    finally:
+        ctx.app.check_models.release()
     ctx.progress(1.0)
-    return {"files": files, "recipe": {**recipe, "workflow": params.get("workflow", "inline")}}
+    out = {"files": files, "recipe": {**recipe, "workflow": params.get("workflow", "inline")}}
+    if report:
+        out["checks"] = [summary(report)]
+    return out
 
 
 @register("image.draw", "Draw", "Image", "standard", "comfyui",
-          "Text to image in a style, with Manhwa Studio 1.0's proven prompt lines; every picture keeps its recipe.",
+          "Text to image in a style, with Manhwa Studio 1.0's proven prompt lines; every picture keeps its recipe, "
+          "is checked (blur, stray text, people count, prompt match, character match) and is redrawn if it fails.",
           accepts=("text", "item"), produces=("image",))
 def _image_draw(ctx, params):
     from . import prompts
+    from .checks import Request
+    from .checks.redraw import draw_checked, summary
     workflow = params.get("workflow") or "moss_txt2img"
     graph = load_workflow(ctx, workflow)
     w, h = params.get("width"), params.get("height")
+    shape = params.get("shape") or ("portrait" if params.get("kind") == "sheet" else "square")
     if not (w and h):
-        w, h = SHAPES.get(params.get("shape") or ("portrait" if params.get("kind") == "sheet" else "square"))
+        w, h = SHAPES.get(shape, SHAPES["square"])
     subject = params.get("prompt") or params.get("scene") or ""
     style = params.get("style")
     people, adults = params.get("people"), bool(params.get("adults"))
-    text = (prompts.sheet_prompt(subject, style) if params.get("kind") == "sheet"
-            else prompts.scene_prompt(subject, style, people, adults))
+    sheet = params.get("kind") == "sheet"
+    text = prompts.sheet_prompt(subject, style) if sheet else prompts.scene_prompt(subject, style, people, adults)
     neg = prompts.negative(params.get("negative", ""), people, adults)
+    request = Request.from_params({**params, "prompt": subject})
+    if sheet:  # a sheet shows one person several times, and is itself the reference
+        request.people, request.characters = None, []
+    asked = {"prompt": subject, "style": style, "people": people, "adults": adults, "shape": shape,
+             "kind": params.get("kind"), "workflow": workflow, "negative": params.get("negative", ""),
+             "checks": params.get("checks"), "objects": params.get("objects"), "characters": params.get("characters")}
     count = max(1, min(int(params.get("count", 1)), 8))
-    files, items = [], []
-    for i in range(count):
-        ctx.safe_point()
-        got, recipe = run_comfy(ctx, graph, prompt=text, negative=neg, seed=params.get("seed") if count == 1 else None,
-                                width=w, height=h, poll=params.get("poll", 1.0))
-        recipe.update({"prompt": text, "negative": neg, "workflow": workflow, "style": style})
-        for f in got:
-            items.append(ctx.app.library.add("result", Path(f).stem, recipe=recipe, files={"image": [f]},
-                                             tags=[t for t in ("made", style) if t]))
-        files += got
-        ctx.progress((i + 1) / count)
-    return {"files": files, "items": items}
+    files, items, reports = [], [], []
+
+    def draw(fixes, seed):
+        t = text + ("" if not fixes["prompt"] else " " + " ".join(fixes["prompt"]))
+        n = ", ".join([neg] + fixes["negative"])
+        got, recipe = run_comfy(ctx, graph, prompt=t, negative=n, seed=seed, width=w, height=h,
+                                poll=params.get("poll", 1.0))
+        recipe.update({"prompt": t, "negative": n, "workflow": workflow, "style": style})
+        return got, recipe
+    try:
+        for i in range(count):
+            ctx.safe_point()
+            seed = params.get("seed") if count == 1 else None
+            if _checks_wanted(params):
+                got, recipe, report = draw_checked(ctx, draw, request, seed)
+            else:
+                (got, recipe), report = draw({"prompt": [], "negative": []}, seed), None
+            recipe["asked"] = asked
+            for f in got:
+                items.append(_keep_result(ctx, f, recipe, report, style))
+            files += got
+            if report:
+                reports.append(summary(report))
+            ctx.progress((i + 1) / count)
+    finally:
+        ctx.app.check_models.release()
+    return {"files": files, "items": items, "checks": reports,
+            "review": [iid for iid, r in zip(items, reports) if r and not r["ok"]]}
+
+
+@register("check.image", "Quality check", "Quality", "light", None,
+          "Checks pictures made earlier (or given): blur, stray text, people and object count, prompt match and "
+          "character match. Pictures that fail go to the review tray; nothing is redrawn here.",
+          accepts=("image",), produces=("image", "report"))
+def _check_image(ctx, params):
+    from .checks import Request
+    from .checks.redraw import summary
+    sources = params.get("images") or ctx.earlier_files()
+    if not sources:
+        raise ValueError("There are no pictures to check yet.")
+    request = Request.from_params(params)
+    reports, review = [], []
+    try:
+        for i, src in enumerate(sources):
+            ctx.safe_point()
+            report = ctx.app.check(src, request)
+            ctx.app.log.write("check", job=ctx.job["id"], step=ctx.idx, attempt=1, ok=report["ok"],
+                              failed=",".join(report["failed"]) or "-", seconds=report["seconds"])
+            s = summary(report)
+            reports.append({"file": src, **s})
+            if not report["ok"]:
+                review.append(ctx.app.library.to_review(src, s))
+            ctx.progress((i + 1) / len(sources))
+    finally:
+        ctx.app.check_models.release()
+    return {"files": list(sources), "checks": reports, "review": review}
 
 
 def _edit_images(ctx, params, workflow: str, model_key: str | None = None, model: str | None = None):
@@ -262,7 +350,5 @@ planned("design3d.render", "Render in Blender", "3D design", "heavy", "blender",
         "Realistic stills and walkthroughs; also poses, depth and outlines for ComfyUI.", ("model",), ("image", "video"))
 planned("material.from_photo", "Material from a photo", "Materials", "standard", None,
         "Straightens, de-shadows and tiles a photo, works out surface maps, asks real size.", ("image",), ("material",))
-planned("check.image", "Quality check", "Quality", "light", "checks",
-        "Character match, prompt match, stray text, people count and blur, then Gemma.", ("image",), ("report",))
 planned("lora.package", "LoRA training package", "Characters", "light", None,
         "Picks images, writes captions and packs a training set for HBL.", ("item",), ("file",))
