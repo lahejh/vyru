@@ -56,6 +56,10 @@ def scripted_writer(body) -> str:
         return json.dumps({"summary": "Made-up summary of the chapter.", "character_updates": [
             {"name": "Mira", "state": "At the harbour with the lantern."}], "new_characters": new,
             "threads_opened": ["Who lit the made-up lantern?"], "threads_resolved": []})
+    if props == {"rewrites"}:
+        CALLS.append("polish")
+        n = len(re.findall(r"^\d+\. ", user, re.M))
+        return json.dumps({"rewrites": [f"The made-up light cut through the fog, plain sentence {k}." for k in range(n)]})
     if props == {"summary"}:
         CALLS.append("arc")
         return json.dumps({"summary": "Made-up arc summary."})

@@ -379,6 +379,7 @@ def webtoon_for_chapter(ctx, params) -> dict:
             continue
         v = p["versions"][p.get("chosen", 0)]
         panels.append({"file": str(folder / v["file"]), "dialogue": p.get("dialogue", []),
+                       "characters": p.get("characters", []),
                        "placement": p.get("placement", {}), "speaker_side": (v.get("story") or {}).get("speaker_side", "")})
     if not panels:
         raise PlainError(f"Chapter {n} has no drawn panels yet.", "no_panels")

@@ -96,6 +96,30 @@ class WritingTests(StoryTestCase):
         self.assertNotIn("Made-up", log)  # no story text in the technical log
         self.assertNotIn("Mira", log)
 
+    def test_repeated_sentence_pattern_is_polished(self):
+        """A pattern Gemma overuses ("it didn't just X; it Y") is kept once; its repeats are rewritten"""
+        from app.story.writer import Writer
+        from tests.story_helpers import FakeGemma
+        text = ("The light didn't just glow; it sang. Mira waited. The sea didn't just move; it breathed.\n\n"
+                "The wind wasn't just cold; it bit.")
+        w = Writer(self.store, FakeGemma({"rewrites": ["The sea breathed under the made-up moon.",
+                                                       "The wind bit hard."]}))
+        out = w.polish(text)
+        self.assertIn("The light didn't just glow; it sang.", out)
+        self.assertIn("The sea breathed under the made-up moon.", out)
+        self.assertIn("The wind bit hard.", out)
+        self.assertEqual(w.polish("No pattern here. None at all."), "No pattern here. None at all.")
+
+    def test_known_but_cardless_name_gets_a_card(self):
+        """Someone the memory updates but who has no card yet (an imported novel's hero) gets one"""
+        from app.story.writer import Writer
+        from tests.story_helpers import FakeGemma
+        Writer(self.store, FakeGemma({})).apply_memory(1, {"summary": "x", "character_updates": [
+            {"name": "Ilya Venn", "state": "sells salt"}, {"name": "the guards", "state": "asleep"}],
+            "new_characters": []}, origin="import")
+        [c] = self.store.cast()
+        self.assertEqual((c["name"], c["state"], c["confirmed"]), ("Ilya Venn", "sells salt", False))
+
     def test_unfinished_chapter_carries_on_where_it_stopped(self):
         """A stopped chapter carries on at its first unwritten scene; written scenes aren't written again"""
         self.write_one()
@@ -213,7 +237,7 @@ class ImportTests(StoryTestCase):
         self.assertTrue(self.app.paths.inside(up["path"]))
         job = self.run_job(route(self.app, "POST", f"/api/projects/{self.pid}/import", {}, {"path": up["path"]})["job"])
         self.assertEqual(job["steps"][0]["result"]["count"], 4)
-        self.assertEqual(job["steps"][1]["result"]["characters_to_confirm"], 1)
+        self.assertEqual(job["steps"][1]["result"]["characters_to_confirm"], 2)  # Captain Oro, and Mira from the updates
         story = route(self.app, "GET", f"/api/projects/{self.pid}/story", {}, {})
         self.assertEqual([c["source"] for c in story["chapters"]], ["imported"] * 4)
         self.assertTrue(all(c["memory"] for c in story["chapters"]))
@@ -330,6 +354,9 @@ class LetteringTests(unittest.TestCase):
         bubbles, need = layout(panel, 800)
         self.assertEqual([b["side"] for b in bubbles], ["left", "right", "left"])
         self.assertEqual([b["tail"] for b in bubbles], [False, True, True])
+        off = dict(panel, dialogue=[{"speaker": "Captain Oro", "type": "speech", "text": "Made-up voice off panel."}],
+                   placement={"Mira": {"position": "left"}})
+        self.assertFalse(layout(off, 800)[0][0]["tail"])   # a voice from outside the panel points at nobody
         self.assertGreater(need, sum(b["h"] for b in bubbles))
         p = self.dir / "p.png"
         Image.new("RGB", (832, 1216), (40, 90, 160)).save(p)

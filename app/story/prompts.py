@@ -360,7 +360,7 @@ People: {len(cast)} - {people}
 
 Look at the image and answer:
 - has_text: is there ANY writing in the image: letters, words, captions, speech bubbles, signs or watermarks?
-- matches: does the image roughly show this moment (about the right number of people, the right action, the right place)? Small differences are fine.
+- matches: does the image roughly show this moment (about the right number of people, the right action, the right place)? Small differences are fine, but the wrong kind of place is not (outdoors instead of a room, a boat instead of a building).
 - facing_ok: does every character face the way the description says (left/right, toward the person they talk to or the thing they attack)? False if someone faces the wrong way.
 - single_image: is this ONE single picture? False if it looks like a comic page with several panels, a grid, a split screen or inset frames.
 - duplicate: is the same character drawn twice in the picture?
@@ -389,3 +389,16 @@ def words_for(lengths):
 
 
 STORY_CHECK_SCHEMA = CHECK_SCHEMA
+
+
+TICS = re.compile(r"\b(?:didn't|did not|wasn't|was not|isn't|is not|doesn't|does not|weren't|were not)\s+(?:just|merely|simply)\b"
+                  r"|\bnot (?:just|merely) an? \w+[;,] (?:it|but)\b", re.I)
+POLISH_SCHEMA = obj({"rewrites": arr(S)})
+
+
+def polish_messages(project, sentences):
+    listing = "\n".join(f"{i + 1}. {s}" for i, s in enumerate(sentences))
+    user = f"""These sentences from one chapter all lean on the same pattern ("it didn't just X; it Y", "not just a X; it was..."). Rewrite each one so it says the same thing directly, in a different shape, keeping every name and fact, the tense and the voice. Keep each about as long. Return them in the same order.
+
+{listing}"""
+    return [{"role": "system", "content": writer_system(project)}, {"role": "user", "content": user}]

@@ -130,10 +130,14 @@ def layout(panel: dict, width: int) -> tuple[list[dict], int]:
         b = measure(entry)
         side = side_for(entry, panel, seen)
         x = {"left": MARGIN, "right": width - MARGIN - b["w"], "center": (width - b["w"]) // 2}[side]
-        b.update({"x": max(MARGIN // 2, x), "y": y, "side": side, "tail": True})
-        for earlier in bubbles:   # only the lowest bubble on a side points at the speaker; tails never cross
-            if earlier["side"] == side:
-                earlier["tail"] = False
+        speaking_here = not entry.get("speaker") or entry.get("speaker") in (panel.get("characters") or
+                                                                            list((panel.get("placement") or {})))
+        b.update({"x": max(MARGIN // 2, x), "y": y, "side": side, "tail": speaking_here})
+        if speaking_here:         # only the lowest bubble on a side points at the speaker; tails never cross
+            for earlier in bubbles:
+                if earlier["side"] == side:
+                    earlier["tail"] = False
+        # a voice from outside the panel gets no tail: it mustn't point at someone else
         bubbles.append(b)
         y += b["h"] + 22
     need = y + (TAIL if bubbles else 0) + 10

@@ -16,7 +16,12 @@ import time
 
 from ..engine.watchdog import PlainError
 from . import prompts as P
-from .store import StoryStore, find_character
+from .store import StoryStore, find_character, norm
+
+
+def _proper_name(name: str) -> bool:
+    from .panels import GENERIC
+    return bool(name) and name[0].isupper() and len(name) <= 40 and not any(g in name.lower() for g in GENERIC)
 
 
 def words(text: str) -> int:
@@ -204,11 +209,29 @@ class Writer:
             ch["scenes_text"][i] = text
             self.store.save_chapter(n, ch)  # saved after every scene
 
-        body = "\n\n* * *\n\n".join(ch["scenes_text"])
+        body = self.polish("\n\n* * *\n\n".join(ch["scenes_text"]))
         self.store.save_chapter_text(n, f"# Chapter {n}: {ch['title']}\n\n{body}\n")
         ch["written"], ch["words"] = True, words(body)
         self.store.save_chapter(n, ch)
         self._log("chapter_written", n=n, words=ch["words"], scenes=len(scenes))
+
+    def polish(self, text: str) -> str:
+        """Small models repeat a favourite sentence pattern ("it didn't just X; it Y"). Keep the first use in a
+        chapter and have Gemma rewrite the others (only those sentences, nothing else changes)."""
+        sentences = re.findall(r"[^.!?\n]*[.!?]+[\"”’*]*", text)
+        hits = [x.strip() for x in sentences if P.TICS.search(x)]
+        if len(hits) <= 1:
+            return text
+        repeats = hits[1:][:12]
+        data = self.gemma.json(P.polish_messages(self.story(), repeats), P.POLISH_SCHEMA, 0.6, 1500)
+        new = [r.strip() for r in (data.get("rewrites") or []) if isinstance(r, str)]
+        changed = 0
+        for old, rewrite in zip(repeats, new):
+            if rewrite and old in text and not P.TICS.search(rewrite):
+                text = text.replace(old, rewrite, 1)
+                changed += 1
+        self._log("chapter_polished", found=len(hits), rewritten=changed)
+        return text
 
     def help_scene(self, instruction: str, n_words: int = 800) -> str:
         """A scene drafted on request, true to the story memory. It's a draft: it doesn't change the memory."""
@@ -262,11 +285,22 @@ class Writer:
         with self.store.lock:
             mem, cast = self.store.memory(), self.store.cast()
             mem["summaries"][str(n)] = (upd.get("summary") or "").strip()
+            known = {norm(x["name"]) for x in cast}
             for cu in upd.get("character_updates", []) or []:
-                c = find_character(cast, (cu.get("name") or "").strip())
+                name = (cu.get("name") or "").strip()
+                c = find_character(cast, name)
                 if c:
                     c["state"] = (cu.get("state") or c.get("state", "")).strip()
                     c["last_seen"] = n
+                elif _proper_name(name) and norm(name) not in known and not any(
+                        norm(name) == norm(x.get("name", "")) for x in upd.get("new_characters", []) or []):
+                    # someone the memory already treats as known, but who has no card yet (the hero of an
+                    # imported novel is often "updated" rather than "new"): give them one
+                    cast.append({"id": "c" + secrets.token_hex(4), "name": name, "aliases": "", "role": "",
+                                 "description": "", "personality": "", "appearance": "", "face": "",
+                                 "state": (cu.get("state") or "").strip(), "origin": origin,
+                                 "confirmed": origin != "import", "first_chapter": n, "last_seen": n, "library_id": ""})
+                    known.add(norm(name))
             for nc in upd.get("new_characters", []) or []:
                 name = (nc.get("name") or "").strip()
                 if not name or name.lower() in ("unnamed", "unknown") or find_character(cast, name):
