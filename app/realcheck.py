@@ -806,7 +806,7 @@ def serve_for(minutes: float = 20, app: VyruApp | None = None, say=print, sandbo
 def games_now(monitor=None, settings=None, say=print) -> int:
     """Which programs on the card Vyru counts as games right now, and why (to see what keeps it paused)."""
     from .config import Settings
-    from .engine.games import GAME_FOLDERS, NEVER_GAMES, GameWatch
+    from .engine.games import GAME_FOLDERS, LAUNCHER_FOLDERS, LAUNCHERS, NEVER_GAMES, GameWatch
     from .engine.gpu import GpuMonitor
     from .paths import Paths
     settings = settings or Settings(Paths().settings_file)
@@ -816,11 +816,13 @@ def games_now(monitor=None, settings=None, say=print) -> int:
     for p in procs:
         path = p.path.lower().replace("/", "\\")
         rule = next((f for f in GAME_FOLDERS if f in path), None)
+        launcher = p.name in LAUNCHERS or any(f in path for f in LAUNCHER_FOLDERS)
         why = ("never counted" if p.name in NEVER_GAMES else "on your game list" if p.name in watch.extra
+               else "a game launcher, not a game" if launcher
                else f"in a game folder ({rule})" if rule else "")
         tail = "\\".join(p.path.replace("/", "\\").split("\\")[-3:])
         lines.append(f"  {'GAME' if watch.is_game(p) else '    '}  {p.name}  ({p.kind}, {p.memory_mb or '-'} MB)"
-                     f"{'  ' + why if why else ''}{'  …' + tail if watch.is_game(p) else ''}")
+                     f"{'  ' + why if why else ''}{'  ...' + tail if watch.is_game(p) else ''}")
     say("\n".join(lines))
     return 0
 

@@ -2,8 +2,10 @@
 
 Vyru reads the process list from nvidia-smi. A process counts as a game if
 its path is inside a known game folder (Steam, Epic, GOG, Riot, Xbox, EA,
-Ubisoft, Battle.net) or its name is on your own game list. Vyru's own helpers
-and the programs it drives are never counted.
+Ubisoft, Blizzard, Rockstar) or its name is on your own game list. Vyru's own
+helpers, the programs it drives and the game launchers themselves (Steam,
+Battle.net, Epic, Riot Client, EA app, Ubisoft Connect, ...) are never counted:
+a launcher left open in the tray must not keep Vyru paused.
 """
 from __future__ import annotations
 
@@ -13,8 +15,22 @@ from dataclasses import dataclass
 GAME_FOLDERS = [
     r"\steamapps\common", r"\epic games", r"\gog galaxy\games", r"\gog games", r"\riot games",
     r"\xboxgames", r"\ea games", r"\electronic arts", r"\ubisoft game launcher\games",
-    r"\battle.net", r"\blizzard", r"\rockstar games", r"\program files\windowsapps",
+    r"\blizzard", r"\rockstar games",
 ]
+# the launchers live next to their games; they stay open in the tray after the game closes
+LAUNCHER_FOLDERS = [
+    r"\battle.net", r"\epic games\launcher", r"\epic online services", r"\riot games\riot client",
+    r"\electronic arts\ea desktop", r"\rockstar games\launcher", r"\rockstar games\social club",
+    r"\ubisoft game launcher\upc", r"\gog galaxy\galaxyclient",
+]
+LAUNCHERS = {
+    "steam.exe", "steamwebhelper.exe", "steamservice.exe", "battle.net.exe", "battle.net helper.exe",
+    "epicgameslauncher.exe", "epicwebhelper.exe", "galaxyclient.exe", "galaxyclient helper.exe",
+    "riotclientservices.exe", "riotclientux.exe", "riotclientuxrender.exe", "eadesktop.exe",
+    "eabackgroundservice.exe", "origin.exe", "originwebhelperservice.exe", "upc.exe", "ubisoftconnect.exe",
+    "uplaywebcore.exe", "rockstarservice.exe", "socialclubhelper.exe", "xboxpcapp.exe", "gamebar.exe",
+    "gamebarftserver.exe",
+}
 
 NEVER_GAMES = {
     "ollama.exe", "ollama_llama_server.exe", "ollama app.exe", "python.exe", "pythonw.exe",
@@ -67,6 +83,8 @@ class GameWatch:
         if p.name in self.extra:
             return True
         path = p.path.lower().replace("/", "\\")
+        if p.name in LAUNCHERS or any(folder in path for folder in LAUNCHER_FOLDERS):
+            return False
         return any(folder in path for folder in GAME_FOLDERS)
 
     def games(self, procs: list[GpuProcess]) -> list[GpuProcess]:

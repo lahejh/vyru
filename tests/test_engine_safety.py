@@ -104,6 +104,21 @@ class GameWatchTests(unittest.TestCase):
             self.assertFalse(w.is_game(GpuProcess(5, "C", path)), path)
         self.assertFalse(w.is_game(GpuProcess(99, "C+G", r"C:\steamapps\common\x.exe")))
 
+    def test_launchers_left_open_are_not_games(self):
+        """Steam, Battle.net, Epic, Riot Client, EA app and other launchers in the tray never keep Vyru paused"""
+        w = GameWatch()
+        for path in (r"C:\Program Files (x86)\Battle.net\Battle.net.exe",
+                     r"C:\ProgramData\Battle.net\Agent\Agent.9000\Agent.exe",
+                     r"C:\Program Files (x86)\Steam\steam.exe",
+                     r"C:\Program Files (x86)\Steam\bin\cef\cef.win7x64\steamwebhelper.exe",
+                     r"C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe",
+                     r"C:\Riot Games\Riot Client\RiotClientServices.exe",
+                     r"C:\Program Files\Electronic Arts\EA Desktop\EA Desktop\EADesktop.exe",
+                     r"C:\Program Files\Rockstar Games\Launcher\Launcher.exe",
+                     r"C:\Program Files\WindowsApps\Microsoft.YourPhone_1.0\PhoneExperienceHost.exe"):
+            self.assertFalse(w.is_game(GpuProcess(7, "C+G", path)), path)
+        self.assertTrue(w.is_game(GpuProcess(8, "C+G", r"C:\Program Files (x86)\Steam\steamapps\common\Made Up\TslGame.exe")))
+
     def test_your_own_game_list(self):
         """Programs on your own game list count as games"""
         w = GameWatch(extra_games=["MyGame.exe"])
