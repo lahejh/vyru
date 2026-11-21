@@ -141,3 +141,26 @@ class SandboxTests(unittest.TestCase):
             ollama.close()
             comfy.close()
             shutil.rmtree(root, ignore_errors=True)
+
+
+class GamesNowTests(unittest.TestCase):
+    def test_lists_what_counts_as_a_game_and_why(self):
+        """The games look-up names each program on the card and why it counts (or doesn't)"""
+        from app.config import Settings
+        from app.engine.games import GpuProcess
+
+        class Monitor:
+            def processes(self):
+                return [GpuProcess(1, "C+G", r"C:\Program Files (x86)\Steam\steamapps\common\Made Up\madeup.exe", 900),
+                        GpuProcess(2, "C+G", r"C:\Windows\explorer.exe", 50),
+                        GpuProcess(3, "C+G", r"D:\Games\mine.exe", 400)]
+        s = Settings(None)
+        s.set("game_list", ["mine.exe"])
+        out = []
+        realcheck.games_now(Monitor(), s, out.append)
+        text = out[0]
+        self.assertIn("GAME  madeup.exe", text)
+        self.assertIn("in a game folder (\\steamapps\\common)", text)
+        self.assertIn("never counted", text)
+        self.assertIn("GAME  mine.exe", text)
+        self.assertIn("on your game list", text)

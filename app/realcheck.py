@@ -803,6 +803,28 @@ def serve_for(minutes: float = 20, app: VyruApp | None = None, say=print, sandbo
     return 0
 
 
+def games_now(monitor=None, settings=None, say=print) -> int:
+    """Which programs on the card Vyru counts as games right now, and why (to see what keeps it paused)."""
+    from .config import Settings
+    from .engine.games import GAME_FOLDERS, NEVER_GAMES, GameWatch
+    from .engine.gpu import GpuMonitor
+    from .paths import Paths
+    settings = settings or Settings(Paths().settings_file)
+    watch = GameWatch(settings.get("game_list"))
+    procs = (monitor or GpuMonitor()).processes()
+    lines = [f"Programs using the card now: {len(procs)}"]
+    for p in procs:
+        path = p.path.lower().replace("/", "\\")
+        rule = next((f for f in GAME_FOLDERS if f in path), None)
+        why = ("never counted" if p.name in NEVER_GAMES else "on your game list" if p.name in watch.extra
+               else f"in a game folder ({rule})" if rule else "")
+        tail = "\\".join(p.path.replace("/", "\\").split("\\")[-3:])
+        lines.append(f"  {'GAME' if watch.is_game(p) else '    '}  {p.name}  ({p.kind}, {p.memory_mb or '-'} MB)"
+                     f"{'  ' + why if why else ''}{'  …' + tail if watch.is_game(p) else ''}")
+    say("\n".join(lines))
+    return 0
+
+
 def queued_mode(paths) -> dict | None:
     """A build-helper started before an update only knows 'realcheck'; Claude leaves a small note
     (inbox\realcheck-mode.json: node-info or heat) to pick which of Vyru's own checks it runs."""
@@ -818,7 +840,20 @@ def queued_mode(paths) -> dict | None:
 
 if __name__ == "__main__":
     import sys
+    from .instance import lock_for
     from .paths import Paths
+    _note = Paths().ensure().root / "inbox" / "realcheck-mode.json"
+    try:
+        _peek = json.loads(_note.read_text(encoding="utf-8")) if _note.exists() else {}
+    except ValueError:
+        _peek = {}
+    if isinstance(_peek, dict) and _peek.get("mode") == "games":  # only looks; fine while Vyru is open
+        _note.unlink()
+        raise SystemExit(games_now())
+    _lock = lock_for(Paths().ensure())
+    if not _lock.acquire():  # a check and an open Vyru must not share the queue
+        print("Vyru is open. Close Vyru (its window and the black window behind it), then run this check again.")
+        raise SystemExit(3)
     mode = queued_mode(Paths())
     if mode and mode["mode"] == "node-info":
         raise SystemExit(node_info())

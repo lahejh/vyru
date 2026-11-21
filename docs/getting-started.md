@@ -2,6 +2,7 @@
 
 ## Starting Vyru
 Double-click Vyru.bat. Vyru opens in its own window at 127.0.0.1:8790, which only this PC can reach. Comfy Desktop must be open for pictures and video; Ollama must be running for Gemma.
+Only one Vyru runs at a time: starting it again just opens the window of the one already running. To stop Vyru, close its black window.
 
 ## Making something
 Type what you want on Home, in your own words, and press Plan it. Gemma picks a template, fills in only what you said, and asks about the rest with picture choices. Press You choose on any question to let Gemma decide that part. A value Gemma suggests is marked Gemma's guess until you confirm it. Nothing starts until every question is answered and you press Start.

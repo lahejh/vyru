@@ -31,6 +31,17 @@ def open_window(url: str) -> None:
 
 
 def main(argv: list[str]) -> int:
+    from .config import Settings
+    from .instance import lock_for
+    from .paths import Paths
+    paths = Paths().ensure()
+    lock = lock_for(paths)
+    if not lock.acquire():  # Vyru is already running: show it instead of starting a second copy
+        port = Settings(paths.settings_file).get("port")
+        print("Vyru is already running. Opening its window; this window can be closed.")
+        if "--no-window" not in argv:
+            open_window(f"http://127.0.0.1:{port}/")
+        return 0
     app = VyruApp()
     httpd = serve(app)
     port = httpd.server_address[1]
@@ -47,6 +58,7 @@ def main(argv: list[str]) -> int:
     finally:
         httpd.shutdown()
         app.close()
+        lock.release()
     return 0
 
 

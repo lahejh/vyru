@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import queue
+import socket
 import threading
 import traceback
 from http import HTTPStatus
@@ -466,8 +468,18 @@ def _upload(app, body):
     return {"path": str(target), "name": target.name, "bytes": len(data)}
 
 
+class VyruServer(ThreadingHTTPServer):
+    """On Windows a reusable address lets a second program share the port silently; Vyru's port is its own."""
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def serve(app, port: int | None = None) -> ThreadingHTTPServer:
-    httpd = ThreadingHTTPServer(("127.0.0.1", app.settings.get("port") if port is None else port), make_handler(app))
+    httpd = VyruServer(("127.0.0.1", app.settings.get("port") if port is None else port), make_handler(app))
     httpd.daemon_threads = True
     threading.Thread(target=httpd.serve_forever, name="vyru-http", daemon=True).start()
     return httpd
