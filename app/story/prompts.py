@@ -113,7 +113,11 @@ def writer_system(project):
             f"Write in {project.get('language') or 'English'}.\n"
             "Keep strict continuity with the story memory you are given: names, power levels, injuries, items, "
             "relationships, locations and open plot threads. Never contradict it.\n"
-            "Follow the author's writing rules exactly:\n" + (project.get("writing_rules") or "").strip())
+            # added in Vyru after the first real check: small models repeat their favourite constructions
+            "Write clean, varied prose: never reuse a sentence pattern (such as \"it didn't just X; it Y\") or a "
+            "striking word within a chapter, and prefer concrete action and dialogue to stacked adjectives.\n"
+            "Follow the author's writing rules exactly, including tone and humour:\n"
+            + ((project.get("writing_rules") or "").strip() or "(none given)"))
 
 
 # ---------------------------------------------------------------- setup

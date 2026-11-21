@@ -236,7 +236,7 @@ def _check_image(ctx, params):
             ctx.safe_point()
             report = ctx.app.check(src, request)
             ctx.app.log.write("check", job=ctx.job["id"], step=ctx.idx, attempt=1, ok=report["ok"],
-                              failed=",".join(report["failed"]) or "-", seconds=report["seconds"])
+                              failed="+".join(report["failed"]) or "-", seconds=report["seconds"])
             s = summary(report)
             reports.append({"file": src, **s})
             if not report["ok"]:

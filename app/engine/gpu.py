@@ -87,7 +87,9 @@ class DoesNotFit(RuntimeError):
 
 
 class HandoverFailed(RuntimeError):
-    pass
+    def __init__(self, message: str, plain: str = ""):
+        super().__init__(message)
+        self.plain = plain or message
 
 
 class GpuScheduler:
@@ -110,13 +112,30 @@ class GpuScheduler:
         except ServiceDown:
             pass  # not running means nothing is loaded
 
-    def _free_comfy(self) -> None:
+    def _free_comfy(self, confirm: bool = False) -> None:
+        """Ask ComfyUI to free its models. With confirm (before Gemma loads), a ComfyUI that doesn't
+        answer while the card is still mostly full is waited for, so Gemma never loads on top of it."""
         if not self.comfy:
             return
-        try:
-            self.comfy.free()
-        except (ServiceDown, ServiceError):
-            pass
+        deadline = time.monotonic() + (self.confirm_timeout * 3 if confirm else 0)
+        while True:
+            try:
+                self.comfy.free()
+                return
+            except ServiceError:
+                return
+            except ServiceDown:
+                reading = self.monitor.read()
+                full = reading.total_mb and reading.used_mb > reading.total_mb * 0.5
+                if not confirm or not full:
+                    return  # not running, or nothing big left on the card
+                if time.monotonic() > deadline:
+                    raise HandoverFailed("ComfyUI not answering and still holding the card",
+                                         "ComfyUI stopped answering while it still holds the card, so Gemma "
+                                         "can't start. Close and reopen Comfy Desktop, then press Retry.")
+                if self.log:
+                    self.log.write("waiting_for_comfy", used_mb=reading.used_mb)
+                time.sleep(3)
 
     def acquire(self, holder: str, need_mb: int = 0) -> None:
         """Hand the card to holder: free everyone else first, then check the job fits."""
@@ -127,7 +146,7 @@ class GpuScheduler:
             if holder != "gemma":
                 self._free_ollama()   # ComfyUI, Blender and helpers: Gemma out first, confirmed
             if holder != "comfyui":
-                self._free_comfy()    # Gemma, Blender and helpers: ComfyUI frees its models
+                self._free_comfy(confirm=holder == "gemma")   # Gemma, Blender and helpers: ComfyUI frees its models
             # Blender and Vyru's helpers run as separate processes that exit after each job
             self.holder = holder
             self.handovers.append((previous, holder))

@@ -35,6 +35,7 @@ class Request:
     allowed_text: list = field(default_factory=list)     # words you asked to appear in the picture
     text_areas: list = field(default_factory=list)       # boxes where letters are fine (speech bubbles)
     checks: list | None = None                           # None = every check that applies
+    kind: str | None = None                              # "panel" for webtoon panels (their own marks)
 
     @classmethod
     def from_params(cls, params: dict) -> "Request":
@@ -252,7 +253,7 @@ def check_image(path, req: Request, store, marks: Marks | None = None) -> dict:
             continue
         t0 = time.perf_counter()
         try:
-            r = CHECKS[name](img, req, store, marks.get(name, req.style))
+            r = CHECKS[name](img, req, store, marks.get(name, req.style, req.kind))
         except ModelMissing as e:
             r = _skip(name, f"Not installed yet: {e}.")
         except ImportError as e:

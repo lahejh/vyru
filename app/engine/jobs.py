@@ -319,7 +319,8 @@ class Runner:
         except Exception as e:  # noqa: BLE001 — every failure becomes a plain message
             problem = explain(e)
             self.store.set(jid, state="failed", error_code=problem.code, error_plain=problem.plain)
-            self.log.write("job_failed", job=jid, code=problem.code, error=type(e).__name__)
+            self.log.write("job_failed", job=jid, code=problem.code, error=type(e).__name__,
+                           reason=str(getattr(e, "reason", "") or getattr(e, "status", ""))[:40])
             self.overnight_report.append({"event": "failed", "job": jid, "code": problem.code})
         finally:
             self.current_job = None

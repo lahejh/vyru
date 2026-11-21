@@ -43,6 +43,8 @@ def explain(error: BaseException) -> Problem:
     """Turn any failure into a plain message. Never includes prompts or story text."""
     if isinstance(error, PlainError):
         return Problem(error.code, error.plain, error.fix)
+    if type(error).__name__ == "HandoverFailed":
+        return Problem("handover_failed", getattr(error, "plain", str(error)), "open_comfy")
     if isinstance(error, ServiceDown):
         if error.service == "ComfyUI":
             return Problem("comfy_down", "Comfy Desktop is closed or not answering — open it, then press Retry.",

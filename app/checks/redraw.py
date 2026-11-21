@@ -41,7 +41,7 @@ def draw_checked(ctx, draw, request, first_seed=None):
             report = app.check(pictures[0], request)
             report["try"] = attempt + 1
             app.log.write("check", job=ctx.job["id"], step=ctx.idx, attempt=attempt + 1, ok=report["ok"],
-                          failed=",".join(report["failed"]) or "-", seconds=report["seconds"])
+                          failed="+".join(report["failed"]) or "-", seconds=report["seconds"])
             tries.append((files, recipe, report))
             ctx.progress(None)
             if report["ok"]:
@@ -49,7 +49,7 @@ def draw_checked(ctx, draw, request, first_seed=None):
             if attempt < max_redraws:
                 fixes = fixes_for(report, request, fixes)
                 app.log.write("redraw", job=ctx.job["id"], step=ctx.idx, attempt=attempt + 2,
-                              because=",".join(report["failed"]))
+                              because="+".join(report["failed"]))
     except BaseException:
         _delete(app, [f for t in tries for f in t[0]])  # this piece is redone after a pause or stop
         raise

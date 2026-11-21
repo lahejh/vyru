@@ -11,7 +11,7 @@ import uuid
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
-from .http import JsonClient, ServiceError
+from .http import JsonClient, ServiceDown, ServiceError
 
 TEXT_NODES = {"CLIPTextEncode", "CLIPTextEncodeSDXL", "CLIPTextEncodeFlux", "TextEncodeQwenImageEdit"}
 SAMPLER_NODES = {"KSampler", "KSamplerAdvanced", "SamplerCustom", "SamplerCustomAdvanced"}
@@ -27,8 +27,9 @@ PROMPT_MARK, NEGATIVE_MARK = "%%PROMPT%%", "%%NEGATIVE%%"  # placeholders, as in
 class ComfyClient(JsonClient):
     service = "ComfyUI"
 
-    def __init__(self, base_url: str, timeout: float = 30):
+    def __init__(self, base_url: str, timeout: float = 30, patience: float = 150):
         super().__init__(base_url, timeout)
+        self.patience = patience   # how long a silent ComfyUI is waited for while it works
         self.client_id = uuid.uuid4().hex
         self.current: str | None = None  # prompt running now, so Stop can also take it off the queue
 
@@ -96,8 +97,21 @@ class ComfyClient(JsonClient):
         """Poll until the prompt finishes. safe_point() is called between polls so a
         pause or stop can happen while ComfyUI works."""
         deadline = time.monotonic() + timeout
+        silent_since = None
         while time.monotonic() < deadline:
-            h = self.history(prompt_id)
+            try:
+                h = self.history(prompt_id)
+                silent_since = None
+            except ServiceDown:
+                # ComfyUI can stop answering for a while when Windows is short of memory (loading a big model):
+                # ride that out for a couple of minutes before calling it closed
+                silent_since = silent_since or time.monotonic()
+                if time.monotonic() - silent_since > self.patience:
+                    raise
+                if safe_point:
+                    safe_point()
+                time.sleep(max(poll, 2.0))
+                continue
             if h:
                 status = h.get("status", {})
                 if status.get("status_str") == "error":
@@ -107,7 +121,10 @@ class ComfyClient(JsonClient):
                     self.current = None
                     return h
             if on_progress:
-                running = self.queue_state().get("queue_running", [])
+                try:
+                    running = self.queue_state().get("queue_running", [])
+                except ServiceDown:
+                    running = []
                 on_progress(any(r[1] == prompt_id for r in running if len(r) > 1))
             if safe_point:
                 safe_point()

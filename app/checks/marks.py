@@ -35,7 +35,10 @@ DEFAULTS: dict[str, dict] = {
                           "fail_too_few": False}},
     # prompt match: SigLIP 2 similarity between the picture and your words. Made-up pictures scored 0.16–0.27
     # with their own words and at most 0.03 with someone else's.
-    "prompt_match": {"realistic": {"min_similarity": 0.09}, "drawn": {"min_similarity": 0.09}},
+    "prompt_match": {"realistic": {"min_similarity": 0.09}, "drawn": {"min_similarity": 0.09},
+                     # a webtoon panel is compared with its storyboard line (place names, camera words), which
+                     # scores lower than a short request; Gemma's story check judges the moment itself
+                     "panel": {"min_similarity": 0.05}},
     # character match: realistic faces by face likeness (0–1, higher is closer); drawn characters by CCIP
     # difference (0 = identical; under 0.178 is the same character, the model's own published threshold).
     # Faces smaller than min_face_px (short side) are too small to compare: a made-up sheet's three close-ups
@@ -67,8 +70,10 @@ class Marks:
             except (OSError, ValueError, AttributeError):
                 pass  # a damaged file falls back to the built-in marks
 
-    def get(self, check: str, style: str | None) -> dict:
+    def get(self, check: str, style: str | None, kind: str | None = None) -> dict:
         per = self.values[check]
+        if kind and kind in per:
+            return per[kind]
         fam = family(style)
         if fam in per:
             return per[fam]

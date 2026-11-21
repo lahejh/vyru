@@ -156,13 +156,19 @@ def _storyboard(ctx, params):
 
 
 def _panel_subject(panel: dict, cast_names: list[str]) -> str:
-    """What prompt match compares with: the action and the place, with names replaced (the model doesn't
-    know your characters' names)."""
+    """What prompt match compares with: the panel's first sentence of action, without camera words, and
+    with names replaced (the model doesn't know your characters' names)."""
     import re
-    text = f"{panel.get('action', '')} {panel.get('setting', '')}".strip()
-    for name in sorted(cast_names, key=len, reverse=True):
-        text = re.sub(re.escape(name) + r"('s)?", "a person", text)
-    return text
+    action = re.split(r"(?<=[.!?])\s", (panel.get("action") or "").strip(), maxsplit=1)[0]
+    action = re.sub(r"(?i)^an?\s+(?:extreme\s+)?(?:wide|close-up|medium|full[- ]body|establishing|low[- ]angle|"
+                    r"high[- ]angle|over-the-shoulder|bird'?s-eye)(?:\s+(?:establishing|angle))?\s+shot\s+(?:of|on)\s+",
+                    "", action)
+    action = re.sub(r"(?i)^close-up on\s+", "", action)
+    names = set(cast_names) | {n.split()[0] for n in cast_names if len(n.split()[0]) >= 3}
+    for name in sorted(names, key=len, reverse=True):
+        action = re.sub(r"\b" + re.escape(name) + r"(?:'s|’s)\b", "a person's", action)
+        action = re.sub(r"\b" + re.escape(name) + r"\b", "a person", action)
+    return action.strip()
 
 
 def draw_panel(ctx, store: StoryStore, folder: Path, n: int, i: int, style: str, checks, change: str = "",
@@ -183,7 +189,7 @@ def draw_panel(ctx, store: StoryStore, folder: Path, n: int, i: int, style: str,
     generic = any(any(g in name.lower() for g in GENERIC) for name, *_ in cast)
     people = None if (generic or close) else len(cast)
     request = Request(subject=_panel_subject(panel, [c[0] for c in cast]), style=style, people=people,
-                      checks=list(checks) if isinstance(checks, list) else None)
+                      checks=list(checks) if isinstance(checks, list) else None, kind="panel")
     graph = load_workflow(ctx, "moss_txt2img")
 
     def draw(fixes, seed):
