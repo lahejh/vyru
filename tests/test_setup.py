@@ -1,0 +1,205 @@
+"""Models and setup — approved downloads and the one-time setup on the PC."""
+import hashlib
+import io
+import json
+import shutil
+import tempfile
+import threading
+import unittest
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from app import downloads, setup_pc
+from app.downloads import ChecksumMismatch, FileSpec, Item
+from app.inventory import PythonInfo, Report, compare, NEEDS_AUDIO, NEEDS_MAIN
+from app.paths import Paths
+
+BLOB = bytes(range(256)) * 4096  # 1 MB of made-up data
+SHA = hashlib.sha256(BLOB).hexdigest()
+
+
+class RangeHandler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        data = BLOB
+        rng = self.headers.get("Range")
+        if rng:
+            start = int(rng.split("=")[1].split("-")[0])
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{len(data) - 1}/{len(data)}")
+            data = data[start:]
+        else:
+            self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class DownloadTests(unittest.TestCase):
+    def setUp(self):
+        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), RangeHandler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}/model.bin"
+        self.dir = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_download_verifies_checksum(self):
+        """A download is checked against its checksum before it's put in place"""
+        spec = FileSpec(self.url, self.dir / "models" / "model.bin", len(BLOB), SHA)
+        self.assertEqual(downloads.download(spec, self.dir / "partial").read_bytes(), BLOB)
+
+    def test_resume_after_interruption(self):
+        """An interrupted download carries on where it stopped"""
+        spec = FileSpec(self.url, self.dir / "model.bin", len(BLOB), SHA)
+        part_dir = self.dir / "partial"
+        part_dir.mkdir()
+        part = part_dir / (hashlib.sha1(self.url.encode()).hexdigest()[:16] + ".part")
+        part.write_bytes(BLOB[:300000])
+        self.assertEqual(downloads.download(spec, part_dir).read_bytes(), BLOB)
+
+    def test_bad_checksum_thrown_away(self):
+        """A file that doesn't match its checksum is thrown away, never installed"""
+        spec = FileSpec(self.url, self.dir / "model.bin", len(BLOB), "0" * 64)
+        with self.assertRaises(ChecksumMismatch):
+            downloads.download(spec, self.dir / "partial")
+        self.assertFalse(spec.dest.exists())
+
+    def test_keeps_only_named_files_from_zip(self):
+        """From a zip only the needed files are kept (for example ffmpeg.exe), then the zip goes"""
+        z = self.dir / "ff.zip"
+        with zipfile.ZipFile(z, "w") as zf:
+            zf.writestr("ffmpeg-8.0/bin/ffmpeg.exe", b"x")
+            zf.writestr("ffmpeg-8.0/doc/readme.txt", b"y")
+        out = downloads.keep_from_zip(z, ("ffmpeg.exe",), self.dir)
+        self.assertEqual([p.name for p in out], ["ffmpeg.exe"])
+        self.assertFalse(z.exists())
+
+
+def fake_hf(tree):
+    class R(io.BytesIO):
+        headers = {}
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opener(url, headers=None, timeout=60):
+        if "/api/models/" in url:
+            repo = url.split("/api/models/")[1].split("/tree")[0]
+            return R(json.dumps(tree.get(repo, [])).encode())
+        raise OSError("offline in tests")
+    return opener
+
+
+TREE = {
+    "Comfy-Org/BiRefNet": [{"type": "file", "path": "background_removal/birefnet.safetensors", "size": 465000000,
+                            "lfs": {"oid": "ab" * 32}}],
+    "Comfy-Org/stable-audio-3": [
+        {"type": "file", "path": "checkpoints/stable_audio_3_small_sfx.safetensors", "size": 900, "lfs": {"oid": "1" * 64}},
+        {"type": "file", "path": "text_encoders/t5gemma_b_b_ul2.safetensors", "size": 1200, "lfs": {"oid": "2" * 64}}],
+}
+
+
+class ResolveTests(unittest.TestCase):
+    def test_exact_sizes_and_checksums_from_hugging_face(self):
+        """Sizes and checksums come from Hugging Face's own file list, so what you approve is exact"""
+        item = Item(13, "Background removal", "comfy", "background_removal", "MIT", repo="Comfy-Org/BiRefNet",
+                    files=("background_removal/birefnet.safetensors",))
+        downloads.resolve(item, Path("/v"), Path("/comfy/models"), fake_hf(TREE))
+        spec = item.specs[0]
+        self.assertEqual(spec.size, 465000000)
+        self.assertEqual(spec.sha256, "ab" * 32)
+        self.assertEqual(spec.dest, Path("/comfy/models/background_removal/birefnet.safetensors"))
+
+    def test_comfy_folders_kept_for_sound_effects(self):
+        """Sound-effect files land in ComfyUI's own checkpoints and text_encoders folders"""
+        item = next(i for i in downloads.CATALOG if i.number == 17)
+        downloads.resolve(item, Path("/v"), Path("/m"), fake_hf(TREE))
+        self.assertEqual({str(s.dest.parent) for s in item.specs}, {"/m/checkpoints", "/m/text_encoders"})
+
+    def test_missing_file_reported(self):
+        """If a file has gone from its source, Vyru says so instead of guessing another"""
+        item = Item(1, "x", "vyru", "m", "MIT", repo="Comfy-Org/BiRefNet", files=("nope.safetensors",))
+        with self.assertRaises(LookupError):
+            downloads.resolve(item, Path("/v"), None, fake_hf(TREE))
+
+    def test_music_is_not_in_the_list(self):
+        """The music model was removed and isn't downloaded"""
+        self.assertNotIn(16, [i.number for i in downloads.CATALOG])
+        self.assertFalse(any("ace" in (i.repo or "").lower() for i in downloads.CATALOG))
+
+
+class SetupPlanTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.paths = Paths(self.root).ensure()
+        self.calls = []
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def report(self, packages):
+        py = PythonInfo(r"C:\Python312\python.exe", (3, 12, 7), False, packages)
+        return Report(pythons=[py], chosen=py, main=compare(packages, NEEDS_MAIN), audio=compare(packages, NEEDS_AUDIO))
+
+    def test_only_missing_packages_are_installed(self):
+        """Setup installs only the packages that are missing; the rest of your Python is reused"""
+        have = {"pillow": "11.0", "numpy": "2.1", "opencv-python": "4.10", "tokenizers": "0.20", "pypdf": "5.0",
+                "python-docx": "1.1.2"}
+        plan = setup_pc.build_plan(self.paths, self.report(have), lambda c, **k: self.calls.append(c) or 0, None,
+                                   fake_hf(TREE), python_exe="py")
+        pip_step = next(s for s in plan.steps if "core packages" in s.title)
+        self.assertIn("onnxruntime-directml", pip_step.title)
+        self.assertIn("rapidocr", pip_step.title)
+        self.assertNotIn("pillow", pip_step.title)
+        venv = plan.steps[0]
+        venv.action()
+        self.assertIn("--system-site-packages", self.calls[0])
+
+    def test_torch_with_cuda_already_there_is_reused(self):
+        """If PyTorch with CUDA is already installed, the audio setup reuses it"""
+        have = {"torch": "2.6.0+cu124", "torchaudio": "2.6.0+cu124"}
+        plan = setup_pc.build_plan(self.paths, self.report(have), lambda c, **k: 0, None, fake_hf(TREE))
+        audio = next(s for s in plan.steps if s.title.startswith("Audio"))
+        self.assertIn("0.3 GB", audio.size)
+
+    def test_comfy_models_skipped_without_folder(self):
+        """Without ComfyUI's models folder, ComfyUI downloads are skipped with a note"""
+        plan = setup_pc.build_plan(self.paths, self.report({}), lambda c, **k: 0, None, fake_hf(TREE))
+        self.assertTrue(any("models folder wasn't found" in n for n in plan.notes))
+
+    def test_nothing_installed_without_yes(self):
+        """Nothing is installed unless you type Y"""
+        ran = []
+        plan = setup_pc.Plan(steps=[setup_pc.Step("made-up step", "1 MB", lambda: ran.append(1) or 0)])
+        log = []
+        self.assertTrue(setup_pc.run_plan(plan, log, say=lambda *_: None))
+        self.assertEqual(ran, [1])
+        out = setup_pc.show(plan)
+        self.assertIn("made-up step", out)
+
+    def test_failed_step_doesnt_stop_the_rest(self):
+        """A step that fails is logged and the other steps carry on"""
+        ran = []
+
+        def boom():
+            raise OSError("made-up network error")
+        plan = setup_pc.Plan(steps=[setup_pc.Step("a", "", boom), setup_pc.Step("b", "", lambda: ran.append(1) or 0)])
+        log = []
+        self.assertFalse(setup_pc.run_plan(plan, log, say=lambda *_: None))
+        self.assertEqual(ran, [1])
+        self.assertTrue(any("made-up network error" in line for line in log))
+
+
+if __name__ == "__main__":
+    unittest.main()

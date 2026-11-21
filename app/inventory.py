@@ -145,7 +145,8 @@ def compare(have: dict | None, needs: dict) -> list[tuple]:
 
 
 def choose(pythons: list[PythonInfo]) -> PythonInfo | None:
-    """The best Python for Vyru: not ComfyUI's, 3.12 or newer, tested versions first, most packages."""
+    """The best Python for Vyru: not ComfyUI's, 3.12 or newer, tested versions first, a real install
+    rather than another program's environment (so its packages can be shared), most packages."""
     usable = [p for p in pythons if p.usable_for_vyru]
     if not usable:
         return None
@@ -153,7 +154,7 @@ def choose(pythons: list[PythonInfo]) -> PythonInfo | None:
     def score(p: PythonInfo):
         tested = p.version[:2] <= NEWEST_TESTED
         have = sum(s == "have" for *_, s in compare(p.packages, {**NEEDS_MAIN, **NEEDS_AUDIO}))
-        return (tested, p.packages is not None, have, p.version)
+        return (tested, not p.is_venv, p.packages is not None, have, p.version)
     return max(usable, key=score)
 
 
