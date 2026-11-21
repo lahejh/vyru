@@ -1,0 +1,151 @@
+"""Edits with MOSS image edit (the edit LoRA that is installed): fix a spot, extend
+the canvas, restyle, swap an outfit. A spot fix redraws only the marked area
+and pastes it back with a soft edge, so the rest of the picture stays exactly
+as it was; an extension keeps the original pixels and only fills the new border."""
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from . import media
+from .blocks import _keep_result, register, run_comfy
+from .engine.watchdog import PlainError
+from .graphs import MOSS_EDIT_NEGATIVE, moss_edit
+
+KEEP = "Change only that; keep everything else in the picture exactly the same."
+
+
+def _source(ctx, params) -> Path:
+    value = params.get("image") or params.get("picture") or (ctx.earlier_files() or [None])[-1]
+    return media.resolve_image(ctx.app, value)
+
+
+def _run_edit(ctx, params, src: Path, instruction: str, extra_images: list[str] | None = None, checks=("blur",)):
+    """One MOSS edit of src (Picture 1) with checks and automatic redraws; returns (file, recipe, report)."""
+    from .checks import Request
+    from .checks.redraw import draw_checked
+    images = [str(src)] + list(extra_images or [])
+    graph = moss_edit(len(images), size_from_image=True)
+    request = Request(subject="", style=params.get("style"), checks=list(checks) if params.get("checks") != [] else [])
+
+    def draw(fixes, seed):
+        prompt = instruction + ("" if not fixes["prompt"] else " " + " ".join(fixes["prompt"]))
+        negative = ", ".join([MOSS_EDIT_NEGATIVE] + fixes["negative"])
+        got, recipe = run_comfy(ctx, graph, prompt=prompt, negative=negative, seed=seed, images=images,
+                                poll=params.get("poll", 1.0))
+        recipe.update({"workflow": "moss_edit", "instruction": instruction, "source": str(src)})
+        return got, recipe
+    try:
+        if request.checks:
+            files, recipe, report = draw_checked(ctx, draw, request, params.get("seed"))
+        else:
+            (files, recipe), report = draw({"prompt": [], "negative": []}, params.get("seed")), None
+    finally:
+        ctx.app.check_models.release()
+    return files[0], recipe, report
+
+
+def _finish(ctx, params, out: Path, recipe: dict, report, kind: str) -> dict:
+    from .checks.redraw import summary
+    recipe["asked"] = {k: v for k, v in params.items() if k not in ("poll",)}
+    recipe["edit"] = kind
+    iid = _keep_result(ctx, str(out), recipe, report, params.get("style"))
+    ctx.app.library.retag(iid, add=["edit", kind])
+    title = {"fix_spot": "Fixed: " + str(params.get("change", ""))[:50], "extend": "Extended picture",
+             "restyle": f"Restyled as {params.get('style', '')}", "outfit_swap": "Outfit: " + str(params.get("outfit", ""))[:50]}
+    ctx.app.library.update(iid, name=title.get(kind, kind))
+    ctx.progress(1.0)
+    return {"files": [str(out)], "items": [iid], "checks": [summary(report)] if report else []}
+
+
+@register("edit.fix_spot", "Fix a spot", "Edit", "standard", "comfyui",
+          "Redraws only the area you mark (for example hair that shouldn't be there) and pastes it back with a "
+          "soft edge; the rest of the picture stays exactly as it was. Without a marked area the whole picture "
+          "is edited by your instruction.", accepts=("image",), produces=("image",))
+def _fix_spot(ctx, params):
+    src = _source(ctx, params)
+    change = str(params.get("change") or "").strip()
+    if not change:
+        raise PlainError("Say what should change in that spot.", "no_change")
+    work = ctx.app.paths.cache / "edits" / f"{int(time.time() * 1000)}"
+    work.mkdir(parents=True, exist_ok=True)
+    box = params.get("box")
+    if box:
+        info = media.crop_area(src, box, work / "area.png")
+        edited, recipe, report = _run_edit(ctx, params, work / "area.png", f"{change.rstrip('.')}. {KEEP}")
+        out = media.paste_area(src, Path(edited), info, Path(edited).with_name(f"fixed_{src.stem}.png"))
+        recipe["box"] = info["box"]
+    else:
+        edited, recipe, report = _run_edit(ctx, params, src, f"{change.rstrip('.')}. {KEEP}")
+        out = Path(edited)
+    return _finish(ctx, params, out, recipe, report, "fix_spot")
+
+
+def _sides(params, w: int, h: int) -> dict:
+    """How much to add on each side, from explicit pixels or a direction and an amount (share of the size)."""
+    if any(params.get(k) for k in ("left", "right", "top", "bottom")):
+        return {k: int(params.get(k) or 0) for k in ("left", "right", "top", "bottom")}
+    amount = float(str(params.get("amount") or "0.5").rstrip("%")) / (100 if "%" in str(params.get("amount", "")) else 1)
+    amount = min(max(amount, 0.1), 1.0)
+    d = str(params.get("direction") or "wider").lower()
+    add_w, add_h = int(w * amount) // 16 * 16, int(h * amount) // 16 * 16
+    return {"left": add_w // 2 if d == "wider" else add_w if d == "left" else 0,
+            "right": add_w // 2 if d == "wider" else add_w if d == "right" else 0,
+            "top": add_h // 2 if d == "taller" else add_h if d == "top" else 0,
+            "bottom": add_h // 2 if d == "taller" else add_h if d == "bottom" else 0}
+
+
+@register("edit.extend", "Extend", "Edit", "standard", "comfyui",
+          "Makes the canvas bigger and fills the new border so the scene carries on; the original part keeps "
+          "its exact pixels.", accepts=("image",), produces=("image",))
+def _extend(ctx, params):
+    from PIL import Image
+    src = _source(ctx, params)
+    w, h = media.image_size(src)
+    sides = _sides(params, w, h)
+    if not any(sides.values()):
+        raise PlainError("Say which way to extend the picture.", "no_direction")
+    work = ctx.app.paths.cache / "edits" / f"{int(time.time() * 1000)}"
+    work.mkdir(parents=True, exist_ok=True)
+    padded = media.pad_canvas(src, work / "padded.png", **sides)
+    note = str(params.get("change") or "").strip()
+    instruction = ("Fill in the plain grey border so the scene continues naturally beyond the original edges, "
+                   "matching its style, light and perspective" + (f"; {note.rstrip('.')}" if note else "")
+                   + ". Keep the original part of the picture exactly the same. No borders, no frames.")
+    edited, recipe, report = _run_edit(ctx, params, padded, instruction)
+    with Image.open(edited) as e, Image.open(src) as o:   # the original keeps its exact pixels
+        e = e.convert("RGB").resize((w + sides["left"] + sides["right"], h + sides["top"] + sides["bottom"]))
+        e.paste(o.convert("RGB"), (sides["left"], sides["top"]))
+        out = Path(edited).with_name(f"extended_{src.stem}.png")
+        e.save(out)
+    recipe["sides"] = sides
+    return _finish(ctx, params, out, recipe, report, "extend")
+
+
+@register("edit.restyle", "Restyle", "Edit", "standard", "comfyui",
+          "Redraws a picture in another style, keeping its people, poses and layout.", accepts=("image",),
+          produces=("image",))
+def _restyle(ctx, params):
+    from . import prompts
+    src = _source(ctx, params)
+    style = params.get("style") or "painted"
+    words = prompts.style_words(style) or style
+    instruction = (f"Redraw this whole picture as {words.rstrip('.')}. Keep the same people, faces, poses, "
+                   "clothes, layout and colours; change only the drawing style.")
+    edited, recipe, report = _run_edit(ctx, {**params, "style": style}, src, instruction)
+    return _finish(ctx, {**params, "style": style}, Path(edited), recipe, report, "restyle")
+
+
+@register("edit.outfit_swap", "Swap outfit", "Edit", "standard", "comfyui",
+          "Changes the clothes and keeps the person: face, hair, body, pose and background stay the same.",
+          accepts=("image",), produces=("image",))
+def _outfit_swap(ctx, params):
+    src = _source(ctx, params)
+    outfit = str(params.get("outfit") or "").strip()
+    if not outfit:
+        raise PlainError("Say what they should wear instead.", "no_outfit")
+    who = str(params.get("who") or "the person").strip()
+    instruction = (f"Change only {who}'s clothes to {outfit.rstrip('.')}. Keep the face, hair, body, pose, "
+                   "hands and background exactly the same.")
+    edited, recipe, report = _run_edit(ctx, params, src, instruction)
+    return _finish(ctx, params, Path(edited), recipe, report, "outfit_swap")

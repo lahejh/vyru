@@ -1,0 +1,134 @@
+"""Vyru's built-in ComfyUI workflows, built in code in API format.
+
+They follow the example workflows ComfyUI ships for the models on PC one
+(MOSS image edit, MiniMax H3 image-to-video, Stable Audio 3), with the same
+samplers, steps and shifts. Every graph still goes through read_workflow /
+fill_workflow, so the prompt, seed, size and pictures are put in the same way
+as for a workflow you drop in yourself.
+"""
+from __future__ import annotations
+
+PROMPT, NEGATIVE = "%%PROMPT%%", "%%NEGATIVE%%"
+
+MOSS_UNET = "moss_image_sft_int8_convrot.safetensors"
+MOSS_CLIP = "qwen3.5_9b_w4a8_gptq.safetensors"
+MOSS_VAE = "flux2-vae_small.safetensors"
+MOSS_EDIT_LORA = "moss_image_edit_lora_rank_64_bf16.safetensors"
+MOSS_EDIT_NEGATIVE = "nsfw, worst quality, bad anatomy, watermark, jpeg artifact"
+
+H3_UNET = "minimax_h3_fl2va_pruned_int8_convrot.safetensors"
+H3_CLIP = "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
+H3_VAE = "minimax_h3_video_vae_int8_convrot.safetensors"
+H3_AUDIO_VAE = "minimax_h3_audio_vae_fp32.safetensors"
+H3_TURBO = "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors"
+H3_FPS = 24
+
+# SaveVideo's format is a nested choice; "auto" keeps the h264 + AAC that CreateVideo makes
+SAVE_VIDEO = {"format": "auto", "format.codec": "auto"}
+
+SFX_CKPT = "stable_audio_3_small_sfx.safetensors"
+SFX_CLIP = "t5gemma_b_b_ul2.safetensors"
+
+
+def _n(class_type: str, title: str = "", **inputs) -> dict:
+    return {"class_type": class_type, "inputs": inputs, "_meta": {"title": title or class_type}}
+
+
+def moss_edit(n_images: int = 1, size_from_image: bool = True, steps: int = 30, cfg: float = 4.0,
+              megapixels: float = 1.0) -> dict:
+    """MOSS image edit: a short instruction plus 1–3 pictures (Picture 1 is edited, or all are references).
+    size_from_image: the result keeps Picture 1's size (edits); otherwise a new picture of the size asked
+    (drawing a new scene from a character's reference sheet)."""
+    if not 1 <= n_images <= 3:
+        raise ValueError("MOSS edit takes one to three pictures")
+    g: dict[str, dict] = {}
+    for i in range(n_images):  # LoadImage nodes first, in order: they are filled with the pictures in this order
+        g[f"2{i}"] = _n("LoadImage", f"Picture {i + 1}", image=f"vyru_picture_{i + 1}.png")
+        g[f"3{i}"] = _n("ImageScaleToTotalPixels", f"Picture {i + 1} size", image=[f"2{i}", 0],
+                        upscale_method="lanczos", megapixels=megapixels, resolution_steps=16)
+    g["1"] = _n("UNETLoader", unet_name=MOSS_UNET, weight_dtype="default")
+    g["2"] = _n("LoraLoaderModelOnly", "MOSS edit LoRA", model=["1", 0], lora_name=MOSS_EDIT_LORA, strength_model=1.0)
+    g["3"] = _n("SkipLayerGuidanceDiTSimple", model=["2", 0], double_layers="", single_layers="22",
+                start_percent=0.0, end_percent=1.0)
+    g["4"] = _n("CLIPLoader", clip_name=MOSS_CLIP, type="moss_image", device="default")
+    g["5"] = _n("VAELoader", vae_name=MOSS_VAE)
+    if size_from_image:
+        g["8"] = _n("GetImageSize", image=["30", 0])
+        g["9"] = _n("EmptyFlux2LatentImage", "Size from Picture 1", width=["8", 0], height=["8", 1], batch_size=1)
+    else:
+        g["9"] = _n("EmptyFlux2LatentImage", "Size", width=1024, height=1024, batch_size=1)
+    images = {f"images.image_{i}": [f"3{i}", 0] for i in range(n_images)}
+    g["10"] = _n("TextEncodeMOSSImageEdit", "Instruction", clip=["4", 0], prompt=PROMPT, edit_format="Moss-Image-Edit",
+                 image_strength=1.0, vae=["5", 0], **images)
+    g["11"] = _n("TextEncodeMOSSImageEdit", "Negative", clip=["4", 0], prompt=NEGATIVE, edit_format="Moss-Image-Edit",
+                 image_strength=1.0, vae=["5", 0], **images)
+    g["12"] = _n("KSampler", model=["3", 0], positive=["10", 0], negative=["11", 0], latent_image=["9", 0],
+                 seed=42, steps=steps, cfg=cfg, sampler_name="euler", scheduler="normal", denoise=1.0)
+    g["13"] = _n("VAEDecode", samples=["12", 0], vae=["5", 0])
+    g["14"] = _n("SaveImage", images=["13", 0], filename_prefix="vyru_edit")
+    return g
+
+
+def h3_length(seconds: float) -> int:
+    """Frames for MiniMax H3: 24 a second, rounded so length % 17 == 5 (as ComfyUI's example does)."""
+    n = max(5, round(float(seconds) * H3_FPS))
+    return n + (5 - n % 17) % 17
+
+
+def minimax_i2v(seconds: float = 5, width: int = 832, height: int = 480, turbo: bool = True,
+                last_frame: bool = False) -> dict:
+    """MiniMax H3 image to video with sound: Picture 1 is the first frame (Picture 2 the last, if given).
+    turbo: the 8-step LoRA that is installed (about three times faster on 12 GB)."""
+    g: dict[str, dict] = {"20": _n("LoadImage", "First frame", image="vyru_first.png")}
+    if last_frame:
+        g["21"] = _n("LoadImage", "Last frame", image="vyru_last.png")
+    g["1"] = _n("UNETLoader", unet_name=H3_UNET, weight_dtype="default")
+    model = ["1", 0]
+    if turbo:
+        g["2"] = _n("LoraLoaderModelOnly", "Turbo LoRA", model=model, lora_name=H3_TURBO, strength_model=1.0)
+        model = ["2", 0]
+    g["4"] = _n("CLIPLoader", clip_name=H3_CLIP, type="minimax", device="default")
+    g["5"] = _n("VAELoader", "Video VAE", vae_name=H3_VAE)
+    g["6"] = _n("VAELoader", "Audio VAE", vae_name=H3_AUDIO_VAE)
+    frames = {"first_frame": ["20", 0], **({"last_frame": ["21", 0]} if last_frame else {})}
+    g["10"] = _n("MiniMaxH3ImageToVideo", "Motion", clip=["4", 0], vae=["5", 0], prompt=PROMPT, width=width,
+                 height=height, length=h3_length(seconds), **frames)
+    g["11"] = _n("RandomNoise", noise_seed=42)
+    g["12"] = _n("BasicGuider", model=model, conditioning=["10", 0])
+    g["13"] = _n("KSamplerSelect", sampler_name="res_multistep")
+    g["14"] = _n("BasicScheduler", model=model, scheduler="simple", steps=6 if turbo else 20, denoise=1.0)
+    g["15"] = _n("SamplerCustomAdvanced", noise=["11", 0], guider=["12", 0], sampler=["13", 0], sigmas=["14", 0],
+                 latent_image=["10", 1])
+    g["16"] = _n("VAEDecode", samples=["15", 0], vae=["5", 0])
+    g["17"] = _n("VAEDecodeAudio", samples=["15", 0], vae=["6", 0])
+    g["18"] = _n("CreateVideo", images=["16", 0], audio=["17", 0], fps=float(H3_FPS))
+    g["19"] = _n("SaveVideo", video=["18", 0], filename_prefix="video/vyru_clip", **SAVE_VIDEO)
+    return g
+
+
+def sound_effect(seconds: float = 4.0, steps: int = 8) -> dict:
+    """Stable Audio 3 small (sound effects), as in ComfyUI's example: 8 steps, cfg 1, lcm."""
+    g = {
+        "1": _n("CheckpointLoaderSimple", ckpt_name=SFX_CKPT),
+        "2": _n("CLIPLoader", clip_name=SFX_CLIP, type="stable_audio", device="default"),
+        "3": _n("CLIPTextEncode", "Sound", clip=["2", 0], text=PROMPT),
+        "4": _n("CLIPTextEncode", "Negative", clip=["2", 0], text=NEGATIVE),
+        "5": _n("EmptyLatentAudio", seconds=max(1.0, float(seconds)), batch_size=1),
+        "6": _n("KSampler", model=["1", 0], positive=["3", 0], negative=["4", 0], latent_image=["5", 0],
+                seed=42, steps=steps, cfg=1.0, sampler_name="lcm", scheduler="simple", denoise=1.0),
+        "7": _n("VAEDecodeAudio", samples=["6", 0], vae=["1", 2]),
+        "8": _n("SaveAudio", audio=["7", 0], filename_prefix="audio/vyru_sfx"),
+    }
+    return g
+
+
+def frame_smoothing(model_name: str, multiplier: int = 2) -> dict:
+    """Frame interpolation for smoother video (needs an interpolation model; offered as a download)."""
+    return {
+        "1": _n("LoadVideo", "Video", file="vyru_video.mp4"),
+        "2": _n("GetVideoComponents", video=["1", 0]),
+        "3": _n("FrameInterpolationModelLoader", model_name=model_name),
+        "4": _n("FrameInterpolate", interp_model=["3", 0], images=["2", 0], multiplier=multiplier),
+        "5": _n("CreateVideo", images=["4", 0], audio=["2", 1], fps=float(H3_FPS * multiplier)),
+        "6": _n("SaveVideo", video=["5", 0], filename_prefix="video/vyru_smooth", **SAVE_VIDEO),
+    }

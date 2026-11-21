@@ -164,3 +164,27 @@ class GamesNowTests(unittest.TestCase):
         self.assertIn("never counted", text)
         self.assertIn("GAME  mine.exe", text)
         self.assertIn("on your game list", text)
+
+
+class PartsRehearsal(AppTestCase):
+    """The parts real check, rehearsed against the stand-ins (made-up material only)."""
+    @staticmethod
+    def ollama_responder(body):
+        from tests.test_characters import made_up_gemma
+        return made_up_gemma(body)
+
+    def test_characters_and_edits_rehearsal(self):
+        """Every step of the characters and edits real check runs and is recorded"""
+        from app import realcheck2
+        import random
+        from tests.test_characters import png
+        self.comfy.image_bytes = lambda: png(1024, 1024, (random.randint(0, 255), random.randint(0, 255), 90))
+        out = []
+        code = realcheck2.run(("characters", "edits"), app=self.app, say=out.append)
+        text = "\n".join(out)
+        self.assertEqual(code, 0, text)
+        report = sorted(self.app.paths.logs.glob("partscheck-*/report.json"))[-1]
+        names = [c["name"] for c in json.loads(report.read_text())["checks"]]
+        for want in ("Character card and four sheet options", "Scene drawn from the reference sheet", "Fix a spot",
+                     "Extend wider", "Style kit saved from frames"):
+            self.assertIn(want, names)

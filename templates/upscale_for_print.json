@@ -1,0 +1,70 @@
+{
+  "id": "upscale_for_print",
+  "name": "Upscale for print",
+  "group": "Edits",
+  "weight": "standard",
+  "description": "Makes a picture four times larger and sharper for printing.",
+  "keywords": [
+    "upscale",
+    "print",
+    "bigger",
+    "sharper",
+    "high resolution",
+    "enlarge"
+  ],
+  "needs": [
+    {
+      "key": "picture",
+      "label": "Picture",
+      "kind": "image",
+      "question": "Which picture?"
+    },
+    {
+      "key": "style",
+      "label": "Style",
+      "kind": "choice",
+      "question": "Which style should it be drawn in?",
+      "required": false,
+      "choices": [
+        {
+          "value": "manhwa",
+          "label": "Manhwa",
+          "picture": "styles/manhwa.webp"
+        },
+        {
+          "value": "anime",
+          "label": "Anime",
+          "picture": "styles/anime.webp"
+        },
+        {
+          "value": "realistic",
+          "label": "Realistic",
+          "picture": "styles/realistic.webp"
+        },
+        {
+          "value": "cartoon",
+          "label": "Cartoon",
+          "picture": "styles/cartoon.webp"
+        },
+        {
+          "value": "painted",
+          "label": "Painted",
+          "picture": "styles/painted.webp"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "name": "Upscale",
+      "block": "edit.upscale",
+      "params": {
+        "images": [
+          "{picture}"
+        ],
+        "style": "{style}"
+      }
+    }
+  ],
+  "checks": []
+}

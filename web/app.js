@@ -65,8 +65,16 @@ function homeScreen(c) {
     h("p", { class: "muted small" }, "Gemma turns your words into a plan and asks about anything you didn't say. Nothing uses the GPU until you press Start."),
     h("div", { id: "plan" })));
   const waiting = state.jobs.filter((j) => ["waiting", "failed", "paused"].includes(j.state));
-  c.append(h("section", { class: "card" }, h("h3", {}, "Waiting for you"),
-    waiting.length ? h("ul", { class: "list" }, waiting.map(jobRow)) : h("p", { class: "muted" }, "Nothing is waiting.")));
+  const waitBox = h("section", { class: "card" }, h("h3", {}, "Waiting for you"),
+    waiting.length ? h("ul", { class: "list" }, waiting.map(jobRow)) : h("p", { class: "muted", id: "nothing-waiting" }, "Nothing is waiting."));
+  c.append(waitBox);
+  api("characters/waiting").then((chars) => {
+    if (!chars.length) return;
+    $("nothing-waiting")?.remove();
+    waitBox.append(h("ul", { class: "list" }, chars.map((ch) => h("li", {}, h("span", { class: "led warn" }),
+      h("div", { class: "grow" }, h("div", {}, ch.name), h("div", { class: "muted small" }, `${ch.options} sheet options: pick the one you like`)),
+      h("button", { class: "btn primary", onclick: () => openItem(ch.id) }, "Pick a sheet")))));
+  }).catch(() => {});
   const tray = h("section", { class: "card" }, h("h3", {}, "Review tray"), h("p", { class: "muted" }, "Loading…"));
   c.append(tray);
   reviewTray(tray);
@@ -142,8 +150,9 @@ function questionRow(p, q) {
     pick.addEventListener("change", async () => { if (!pick.files[0]) return;
       const up = await upload(pick.files[0]); send({ value: up.path }); });
     opts.append(pick);
-  } else {
-    opts.append(h("span", { class: "muted small" }, "Pick it from the Library — the picker arrives with that part of the build."));
+  } else if (["image", "item"].includes(q.kind)) {
+    const need = (state.templates.find((t) => t.id === p.template)?.needs || []).find((n) => n.key === q.key) || {};
+    opts.append(pickerRow({ ...q, item_kind: need.item_kind }, send));
   }
   if (q.reason === "guess") opts.append(h("button", { class: "btn ghost", onclick: async () => { state.plan = await api("guide/confirm", { plan: p.id, key: q.key }); renderPlan(); } }, "Keep Gemma's guess"));
   opts.append(h("button", { class: "btn ghost", onclick: () => send({ you_choose: true }) }, "You choose"));
@@ -170,7 +179,8 @@ const PRESETS = { chapter_words: { short: "1500–2500", normal: "2500–3500", 
   panels: { short: "25–40", normal: "40–60", long: "60–80" } };
 
 async function projectScreen(c) {
-  const projects = await api("projects");
+  const [projects, libChars] = await Promise.all([api("projects"), api("library?kind=character").catch(() => [])]);
+  state.libChars = libChars.filter((x) => x.data && x.data.state === "ready");
   if (state.project && !projects.some((p) => p.id === state.project)) state.project = null;
   const pick = h("select", { "aria-label": "Project" }, h("option", { value: "" }, projects.length ? "Choose a project…" : "No projects yet"),
     projects.map((p) => h("option", { value: p.id, selected: p.id === state.project }, p.name)));
@@ -241,6 +251,9 @@ async function projectScreen(c) {
       waiting.length ? h("button", { class: "btn primary", onclick: () => castOp({ op: "confirm_all" }) }, waiting.length === 1 ? "Keep the one found" : `Keep all ${waiting.length} found`) : null),
     waiting.length ? h("p", { class: "warn small" }, "Gemma found these characters in your novel. Keep them, remove the ones that aren't characters, or mark two names as the same person.") : null,
     h("ul", { class: "list" }, d.cast.map((ch) => {
+      const drawn = h("select", { "aria-label": `Drawn from a library character` }, h("option", { value: "" }, "Drawn from words only"),
+        (state.libChars || []).map((lc) => h("option", { value: lc.id, selected: lc.id === ch.library_id }, `Drawn from ${lc.name}'s sheet`)));
+      drawn.addEventListener("change", () => castOp({ op: "link", id: ch.id, library_id: drawn.value }));
       const same = h("select", { "aria-label": `Same person as` }, h("option", { value: "" }, "Same person as…"),
         d.cast.filter((o) => o.id !== ch.id).map((o) => h("option", { value: o.id }, o.name)));
       same.addEventListener("change", () => same.value && castOp({ op: "merge", keep: same.value, other: ch.id }));
@@ -248,7 +261,7 @@ async function projectScreen(c) {
         h("div", { class: "grow" }, h("div", {}, ch.name, ch.aliases ? h("span", { class: "muted" }, ` (${ch.aliases})`) : null),
           h("div", { class: "muted small" }, [ch.role, ch.first_chapter ? `from chapter ${ch.first_chapter}` : "", ch.appearance ? "look written" : "no look yet"].filter(Boolean).join(" · "))),
         ch.confirmed === false ? h("button", { class: "btn", onclick: () => castOp({ op: "update", id: ch.id, fields: {} }) }, "Keep") : null,
-        same, h("button", { class: "btn ghost", onclick: () => castOp({ op: "remove", id: ch.id }) }, "Remove"));
+        drawn, same, h("button", { class: "btn ghost", onclick: () => castOp({ op: "remove", id: ch.id }) }, "Remove"));
     })),
     h("div", { class: "row" }, addName, addNote, h("button", { class: "btn", onclick: () => addName.value.trim() && castOp({ op: "add", name: addName.value.trim(), description: addNote.value }) }, "Add"))));
 
@@ -320,6 +333,151 @@ function templatesScreen(c) {
       h("strong", {}, t.name), h("span", { class: "muted small" }, t.description)))))));
 }
 
+// ------------------------------------------------------------------ one library item (character page included)
+const ROLE_NAMES = { image: "Picture", option: "Sheet options", sheet: "Reference sheet", reference: "Expressions",
+  sample: "Style frames", file: "Files" };
+
+function fileThumb(id, role, n, label) {
+  const src = `/api/library/${id}/file/${role}/${n}`;
+  return h("button", { class: "thumbbtn", title: "See it full size", "aria-label": `See full size: ${label}`, onclick: () => viewer(src, label) },
+    h("img", { class: "thumb", src, alt: "", loading: "lazy" }));
+}
+
+async function openItem(id) {
+  state.itemId = id;
+  show("library");
+}
+
+async function itemPage(c, id) {
+  const it = await api(`library/${id}`);
+  const act = async (verb, body = {}) => {
+    const res = await api(`library/${id}/${verb}`, { ...body, project: state.project });
+    if (res.job) { toast("Started — follow it in the Queue."); refreshJobs(); }
+    else if (res.path) toast("Saved: " + res.path);
+    else toast("Done.");
+    itemPage(c, res.id && res.id !== id ? res.id : id);
+  };
+  const card = (it.data || {}).card || {};
+  const head = h("section", { class: "card" },
+    h("div", { class: "row between" }, h("div", {}, h("div", { class: "tag" }, it.kind.replace("_", " ") + ` · v${it.version}`), h("h3", {}, it.name)),
+      h("div", { class: "row" },
+        h("button", { class: "btn ghost", onclick: () => { state.itemId = null; show("library"); } }, "Back to the library"),
+        h("button", { class: "btn", onclick: () => act(it.locked ? "unlock" : "lock") }, it.locked ? "Unlock" : "Lock"),
+        h("button", { class: "btn", onclick: () => act("export") }, "Export package"))),
+    it.locked ? h("p", { class: "muted small" }, "Locked: changes make a new version, so nothing changes by accident.") : null);
+  const parts = [head];
+  if (it.kind === "character") {
+    parts.push(h("section", { class: "card" }, h("h3", {}, "Card"),
+      h("p", {}, card.look || ""), card.outfit ? h("p", { class: "muted" }, "Usually wears " + card.outfit) : null,
+      (card.fixed_traits || []).length ? h("p", {}, h("strong", {}, "Never changes: "), card.fixed_traits.join(", ")) : null));
+    if (it.data.state === "choose_sheet") {
+      parts.push(h("section", { class: "card accent" }, h("h3", {}, "Pick the sheet you like"),
+        h("p", { class: "muted small" }, "Vyru keeps the one you pick as the reference sheet and draws an expression sheet from it."),
+        h("div", { class: "row" }, Array.from({ length: it.file_counts.option || 0 }, (_, n) => h("div", { class: "pick" },
+          fileThumb(id, "option", n, `Sheet option ${n + 1}`),
+          h("button", { class: "btn primary", onclick: () => act("pick", { option: n + 1 }) }, `Use option ${n + 1}`))))));
+    }
+    parts.push(h("section", { class: "card" }, h("h3", {}, "Make a LoRA"),
+      h("p", { class: "muted small" }, "For a character you use a lot. Vyru packs a training set for HBL (you carry it over); after training, bring the LoRA back and check the test grid."),
+      h("div", { class: "row" },
+        h("button", { class: "btn", disabled: it.data.state !== "ready", onclick: () => act("lora_package") }, "Make the training package"),
+        (it.data.loras || {}).moss ? h("button", { class: "btn", onclick: () => act("test_grid") }, "Draw the test grid") : null,
+        (it.data.loras || {}).moss ? tryAgainForm(act) : null),
+      it.data.lora_package ? h("p", { class: "small" }, "Package: " + it.data.lora_package) : null,
+      (it.data.lora_tries || []).map((t) => h("p", { class: "small muted" }, `Changed ${t.change}: ${t.why}`))));
+  }
+  if (it.kind === "style_kit" && (it.data.palette || []).length) {
+    parts.push(h("section", { class: "card" }, h("h3", {}, "Colours"), h("div", { class: "row" },
+      it.data.palette.map((col) => { const sw = h("span", { class: "swatch", title: col }); sw.style.background = col; return sw; }))));
+  }
+  for (const [role, count] of Object.entries(it.file_counts || {})) {
+    if (role === "option" && it.data.state === "choose_sheet") continue;
+    if (role === "image" && ["character", "style_kit"].includes(it.kind)) continue;   // the same file as the sheet / first frame
+    if (!count || !ROLE_NAMES[role]) continue;
+    const imgs = !["file"].includes(role);
+    parts.push(h("section", { class: "card" }, h("h3", {}, ROLE_NAMES[role] || role),
+      imgs ? h("div", { class: "row" }, Array.from({ length: count }, (_, n) => fileThumb(id, role, n, `${ROLE_NAMES[role]} ${n + 1}`))) : h("p", {}, `${count} file(s)`)));
+  }
+  if (it.kind === "result" && (it.file_counts || {}).image) {
+    const styleSel = h("select", { "aria-label": "Restyle as" }, ["manhwa", "anime", "realistic", "cartoon", "painted"].map((v) => h("option", { value: v }, v)));
+    const dirSel = h("select", { "aria-label": "Extend which way" }, [["wider", "Wider"], ["taller", "Taller"], ["left", "Left"], ["right", "Right"], ["top", "Top"], ["bottom", "Bottom"]].map(([v, l]) => h("option", { value: v }, l)));
+    const outfit = h("input", { "aria-label": "New outfit", placeholder: "New outfit, e.g. a green raincoat" });
+    parts.push(h("section", { class: "card" }, h("h3", {}, "Edit"),
+      h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => markSpot(id, it.name, (box, change) => act("fix", { box, change })) }, "Fix a spot…")),
+      h("div", { class: "row" }, dirSel, h("button", { class: "btn", onclick: () => act("extend", { direction: dirSel.value, amount: "0.5" }) }, "Extend")),
+      h("div", { class: "row" }, styleSel, h("button", { class: "btn", onclick: () => act("restyle", { style: styleSel.value }) }, "Restyle")),
+      h("div", { class: "row" }, outfit, h("button", { class: "btn", onclick: () => outfit.value.trim() && act("outfit", { outfit: outfit.value.trim() }) }, "Swap outfit"))));
+  }
+  if (it.kind === "result" && it.recipe && it.recipe.asked) {
+    parts.push(h("section", { class: "card" }, h("h3", {}, "Recipe"),
+      h("p", { class: "small" }, `Seed ${it.recipe.seed ?? "–"} · ${it.recipe.workflow || ""} · ${it.recipe.width || ""}×${it.recipe.height || ""}`),
+      h("div", { class: "row" }, h("button", { class: "btn", onclick: () => act("again") }, "Make again"),
+        h("button", { class: "btn", onclick: () => act("variations", { count: 3 }) }, "Make 3 variations"))));
+  }
+  c.replaceChildren(...parts);
+}
+
+// draw a box on the picture, say what it should become
+function markSpot(id, label, done) {
+  const src = `/api/library/${id}/file/image/0`;
+  let start = null, box = null;
+  const img = h("img", { src, alt: label, draggable: "false" });
+  const rect = h("div", { class: "spotbox hidden" });
+  const stage = h("div", { class: "spotstage" }, img, rect);
+  const change = h("input", { "aria-label": "What the marked area should become", placeholder: "What should the marked area become?", class: "wide" });
+  const close = () => { wrap.remove(); document.removeEventListener("keydown", esc); };
+  const esc = (e) => { if (e.key === "Escape") close(); };
+  const go = h("button", { class: "btn primary", onclick: () => {
+    if (!box) { toast("Drag over the picture to mark the spot first."); return; }
+    if (!change.value.trim()) { change.focus(); return; }
+    done(box, change.value.trim()); close();
+  } }, "Redraw this spot");
+  const pos = (e) => { const r = img.getBoundingClientRect(); return [Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1), Math.min(Math.max((e.clientY - r.top) / r.height, 0), 1)]; };
+  const paint = () => { const r = img.getBoundingClientRect(), s = stage.getBoundingClientRect();
+    rect.classList.remove("hidden");
+    rect.style.left = (r.left - s.left + box[0] * r.width) + "px"; rect.style.top = (r.top - s.top + box[1] * r.height) + "px";
+    rect.style.width = ((box[2] - box[0]) * r.width) + "px"; rect.style.height = ((box[3] - box[1]) * r.height) + "px"; };
+  stage.addEventListener("pointerdown", (e) => { start = pos(e); box = null; stage.setPointerCapture(e.pointerId); });
+  stage.addEventListener("pointermove", (e) => { if (!start) return; const p = pos(e);
+    box = [Math.min(start[0], p[0]), Math.min(start[1], p[1]), Math.max(start[0], p[0]), Math.max(start[1], p[1])]; paint(); });
+  stage.addEventListener("pointerup", () => { start = null; if (box && (box[2] - box[0] < 0.01 || box[3] - box[1] < 0.01)) { box = null; rect.classList.add("hidden"); } });
+  const wrap = h("div", { class: "viewer", role: "dialog", "aria-label": "Mark the spot to fix" }, stage,
+    h("div", { class: "row" }, change, go, h("button", { class: "btn", onclick: close }, "Cancel")),
+    h("p", { class: "muted small" }, "Drag over the picture to mark the area. Only that area is redrawn; the rest stays exactly as it is."));
+  document.addEventListener("keydown", esc);
+  document.body.append(wrap);
+}
+
+function tryAgainForm(act) {
+  const box = h("details", { class: "grow" }, h("summary", {}, "The test grid isn't right: Try again"));
+  const ask = (label, key) => { const cb = h("input", { type: "checkbox", "data-k": key }); return h("label", { class: "row small" }, cb, label); };
+  box.append(ask("It doesn't look like the character", "unlike"), ask("It ignores the rest of the prompt or looks over-done", "burnt"),
+    ask("A never-changing trait comes and goes", "traits"),
+    h("button", { class: "btn", onclick: () => {
+      const v = (k) => box.querySelector(`[data-k=${k}]`).checked;
+      act("try_again", { assessment: { likeness: v("unlike") ? 0.3 : 0.8, follows_prompt: v("burnt") ? 0.3 : 0.8,
+        looks_burnt: v("burnt"), fixed_traits_ok: !v("traits") } });
+    } }, "Try again"));
+  return box;
+}
+
+// picking a picture or a library item for a plan question
+function pickerRow(q, send) {
+  const row = h("div", { class: "row" });
+  if (q.kind === "image") {
+    const file = h("input", { type: "file", accept: "image/*", "aria-label": q.text });
+    file.addEventListener("change", async () => { if (!file.files[0]) return; const up = await upload(file.files[0]); send({ value: up.path }); });
+    row.append(file);
+  }
+  const kind = q.kind === "image" ? "result" : (q.item_kind || "");
+  api(`library?kind=${kind}`).then((items) => {
+    row.append(...items.slice(0, 12).map((i) => h("button", { class: "chip", onclick: () => send({ value: i.id }) },
+      (i.files.image || []).length ? h("img", { class: "mini", src: `/api/library/${i.id}/image`, alt: "" }) : null, i.name)));
+    if (!items.length && q.kind === "item") row.append(h("span", { class: "muted small" }, `No ${kind.replace("_", " ") || "item"} in the library yet.`));
+  });
+  return row;
+}
+
 // a small picture that opens full size on click (Esc or a click closes it)
 function thumb(id, label) {
   const src = `/api/library/${id}/image`;
@@ -341,6 +499,7 @@ function viewer(src, label) {
 }
 
 function libraryScreen(c) {
+  if (state.itemId) { itemPage(c, state.itemId); return; }
   const q = h("input", { "aria-label": "Search the library", placeholder: "Search characters, styles, materials, results…" });
   const kind = h("select", { "aria-label": "Kind" }, ["", "character", "style_kit", "material", "place", "voice", "pose", "result"].map((k) => h("option", { value: k }, k ? k.replace("_", " ") : "Everything")));
   const list = h("ul", { class: "list" });
@@ -348,12 +507,27 @@ function libraryScreen(c) {
     const items = await api(`library?q=${encodeURIComponent(q.value)}&kind=${kind.value}`);
     const reject = (id) => async () => { await api(`library/${id}/reject`, {}); toast("Back in the review tray on Home."); run(); };
     list.replaceChildren(...(items.length ? items.map((i) => h("li", {},
-      i.kind === "result" && (i.files.image || []).length ? thumb(i.id, i.name) : null,
-      h("div", { class: "grow" }, h("div", {}, i.name), h("div", { class: "muted small" }, `${i.kind.replace("_", " ")} · v${i.version}${i.locked ? " · locked" : ""}${i.tags.includes("review") ? " · in the review tray" : ""}`)),
+      (i.files.image || []).length ? thumb(i.id, i.name) : h("span", { class: "thumb ph" }, i.kind[0].toUpperCase()),
+      h("div", { class: "grow" }, h("button", { class: "linkbtn", onclick: () => openItem(i.id) }, i.name), h("div", { class: "muted small" }, `${i.kind.replace("_", " ")} · v${i.version}${i.locked ? " · locked" : ""}${i.tags.includes("review") ? " · in the review tray" : ""}`)),
       i.kind === "result" && !i.tags.includes("review") ? h("button", { class: "btn ghost", onclick: reject(i.id), title: "Not right after all: back to the review tray" }, "Reject") : null)) : [h("li", { class: "muted" }, "Nothing here yet.")]));
   };
   q.addEventListener("input", run); kind.addEventListener("change", run);
-  c.append(h("section", { class: "card" }, h("div", { class: "row" }, h("label", { class: "cmdbox" }, q), kind), list));
+  const frames = h("input", { type: "file", accept: "image/*", multiple: true, class: "hidden", "aria-label": "Frames for a style kit" });
+  const kitName = h("input", { "aria-label": "Style kit name", placeholder: "Style kit name" });
+  frames.addEventListener("change", async () => {
+    if (!frames.files.length) return;
+    const paths = [];
+    for (const f of frames.files) paths.push((await upload(f)).path);
+    const name = kitName.value.trim() || "My style";
+    await api("library/style_kit", { frames: paths, name });
+    toast("Saving the style kit — it appears here in a moment."); setTimeout(run, 1500);
+  });
+  const newChar = () => { state.templateHint = state.templates.find((t) => t.id === "character_sheet"); show("home"); };
+  c.append(h("section", { class: "card" },
+    h("div", { class: "row" }, h("label", { class: "cmdbox" }, q), kind),
+    h("div", { class: "row" }, h("button", { class: "btn", onclick: newChar }, "New character"),
+      kitName, h("button", { class: "btn", onclick: () => frames.click() }, "New style kit from your frames"), frames),
+    list));
   run();
 }
 
@@ -468,7 +642,7 @@ function listen() {
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
-  document.querySelectorAll(".ri").forEach((b) => b.addEventListener("click", () => show(b.dataset.screen)));
+  document.querySelectorAll(".ri").forEach((b) => b.addEventListener("click", () => { state.itemId = null; show(b.dataset.screen); }));
   $("theme").addEventListener("click", () => api("action", { action: "set_theme", params: { value: document.documentElement.classList.contains("light") ? "dark" : "light" } }));
   $("mode-simple").addEventListener("click", () => api("action", { action: "set_mode", params: { value: "simple" } }));
   $("mode-advanced").addEventListener("click", () => api("action", { action: "set_mode", params: { value: "advanced" } }));

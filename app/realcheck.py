@@ -883,7 +883,7 @@ def queued_mode(paths) -> dict | None:
         data = json.loads(note.read_text(encoding="utf-8"))
     finally:
         note.unlink()
-    return data if isinstance(data, dict) and data.get("mode") in ("node-info", "heat", "quality", "writing", "guides", "serve") else None
+    return data if isinstance(data, dict) and data.get("mode") in ("node-info", "heat", "quality", "writing", "guides", "serve", "parts") else None
 
 
 if __name__ == "__main__":
@@ -907,6 +907,9 @@ if __name__ == "__main__":
         raise SystemExit(node_info())
     if mode and mode["mode"] == "heat":
         raise SystemExit(heat(max(1, min(int(mode.get("n", 20)), 60))))
+    if mode and mode["mode"] == "parts":
+        from .realcheck2 import ALL_PARTS, run as run_parts
+        raise SystemExit(run_parts(tuple(mode.get("parts") or ALL_PARTS)))
     if mode and mode["mode"] == "guides":
         raise SystemExit(compare_guides())
     if mode and mode["mode"] == "serve":

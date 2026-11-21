@@ -1,0 +1,96 @@
+{
+  "id": "extend_canvas",
+  "name": "Extend canvas",
+  "group": "Edits",
+  "weight": "standard",
+  "description": "Makes a picture wider or taller and fills the new part so the scene carries on; the original keeps its exact pixels.",
+  "keywords": [
+    "extend",
+    "wider",
+    "taller",
+    "outpaint",
+    "bigger canvas",
+    "zoom out"
+  ],
+  "needs": [
+    {
+      "key": "picture",
+      "label": "Picture",
+      "kind": "image",
+      "question": "Which picture?"
+    },
+    {
+      "key": "direction",
+      "label": "Direction",
+      "kind": "choice",
+      "question": "Which way should it grow?",
+      "choices": [
+        {
+          "value": "wider",
+          "label": "Wider (both sides)"
+        },
+        {
+          "value": "taller",
+          "label": "Taller (top and bottom)"
+        },
+        {
+          "value": "left",
+          "label": "Left"
+        },
+        {
+          "value": "right",
+          "label": "Right"
+        },
+        {
+          "value": "top",
+          "label": "Top"
+        },
+        {
+          "value": "bottom",
+          "label": "Bottom"
+        }
+      ]
+    },
+    {
+      "key": "amount",
+      "label": "How much",
+      "kind": "choice",
+      "question": "How much bigger?",
+      "choices": [
+        {
+          "value": "0.25",
+          "label": "A quarter"
+        },
+        {
+          "value": "0.5",
+          "label": "Half"
+        },
+        {
+          "value": "1.0",
+          "label": "Double"
+        }
+      ],
+      "default": "0.5"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Extend",
+      "block": "edit.extend",
+      "params": {
+        "image": "{picture}",
+        "direction": "{direction}",
+        "amount": "{amount}"
+      }
+    }
+  ],
+  "checks": [
+    "blur"
+  ],
+  "models": [
+    {
+      "family": "MOSS",
+      "fallbacks": []
+    }
+  ]
+}

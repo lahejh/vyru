@@ -1,0 +1,34 @@
+{
+  "id": "remove_background",
+  "name": "Remove background",
+  "group": "Edits",
+  "weight": "standard",
+  "description": "Cuts the person or object out, with a see-through background.",
+  "keywords": [
+    "remove background",
+    "cut out",
+    "transparent",
+    "no background",
+    "png"
+  ],
+  "needs": [
+    {
+      "key": "picture",
+      "label": "Picture",
+      "kind": "image",
+      "question": "Which picture?"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Cut out",
+      "block": "edit.remove_background",
+      "params": {
+        "images": [
+          "{picture}"
+        ]
+      }
+    }
+  ],
+  "checks": []
+}

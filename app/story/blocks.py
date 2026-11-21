@@ -194,13 +194,30 @@ def draw_panel(ctx, store: StoryStore, folder: Path, n: int, i: int, style: str,
         wanted = [c for c in (wanted if wanted is not None else CHECK_ORDER) if c != "prompt_match"]
     request = Request(subject=_panel_subject(panel, [c[0] for c in cast]), style=style, people=people,
                       checks=wanted, kind="panel")
-    graph = load_workflow(ctx, "moss_txt2img")
+    graph, workflow = load_workflow(ctx, "moss_txt2img"), "moss_txt2img"
+    # cast members linked to a library character are drawn from their reference sheets
+    from .. import characters as ch
+    from .panels import find_character
+    linked = []
+    for name in panel.get("characters", []):
+        c = find_character(store.cast(), name)
+        if c and c.get("library_id"):
+            linked.append({"id": c["library_id"]})
+    chars = ch.resolve_characters(ctx.app, linked)
+    kit = ch.resolve_style_kit(ctx.app, story.get("style_kit"))
+    refs, ref_words = ch.reference_plan(chars, kit) if (chars or kit) else ([], "")
+    if refs:
+        from ..graphs import MOSS_EDIT_NEGATIVE, moss_edit
+        graph, workflow = moss_edit(len(refs), size_from_image=False), "moss_reference"
+        text = text + " " + ref_words
+        neg = ", ".join([MOSS_EDIT_NEGATIVE, neg])
+        request.characters = ch.check_characters(chars)
 
     def draw(fixes, seed):
         t = text + ("" if not fixes["prompt"] else " " + " ".join(fixes["prompt"]))
         ng = ", ".join([neg] + fixes["negative"])
-        got, recipe = run_comfy(ctx, graph, prompt=t, negative=ng, seed=seed, width=w, height=h)
-        recipe.update({"workflow": "moss_txt2img", "style": style})
+        got, recipe = run_comfy(ctx, graph, prompt=t, negative=ng, seed=seed, width=w, height=h, images=refs or None)
+        recipe.update({"workflow": workflow, "style": style, **({"references": refs} if refs else {})})
         return got, recipe
     if checks == []:
         (files, recipe), report = draw({"prompt": [], "negative": []}, None), None

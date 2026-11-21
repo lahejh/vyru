@@ -3,7 +3,7 @@
   "name": "Character sheet",
   "group": "Characters",
   "weight": "standard",
-  "description": "Makes a new library character: card, four sheet options to pick from, then the full reference sheet.",
+  "description": "A new library character: Gemma drafts the card, four sheet options are drawn, you pick one, then Vyru adds an expression sheet. The sheet is used whenever the character is drawn.",
   "keywords": [
     "character",
     "sheet",
@@ -62,19 +62,12 @@
   ],
   "steps": [
     {
-      "name": "Draft the card",
-      "block": "gemma.text",
+      "name": "Card and sheet options",
+      "block": "character.create",
       "params": {
-        "prompt": "Write a short character card from this description: {description}. Never-changing traits: {fixed_traits}"
-      }
-    },
-    {
-      "name": "Draw sheet options",
-      "block": "image.draw",
-      "params": {
+        "description": "{description}",
         "style": "{style}",
-        "count": 4,
-        "kind": "sheet"
+        "fixed_traits": "{fixed_traits}"
       }
     }
   ],

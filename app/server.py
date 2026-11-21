@@ -12,6 +12,7 @@ import os
 import queue
 import socket
 import threading
+import time
 import traceback
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -204,6 +205,25 @@ def route(app, method: str, path: str, query: dict, body: dict):
             return [t.to_dict() for t in app.templates.values()]
         if parts == ["library"]:
             return app.library.search(q("q"), q("kind") or None, q("tag") or None)
+        if len(parts) == 2 and parts[0] == "library":
+            item = app.library.get(parts[1])
+            if not item:
+                raise ApiError(404, "That item isn't in the library any more.")
+            item = dict(item)
+            item["file_counts"] = {role: len(v) for role, v in item["files"].items()}
+            item.pop("files")   # paths stay on the server; the page asks for each file by role and number
+            item["versions"] = len(app.library.versions(parts[1]))
+            return item
+        if len(parts) == 5 and parts[0] == "library" and parts[2] == "file":
+            item = app.library.get(parts[1])
+            files = (item or {}).get("files", {}).get(parts[3]) or []
+            n = int(parts[4]) if parts[4].isdigit() else -1
+            if not 0 <= n < len(files) or not Path(files[n]).is_file():
+                raise ApiError(404, "That file isn't there any more.")
+            return FileReply(Path(files[n]))
+        if parts == ["characters", "waiting"]:
+            return [{"id": i["id"], "name": i["name"], "options": len(i["files"].get("option", []))}
+                    for i in app.library.search(kind="character") if i["data"].get("state") == "choose_sheet"]
         if len(parts) == 3 and parts[0] == "library" and parts[2] == "image":
             item = app.library.get(parts[1])
             files = (item or {}).get("files", {}).get("image") or []
@@ -276,6 +296,21 @@ def route(app, method: str, path: str, query: dict, body: dict):
         app.library.retag(item["id"], add=["redone"], remove=["review"])
         app.runner.publish_job(jid)
         return {"job": jid}
+    if len(parts) == 3 and parts[0] == "library" and parts[2] in LIBRARY_ACTIONS:
+        return _library_action(app, parts[1], parts[2], body)
+    if parts == ["library", "style_kit"]:
+        frames = [str(f) for f in (body.get("frames") or []) if f][:12]
+        if not frames:
+            raise ApiError(400, "Add a few frames first.")
+        jid = app.jobs.create("Style kit from your frames", [{"name": "Save the style kit", "block": "style.from_frames",
+                                                              "params": {"frames": frames, "name": body.get("name", "My style"),
+                                                                         "family": body.get("family", "")}}],
+                              "light", start_now=True)
+        app.runner.publish_job(jid)
+        return {"job": jid}
+    if parts == ["library", "import"]:
+        from .media import resolve_file
+        return {"ids": app.library.import_package(resolve_file(app, body.get("path"), ("file",)))}
     if len(parts) == 3 and parts[0] == "library" and parts[2] == "reject":
         if not app.library.get(parts[1]):
             raise ApiError(404, "No such item.")
@@ -383,6 +418,80 @@ def _project_job(app, pid, title, steps, weight, body):
     return {"job": jid}
 
 
+LIBRARY_ACTIONS = ("pick", "lock", "unlock", "favourite", "export", "again", "variations", "rename",
+                   "lora_package", "test_grid", "try_again", "remove", "fix", "extend", "restyle", "outfit")
+
+
+def _library_action(app, iid, action, body):
+    item = app.library.get(iid)
+    if not item:
+        raise ApiError(404, "That item isn't in the library any more.")
+    name = item["name"]
+
+    def job(title, block, params, weight="standard"):
+        jid = app.jobs.create(title, [{"name": title, "block": block, "params": params}], weight,
+                              project_id=body.get("project"), start_now=True)
+        app.runner.publish_job(jid)
+        return {"job": jid}
+    if action == "pick":
+        if item["kind"] != "character" or not item["files"].get("option"):
+            raise ApiError(409, "There are no sheet options to pick from.")
+        return job(f"Finish {name}", "character.finish", {"character": iid, "option": int(body.get("option", 1))})
+    if action in ("lock", "unlock"):
+        app.library.lock(iid, action == "lock")
+        return {"ok": True}
+    if action == "favourite":
+        app.library.favourite(iid, bool(body.get("on", True)))
+        return {"ok": True}
+    if action == "rename":
+        new = str(body.get("name", "")).strip()[:80]
+        if not new:
+            raise ApiError(400, "Give it a name.")
+        return {"id": app.library.update(iid, name=new)}
+    if action == "remove":
+        if item["locked"]:
+            raise ApiError(409, "It's locked. Unlock it first.")
+        app.library.remove(iid)
+        return {"ok": True}
+    if action == "export":
+        out = app.paths.library / "packages"
+        out.mkdir(parents=True, exist_ok=True)
+        import re as _re
+        safe = _re.sub(r"[^\w-]+", "_", name)[:40] or "item"
+        path = app.library.export_package([iid], out / f"{safe}_{int(time.time())}.vyru.zip")
+        return {"path": str(path)}
+    if action in ("again", "variations"):
+        asked = dict(item["recipe"].get("asked") or {})
+        if not asked:
+            raise ApiError(409, "This item has no recipe to make it again from.")
+        if action == "again" and item["recipe"].get("seed") is not None:
+            asked["seed"] = item["recipe"]["seed"]
+        if action == "variations":
+            asked["count"] = int(body.get("count", 3))
+            asked.pop("seed", None)
+        params = {k: v for k, v in asked.items() if v not in (None, "")}
+        block = {"fix_spot": "edit.fix_spot", "extend": "edit.extend", "restyle": "edit.restyle",
+                 "outfit_swap": "edit.outfit_swap"}.get(item["recipe"].get("edit"), "image.draw")
+        if block != "image.draw":
+            params.pop("count", None)
+        return job("Make again" if action == "again" else "Variations", block, params)
+    if action in ("fix", "extend", "restyle", "outfit"):
+        block = {"fix": "edit.fix_spot", "extend": "edit.extend", "restyle": "edit.restyle", "outfit": "edit.outfit_swap"}[action]
+        params = {"image": iid, **{k: body[k] for k in ("box", "change", "direction", "amount", "style", "outfit", "who")
+                                   if body.get(k) not in (None, "")}}
+        return job({"fix": "Fix a spot", "extend": "Extend", "restyle": "Restyle", "outfit": "Swap outfit"}[action],
+                   block, params)
+    if action == "lora_package":
+        return job(f"LoRA package for {name}", "lora.package", {"subject": iid}, "light")
+    if action == "test_grid":
+        return job(f"LoRA test grid for {name}", "lora.test_grid", {"subject": iid,
+                                                                     "trigger": item["data"].get("trigger", "")})
+    if action == "try_again":
+        return job(f"LoRA: try again for {name}", "lora.try_again", {"subject": iid,
+                                                                      "assessment": body.get("assessment") or {}}, "light")
+    raise ApiError(400, "Unknown library action.")
+
+
 def _project_post(app, pid, rest, body):
     store = _story(app, pid)
     if rest == ["story"]:
@@ -406,6 +515,11 @@ def _project_post(app, pid, rest, body):
         if op == "merge":
             store.merge_characters(str(body.get("keep")), str(body.get("other")))
             return {"ok": True}
+        if op == "link":   # a story character drawn from a library character's reference sheet
+            lib = str(body.get("library_id") or "")
+            if lib and not (app.library.get(lib) or {}).get("kind") == "character":
+                raise ApiError(404, "That library character isn't there any more.")
+            return store.upsert_character({"id": body.get("id"), "library_id": lib})
         if op == "confirm_all":
             with store.lock:
                 cast = store.cast()

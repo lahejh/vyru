@@ -195,6 +195,18 @@ def _image_draw(ctx, params):
     text = prompts.sheet_prompt(subject, style) if sheet else prompts.scene_prompt(subject, style, people, adults)
     neg = prompts.negative(params.get("negative", ""), people, adults)
     request = Request.from_params({**params, "prompt": subject})
+    # characters from the library are drawn from their reference sheets (MOSS image edit), not only from words
+    from . import characters as ch
+    chars = [] if sheet else ch.resolve_characters(ctx.app, params.get("characters"))
+    kit = ch.resolve_style_kit(ctx.app, params.get("style_kit"))
+    refs, ref_words = ch.reference_plan(chars, kit) if (chars or kit) and not params.get("workflow") else ([], "")
+    if refs:
+        from .graphs import MOSS_EDIT_NEGATIVE, moss_edit
+        graph, workflow = moss_edit(len(refs), size_from_image=False), "moss_reference"
+        text = text + " " + ref_words
+        neg = ", ".join([MOSS_EDIT_NEGATIVE, neg])
+    if chars:
+        request.characters = ch.check_characters(chars)
     if sheet:  # a sheet shows one person several times, and is itself the reference
         request.people, request.characters = None, []
     asked = {"prompt": subject, "style": style, "people": people, "adults": adults, "shape": shape,
@@ -207,8 +219,9 @@ def _image_draw(ctx, params):
         t = text + ("" if not fixes["prompt"] else " " + " ".join(fixes["prompt"]))
         n = ", ".join([neg] + fixes["negative"])
         got, recipe = run_comfy(ctx, graph, prompt=t, negative=n, seed=seed, width=w, height=h,
-                                poll=params.get("poll", 1.0))
-        recipe.update({"prompt": t, "negative": n, "workflow": workflow, "style": style})
+                                images=refs or None, poll=params.get("poll", 1.0))
+        recipe.update({"prompt": t, "negative": n, "workflow": workflow, "style": style,
+                       **({"references": refs} if refs else {})})
         return got, recipe
     try:
         for i in range(count):
@@ -265,16 +278,26 @@ def _edit_images(ctx, params, workflow: str, model_key: str | None = None, model
         for node in graph.values():
             if model_key in node.get("inputs", {}):
                 node["inputs"][model_key] = model
+    from .media import resolve_image
     sources = params.get("images") or ctx.earlier_files()
+    if isinstance(sources, str):
+        sources = [sources]
     if not sources:
         raise PlainError("There's no picture to work on yet.")
-    files = []
+    sources = [str(resolve_image(ctx.app, src)) for src in sources]
+    files, items = [], []
     for i, src in enumerate(sources):
         ctx.safe_point()
-        got, _ = run_comfy(ctx, graph, images=[src], poll=params.get("poll", 1.0))
+        got, recipe = run_comfy(ctx, graph, images=[src], poll=params.get("poll", 1.0))
         files += got
+        if params.get("keep", True):
+            for f in got:
+                iid = ctx.app.library.add("result", f"{workflow.replace('_', ' ').capitalize()}: {Path(src).stem}"[:80],
+                                          recipe={**recipe, "workflow": workflow, "source": src}, files={"image": [f]},
+                                          tags=["made", "edit", workflow])
+                items.append(iid)
         ctx.progress((i + 1) / len(sources))
-    return {"files": files, "sources": sources}
+    return {"files": files, "sources": sources, "items": items}
 
 
 @register("edit.upscale", "Upscale", "Edit", "standard", "comfyui",
@@ -370,3 +393,5 @@ planned("lora.package", "LoRA training package", "Characters", "light", None,
 
 
 from .story import blocks as _story_blocks  # noqa: E402,F401 — registers the writing and comics blocks
+from . import character_blocks as _character_blocks  # noqa: E402,F401 — characters, style kits, LoRA
+from . import edit_blocks as _edit_blocks  # noqa: E402,F401 — fix a spot, extend, restyle, outfit swap

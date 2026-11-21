@@ -1,0 +1,56 @@
+{
+  "id": "outfit_swap",
+  "name": "Outfit swap",
+  "group": "Edits",
+  "weight": "standard",
+  "description": "Changes someone's clothes and keeps the person: face, hair, pose and background stay the same.",
+  "keywords": [
+    "outfit",
+    "clothes",
+    "wear",
+    "dress",
+    "swap outfit",
+    "change clothes"
+  ],
+  "needs": [
+    {
+      "key": "picture",
+      "label": "Picture",
+      "kind": "image",
+      "question": "Which picture?"
+    },
+    {
+      "key": "outfit",
+      "label": "New outfit",
+      "kind": "text",
+      "question": "What should they wear instead?"
+    },
+    {
+      "key": "who",
+      "label": "Who",
+      "kind": "text",
+      "question": "Whose clothes, if there are several people?",
+      "required": false
+    }
+  ],
+  "steps": [
+    {
+      "name": "Swap the outfit",
+      "block": "edit.outfit_swap",
+      "params": {
+        "image": "{picture}",
+        "outfit": "{outfit}",
+        "who": "{who}"
+      }
+    }
+  ],
+  "checks": [
+    "blur"
+  ],
+  "models": [
+    {
+      "family": "MOSS",
+      "fallbacks": []
+    }
+  ]
+}

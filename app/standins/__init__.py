@@ -16,6 +16,47 @@ PNG_1PX = bytes.fromhex(
     "1f15c4890000000d49444154789c6360f8cfc0f01f0005000201e2a95b3a0000000049454e44ae426082")
 
 
+def sample_wav(seconds: float = 1.0, rate: int = 16000, freq: float = 440.0) -> bytes:
+    """A short real sound (a tone), so ffmpeg and the timeline can work on stand-in audio."""
+    import io
+    import math
+    import struct
+    import wave
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * freq * i / rate)))
+                               for i in range(int(seconds * rate))))
+    return buf.getvalue()
+
+
+_VIDEO: bytes | None = None
+
+
+def sample_video() -> bytes:
+    """A real one-second clip with sound (made once with ffmpeg; empty bytes if ffmpeg isn't there)."""
+    global _VIDEO
+    if _VIDEO is None:
+        import shutil
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        exe = shutil.which("ffmpeg")
+        _VIDEO = b""
+        if exe:
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "clip.mp4"
+                subprocess.run([exe, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                "testsrc=size=128x96:rate=24:duration=1", "-f", "lavfi", "-i",
+                                "sine=frequency=440:duration=1", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                                "-c:a", "aac", "-shortest", str(out)], capture_output=True, timeout=60)
+                if out.is_file():
+                    _VIDEO = out.read_bytes()
+    return _VIDEO
+
+
 # ------------------------------------------------------------------ nvidia-smi
 
 class FakeSmi:
@@ -176,12 +217,18 @@ class FakeComfy(_Server):
         self.free_calls = 0
         self.interrupts = 0
         self.uploads: dict[str, bytes] = {}
+        self.image_bytes: bytes | None = None   # what every drawn picture looks like (1 px unless a test sets one)
         self.node_types = node_types or ["KSampler", "CLIPTextEncode", "EmptyLatentImage", "SaveImage", "PreviewImage",
                                          "LoadImage", "CheckpointLoaderSimple", "VAEDecode", "UNETLoader", "CLIPLoader",
                                          "VAELoader", "EmptyFlux2LatentImage", "SkipLayerGuidanceDiTSimple",
                                          "ComfySwitchNode", "UpscaleModelLoader", "ImageUpscaleWithModel",
                                          "LoadBackgroundRemovalModel", "RemoveBackground", "InvertMask",
-                                         "JoinImageWithAlpha"]
+                                         "JoinImageWithAlpha", "LoraLoaderModelOnly", "ImageScaleToTotalPixels",
+                                         "GetImageSize", "TextEncodeMOSSImageEdit", "MiniMaxH3ImageToVideo",
+                                         "RandomNoise", "BasicGuider", "KSamplerSelect", "BasicScheduler",
+                                         "SamplerCustomAdvanced", "VAEDecodeAudio", "CreateVideo", "SaveVideo",
+                                         "EmptyLatentAudio", "SaveAudio", "LoadVideo", "GetVideoComponents",
+                                         "FrameInterpolationModelLoader", "FrameInterpolate"]
         super().__init__(_ComfyHandler)
 
     def _run(self, pid: str, graph: dict):
@@ -196,6 +243,12 @@ class FakeComfy(_Server):
         for nid, node in graph.items():
             if node["class_type"] in ("SaveImage", "PreviewImage"):
                 outputs[nid] = {"images": [{"filename": f"vyru_{pid[:6]}_{nid}.png", "subfolder": "", "type": "output"}]}
+            elif node["class_type"] == "SaveVideo":
+                outputs[nid] = {"images": [{"filename": f"vyru_{pid[:6]}_{nid}.mp4", "subfolder": "video",
+                                            "type": "output"}], "animated": [True]}
+            elif node["class_type"] == "SaveAudio":
+                outputs[nid] = {"audio": [{"filename": f"vyru_{pid[:6]}_{nid}.flac", "subfolder": "audio",
+                                           "type": "output"}]}
         self.history[pid] = {"status": {"status_str": "success", "completed": True, "messages": []}, "outputs": outputs}
 
 
@@ -214,7 +267,13 @@ class _ComfyHandler(_Handler):
             running = [[0, pid] for pid in c.prompts if pid not in c.history]
             return self._json({"queue_running": running, "queue_pending": []})
         if url.path == "/view":
-            return self._raw(PNG_1PX, "image/png")
+            name = parse_qs(url.query).get("filename", [""])[0]
+            if name.endswith(".mp4"):
+                return self._raw(sample_video(), "video/mp4")
+            if name.endswith((".flac", ".wav")):
+                return self._raw(sample_wav(), "audio/wav")
+            data = c.image_bytes() if callable(c.image_bytes) else c.image_bytes
+            return self._raw(data or PNG_1PX, "image/png")
         self._json({"error": "not found"}, 404)
 
     def do_POST(self):

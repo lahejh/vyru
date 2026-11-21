@@ -1,0 +1,75 @@
+{
+  "id": "restyle_a_photo",
+  "name": "Restyle a photo",
+  "group": "Images",
+  "weight": "standard",
+  "description": "Redraws a picture or photo in another style, keeping its people, poses and layout.",
+  "keywords": [
+    "restyle",
+    "turn into",
+    "as anime",
+    "as a painting",
+    "style transfer",
+    "cartoonify"
+  ],
+  "needs": [
+    {
+      "key": "picture",
+      "label": "Picture",
+      "kind": "image",
+      "question": "Which picture?"
+    },
+    {
+      "key": "style",
+      "label": "Style",
+      "kind": "choice",
+      "question": "Which style should it be drawn in?",
+      "choices": [
+        {
+          "value": "manhwa",
+          "label": "Manhwa",
+          "picture": "styles/manhwa.webp"
+        },
+        {
+          "value": "anime",
+          "label": "Anime",
+          "picture": "styles/anime.webp"
+        },
+        {
+          "value": "realistic",
+          "label": "Realistic",
+          "picture": "styles/realistic.webp"
+        },
+        {
+          "value": "cartoon",
+          "label": "Cartoon",
+          "picture": "styles/cartoon.webp"
+        },
+        {
+          "value": "painted",
+          "label": "Painted",
+          "picture": "styles/painted.webp"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "name": "Restyle",
+      "block": "edit.restyle",
+      "params": {
+        "image": "{picture}",
+        "style": "{style}"
+      }
+    }
+  ],
+  "checks": [
+    "blur"
+  ],
+  "models": [
+    {
+      "family": "MOSS",
+      "fallbacks": []
+    }
+  ]
+}

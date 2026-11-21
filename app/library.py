@@ -85,6 +85,20 @@ class Library:
                        (iid, new_name, " ".join(new_tags), str(new_data.get("notes", ""))))
         return iid
 
+    def set_files(self, iid: str, role: str, paths: list[str], replace: bool = True) -> None:
+        """Give an item its files of one role (a character's sheet, a style kit's frames)."""
+        item = self.get(iid)
+        if not item:
+            raise KeyError(iid)
+        if item["locked"]:
+            raise Locked("This item is locked; unlock it first or make a new version.")
+        with self.db.transaction() as db:
+            if replace:
+                db.execute("DELETE FROM item_files WHERE item_id=? AND role=?", (iid, role))
+            for p in paths:
+                db.execute("INSERT OR IGNORE INTO item_files(item_id, role, path) VALUES (?,?,?)", (iid, role, str(p)))
+            db.execute("UPDATE items SET updated=? WHERE id=?", (time.time(), iid))
+
     def find_by_file(self, path: str) -> str | None:
         row = self.db.one("SELECT f.item_id FROM item_files f JOIN items i ON i.id = f.item_id "
                           "WHERE f.path=? AND i.deleted=0 ORDER BY i.updated DESC", (str(path),))
