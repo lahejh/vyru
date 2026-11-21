@@ -37,7 +37,9 @@ def material(spec: dict, cache: dict):
     nt = m.node_tree
     bsdf = nt.nodes.get("Principled BSDF")
     rgb = spec.get("color") or [0.8, 0.8, 0.8]
-    bsdf.inputs["Base Color"].default_value = (*[float(c) for c in rgb[:3]], 1.0)
+    # colours are given as people (and Gemma) think of them, in sRGB; Blender's shader wants linear values
+    lin = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (float(v) for v in rgb[:3])]
+    bsdf.inputs["Base Color"].default_value = (*lin, 1.0)
     bsdf.inputs["Roughness"].default_value = FINISH_ROUGHNESS.get(spec.get("finish", "satin"), 0.45)
     if spec.get("metal"):
         bsdf.inputs["Metallic"].default_value = 1.0
@@ -117,6 +119,7 @@ def stage(scene, objs, job):
     (x0, y0, z0), (x1, y1, z1) = bounds(objs)
     cx, cy, cz = (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2
     size = max(x1 - x0, y1 - y0, z1 - z0, 0.05)
+    radius = max(0.5 * math.sqrt((x1 - x0) ** 2 + (y1 - y0) ** 2 + (z1 - z0) ** 2), 0.03)
     # floor and light
     bpy.ops.mesh.primitive_plane_add(size=size * 12, location=(cx, cy, z0 - 0.0005))
     floor = bpy.context.active_object
@@ -144,13 +147,18 @@ def stage(scene, objs, job):
     track.track_axis = "TRACK_NEGATIVE_Z"
     track.up_axis = "UP_Y"
     scene.camera = cam
-    return cam, target, (cx, cy, cz), size, floor
+    return cam, target, (cx, cy, cz), radius, floor
 
 
-def place_camera(cam, center, size, angle_deg, aspect):
-    dist = size * (2.4 if aspect >= 1 else 3.0)
-    a = math.radians(angle_deg)
-    cam.location = (center[0] + dist * math.sin(a), center[1] - dist * math.cos(a), center[2] + size * 0.8)
+def place_camera(cam, center, radius, angle_deg, aspect, elevation_deg=24.0, margin=1.12):
+    """Far enough that the whole design (its bounding sphere) fits the narrower side of the picture."""
+    sensor = 36.0 / aspect if aspect >= 1 else 36.0 * aspect
+    half = math.atan(sensor / 2 / cam.data.lens)
+    dist = radius / math.sin(half) * margin
+    a, e = math.radians(angle_deg), math.radians(elevation_deg)
+    cam.location = (center[0] + dist * math.cos(e) * math.sin(a), center[1] - dist * math.cos(e) * math.cos(a),
+                    center[2] + dist * math.sin(e))
+    cam.data.clip_end = max(100.0, dist * 4)
 
 
 def use_gpu(scene, samples):

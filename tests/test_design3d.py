@@ -184,3 +184,53 @@ class QuickEditTests(unittest.TestCase):
         from app import design3d as d
         new, _ = d.apply_edit(self.SPEC, {"part": "knob", "change": "size", "size_mm": [60]})
         self.assertEqual(next(p for p in new["parts"] if p["name"] == "knob")["size_mm"], [60, 60, 60])
+
+
+GEMMA_TABLE = {"kind": "bedside table", "parts": [   # a real first draft from Gemma, kept as made-up test material
+    {"name": "top", "shape": "box", "size_mm": [450, 350, 50], "position_mm": [0, 0, 500], "material": "oak"},
+    {"name": "drawer_body", "shape": "box", "size_mm": [430, 330, 150], "position_mm": [10, 10, 200], "material": "oak"},
+    {"name": "drawer_front", "shape": "box", "size_mm": [430, 330, 150], "position_mm": [0, 0, 200], "material": "oak"},
+    {"name": "knob", "shape": "sphere", "size_mm": [40, 40, 40], "position_mm": [200, 150, 250], "material": "Brass"},
+    {"name": "bottom_base", "shape": "box", "size_mm": [450, 350, 20], "position_mm": [0, 0, 0], "material": "oak"},
+    {"name": "leg_front_left", "shape": "cylinder", "size_mm": [30, 30, 180], "position_mm": [10, 10, 20], "material": "oak"},
+    {"name": "leg_front_right", "shape": "cylinder", "size_mm": [30, 30, 180], "position_mm": [410, 10, 20], "material": "oak"},
+    {"name": "leg_back_left", "shape": "cylinder", "size_mm": [30, 30, 180], "position_mm": [10, 320, 20], "material": "oak"},
+    {"name": "leg_back_right", "shape": "cylinder", "size_mm": [30, 30, 180], "position_mm": [410, 320, 20], "material": "oak"}],
+    "materials": [{"name": "oak", "color": [0.8, 0.6, 0.4]}, {"name": "Brass", "color": [0.8, 0.7, 0.2], "metal": False}]}
+
+
+class SpecCheckTests(unittest.TestCase):
+    def test_problems_a_person_would_see(self):
+        """A floating top, a knob hidden inside the drawer and two parts in one place are all found"""
+        from app import design3d as d
+        spec = d.clean_spec(GEMMA_TABLE, {"width": 450, "depth": 350, "height": 550})
+        found = " | ".join(d.problems(spec))
+        self.assertIn("'top' floats 150 mm", found)
+        self.assertIn("'knob' is hidden inside 'drawer front'", found)
+        self.assertIn("'drawer body' and 'drawer front' fill the same space", found)
+        self.assertTrue(next(m for m in spec["materials"] if m["name"] == "Brass")["metal"])
+
+    def test_settle_as_last_resort(self):
+        """Settling lowers the top onto the drawer and puts the knob on the front; sizes are put back after"""
+        from app import design3d as d
+        sizes = {"width": 450, "depth": 350, "height": 550}
+        spec, done = d.settle(d.clean_spec(GEMMA_TABLE, sizes))
+        spec = d.clean_spec(spec, sizes)
+        left = d.problems(spec)
+        self.assertFalse([x for x in left if "floats" in x or "hidden" in x], left)
+        self.assertEqual(d.overall(spec), [450, 350, 550])
+        parts = {p["name"]: p for p in spec["parts"]}
+        self.assertLess(parts["knob"]["position_mm"][1], parts["drawer front"]["position_mm"][1])
+
+    def test_build_asks_gemma_to_fix_what_was_found(self):
+        """The build shows Gemma the problems once and keeps the corrected version"""
+        from app import design3d as d
+        good = json.loads(json.dumps(GEMMA_TABLE))
+        good["parts"][0]["position_mm"] = [0, 0, 350]
+        good["parts"][2]["size_mm"] = [430, 18, 150]
+        good["parts"][2]["position_mm"] = [10, -8, 200]
+        good["parts"][3]["position_mm"] = [205, -48, 255]
+        spec = d.clean_spec(good, {"width": 450, "depth": 350, "height": 400})
+        self.assertEqual(d.problems(spec), [])
+        msgs = d.fix_messages(d.spec_messages("table", {}), GEMMA_TABLE, ["'top' floats 150 mm above what is below it"])
+        self.assertIn("floats", msgs[-1]["content"])

@@ -97,11 +97,31 @@ def _design_build(ctx, params):
     if params.get("image"):   # a sketch, photo or floor plan: Gemma looks at it
         pic = media.resolve_image(ctx.app, params["image"])
         images = [base64.b64encode(pic.read_bytes()).decode()]
-    raw = _gemma(ctx).json(d3.spec_messages(what, sizes, str(params.get("notes") or ""),
-                                            [str(params.get("material"))] if params.get("material") and not
-                                            ctx.app.library.get(str(params.get("material"))) else []),
-                           d3.SPEC_SCHEMA, temperature=0.3, images=images or None)
-    spec = _material_specs(ctx.app, d3.clean_spec(raw, sizes), params.get("material"))
+    mat = ctx.app.library.get(str(params.get("material"))) if params.get("material") else None
+    wanted = [mat["name"] if mat else str(params["material"])] if params.get("material") else []
+    first = d3.spec_messages(what, sizes, str(params.get("notes") or ""), wanted)
+    gemma = _gemma(ctx)
+    raw = gemma.json(first, d3.SPEC_SCHEMA, temperature=0.3, images=images or None)
+    spec = d3.clean_spec(raw, sizes)
+    found = d3.problems(spec)
+    log = {"found": found, "rounds": 0}
+    for _ in range(2):   # Gemma fixes what Vyru found; the version with the fewest problems is kept
+        if not found:
+            break
+        log["rounds"] += 1
+        raw2 = gemma.json(d3.fix_messages(first, raw, found), d3.SPEC_SCHEMA, temperature=0.2)
+        try:
+            spec2 = d3.clean_spec(raw2, sizes)
+        except PlainError:
+            continue
+        found2 = d3.problems(spec2)
+        if len(found2) < len(found):
+            raw, spec, found = raw2, spec2, found2
+    if found:
+        settled, log["settled"] = d3.settle(spec)
+        spec = d3.clean_spec(settled, sizes)
+    log["left"] = d3.problems(spec)
+    spec = _material_specs(ctx.app, spec, params.get("material"))
     did = ctx.app.library.add("place", (what[:1].upper() + what[1:])[:80], data={"spec": spec, "history": [],
                                                                                  "sizes_mm": sizes, "what": what},
                               tags=["design", "3d"])
@@ -116,12 +136,13 @@ def _design_build(ctx, params):
     su = sketchup(ctx.app)
     if su:
         su.call("build", name=what[:60], parts=spec["parts"], materials=spec.get("materials", []))
-    ctx.app.library.update(did, data={"built_in": "SketchUp and Blender" if su else "Blender", "parts": res.get("parts", [])})
+    ctx.app.library.update(did, data={"built_in": "SketchUp and Blender" if su else "Blender", "parts": res.get("parts", []),
+                                      "checked": log})
     if ctx.job.get("project_id"):
         ctx.app.library.use(did, ctx.job["project_id"])
     ctx.progress(1.0)
     return {"files": files["stills"], "items": [did], "design": did, "parts": d3.parts_table(spec),
-            "overall_mm": d3.overall(spec)}
+            "overall_mm": d3.overall(spec), "checked": log}
 
 
 @register("design3d.edit", "Edit a part", "3D design", "standard", "blender",

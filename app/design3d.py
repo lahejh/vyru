@@ -17,6 +17,7 @@ import re
 from .engine.watchdog import PlainError
 
 SHAPES = ("box", "cylinder", "sphere", "cone")
+METAL_WORDS = re.compile(r"\b(brass|bronze|copper|steel|iron|chrome|aluminium|aluminum|gold|silver|metal|zinc|nickel|pewter)\b", re.I)
 SPEC_SCHEMA = {"type": "object", "properties": {
     "kind": {"type": "string"},
     "parts": {"type": "array", "items": {"type": "object", "properties": {
@@ -106,7 +107,7 @@ def clean_spec(raw: dict, sizes_mm: dict | None) -> dict:
             col = [max(0.0, min(float(c), 1.0)) for c in (m.get("color") or [0.8, 0.8, 0.8])][:3]
             mats.append({"name": str(m["name"])[:40], "color": col + [0.8] * (3 - len(col)),
                          "finish": m.get("finish") if m.get("finish") in ("matte", "satin", "honed", "polished") else "satin",
-                         "metal": bool(m.get("metal"))})
+                         "metal": bool(m.get("metal")) or bool(METAL_WORDS.search(str(m["name"])))})
     spec = {"kind": str(raw.get("kind") or "design")[:60], "parts": parts, "materials": mats}
     mins = [min(p["position_mm"][i] for p in parts) for i in range(3)]
     for p in parts:
@@ -121,6 +122,113 @@ def clean_spec(raw: dict, sizes_mm: dict | None) -> dict:
                     p["size_mm"][i] = round(p["size_mm"][i] * f, 2)
                     p["position_mm"][i] = round(p["position_mm"][i] * f, 2)
     return spec
+
+
+def _box(p: dict) -> tuple[list[float], list[float]]:
+    lo = [float(v) for v in p["position_mm"]]
+    return lo, [lo[i] + float(p["size_mm"][i]) for i in range(3)]
+
+
+def _gap(a: dict, b: dict) -> float:
+    """How far apart two parts are (0 when they touch or overlap), by their boxes."""
+    (al, ah), (bl, bh) = _box(a), _box(b)
+    return max(max(bl[i] - ah[i], al[i] - bh[i], 0.0) for i in range(3))
+
+
+def _inside(a: dict, b: dict, tol: float = 1.0) -> bool:
+    (al, ah), (bl, bh) = _box(a), _box(b)
+    return all(al[i] >= bl[i] - tol and ah[i] <= bh[i] + tol for i in range(3))
+
+
+def _volume(p: dict) -> float:
+    return p["size_mm"][0] * p["size_mm"][1] * p["size_mm"][2]
+
+
+def _shared(a: dict, b: dict) -> float:
+    (al, ah), (bl, bh) = _box(a), _box(b)
+    v = 1.0
+    for i in range(3):
+        v *= max(0.0, min(ah[i], bh[i]) - max(al[i], bl[i]))
+    return v
+
+
+def _floating(parts: list[dict], tol: float) -> list[dict]:
+    """Parts not connected to the floor through parts that touch each other."""
+    held = [p for p in parts if p["position_mm"][2] <= tol]
+    todo = list(held)
+    while todo:
+        cur = todo.pop()
+        for q in parts:
+            if q not in held and _gap(cur, q) <= tol:
+                held.append(q)
+                todo.append(q)
+    return [p for p in parts if p not in held]
+
+
+def problems(spec: dict, tol: float = 2.0) -> list[str]:
+    """What a person would notice at once: parts floating in the air, small parts hidden inside others,
+    two parts filling the same space. Rotated parts are judged by their unrotated box."""
+    parts, out, hidden = spec["parts"], [], set()
+    for p in _floating(parts, tol):
+        below = [q["position_mm"][2] + q["size_mm"][2] for q in parts if q is not p and
+                 q["position_mm"][2] + q["size_mm"][2] <= p["position_mm"][2] + tol]
+        out.append(f"'{p['name']}' floats {p['position_mm'][2] - max(below, default=0):g} mm above what is below it")
+    for p in parts:
+        hosts = [q for q in parts if q is not p and _volume(q) > _volume(p) * 1.5 and _inside(p, q)]
+        if hosts:
+            host = min(hosts, key=lambda q: (round(_volume(q)), q["position_mm"][1]))   # the front-most of equals
+            hidden.add(id(p))
+            out.append(f"'{p['name']}' is hidden inside '{host['name']}' (it should sit on its outside)")
+    for i, a in enumerate(parts):
+        for b in parts[i + 1:]:
+            if id(a) in hidden or id(b) in hidden:
+                continue
+            if _shared(a, b) > 0.5 * min(_volume(a), _volume(b)):
+                out.append(f"'{a['name']}' and '{b['name']}' fill the same space")
+    return out
+
+
+def fix_messages(first: list[dict], raw: dict, found: list[str]) -> list[dict]:
+    return first + [{"role": "assistant", "content": json.dumps(raw)},
+                    {"role": "user", "content": "Vyru checked these parts and found: " + "; ".join(found) +
+                     ". Fix only these problems (a part that floats needs the parts under it to reach it, a knob or "
+                     "handle sits on the outside of the front, a front is a thin panel in front of what it closes), "
+                     "keep the overall size, and answer with the whole corrected design in the same JSON."}]
+
+
+def settle(spec: dict, tol: float = 2.0) -> tuple[dict, list[str]]:
+    """Last resort when Gemma's fix still leaves problems: hidden small parts go onto the front face of the
+    part they were in, and floating parts are lowered onto what is under them (the confirmed overall size is
+    put back afterwards by clean_spec)."""
+    new = copy.deepcopy(spec)
+    parts, done = new["parts"], []
+    for p in parts:
+        hosts = [q for q in parts if q is not p and _volume(q) > _volume(p) * 1.5 and _inside(p, q)]
+        if hosts:
+            host = min(hosts, key=lambda q: (round(_volume(q)), q["position_mm"][1]))   # the front-most of equals
+            front = min(q["position_mm"][1] for q in parts if q is host or _shared(q, host) > 0 or _gap(q, host) <= tol)
+            p["position_mm"][1] = round(front - p["size_mm"][1], 2)
+            done.append(f"moved '{p['name']}' onto the front")
+    for _ in range(len(parts)):
+        floating = _floating(parts, tol)
+        if not floating:
+            break
+        lowest = min(p["position_mm"][2] for p in floating)
+        group = [p for p in floating if p["position_mm"][2] <= lowest + tol]
+        rest = [q for q in parts if q not in floating]
+        top = max((q["position_mm"][2] + q["size_mm"][2] for q in rest
+                   if q["position_mm"][2] + q["size_mm"][2] <= lowest + tol and
+                   any(_overlaps_xy(q, g) for g in group)), default=0.0)
+        drop = lowest - top
+        for p in floating:
+            p["position_mm"][2] = round(p["position_mm"][2] - drop, 2)
+        done.append(f"lowered {', '.join(repr(p['name']) for p in group)} by {drop:g} mm")
+    return new, done
+
+
+def _overlaps_xy(a: dict, b: dict) -> bool:
+    (al, ah), (bl, bh) = _box(a), _box(b)
+    return all(min(ah[i], bh[i]) > max(al[i], bl[i]) for i in range(2))
 
 
 def apply_edit(spec: dict, edit: dict) -> tuple[dict, str]:
