@@ -5,6 +5,12 @@ const state = { screen: "home", plan: null, templateHint: null, templates: [], s
   project: localStorage.getItem("vyru.project") || null };
 const $ = (id) => document.getElementById(id);
 
+// The browser's own append/replaceChildren write "null" for a missing optional part; skip those instead.
+for (const name of ["append", "replaceChildren"]) {
+  const native = Element.prototype[name];
+  Element.prototype[name] = function (...kids) { return native.apply(this, kids.flat().filter((k) => k !== null && k !== undefined && k !== false)); };
+}
+
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -273,7 +279,8 @@ async function projectScreen(c) {
       h("button", { class: "btn ghost", onclick: async () => {
         const plan = await api(`projects/${state.project}/delete-plan`);
         const keep = plan.only_here.map((i) => { const cb = h("input", { type: "checkbox", value: i.id }); return h("label", { class: "row small" }, cb, `Also delete ${i.name} (only used here)`); });
-        danger.append(h("div", { class: "card accent" }, h("p", {}, `This would delete ${plan.files} files (${gb(plan.folder_bytes)}). Shared library items stay.`), ...keep,
+        danger.querySelector(".plan")?.remove();
+        danger.append(h("div", { class: "card accent plan" }, h("p", {}, `This would delete ${plan.files} files (${gb(plan.folder_bytes)}). Shared library items stay.`), ...keep,
           h("button", { class: "btn", onclick: async () => {
             const items = keep.map((l) => l.querySelector("input")).filter((x) => x.checked).map((x) => x.value);
             await api(`projects/${state.project}/delete`, { confirm: "delete", items }); toast("Project deleted."); state.project = null; show("project"); } }, "Yes, delete it")));
@@ -350,7 +357,7 @@ function templatesScreen(c) {
 
 // ------------------------------------------------------------------ one library item (character page included)
 const ROLE_NAMES = { image: "Picture", option: "Sheet options", sheet: "Reference sheet", reference: "Expressions",
-  sample: "Style frames", file: "Files" };
+  sample: "Style frames", file: "Files", video: "Video", audio: "Sound" };
 
 function fileThumb(id, role, n, label) {
   const src = `/api/library/${id}/file/${role}/${n}`;
@@ -417,12 +424,38 @@ async function itemPage(c, id) {
   for (const [role, count] of Object.entries(it.file_counts || {})) {
     if (role === "option" && it.data.state === "choose_sheet") continue;
     if (role === "image" && ["character", "style_kit"].includes(it.kind)) continue;   // the same file as the sheet / first frame
+    if (role === "image" && (it.file_counts || {}).video) continue;                    // a video's poster
     if (!count || !ROLE_NAMES[role]) continue;
+    if (role === "video" || role === "audio") {
+      parts.push(h("section", { class: "card" }, h("h3", {}, ROLE_NAMES[role]),
+        Array.from({ length: count }, (_, n) => h(role, { controls: true, preload: "metadata", class: role === "video" ? "player" : "",
+          src: `/api/library/${id}/file/${role}/${n}`, "aria-label": `${ROLE_NAMES[role]} ${n + 1}` }))));
+      continue;
+    }
     const imgs = !["file"].includes(role);
     parts.push(h("section", { class: "card" }, h("h3", {}, ROLE_NAMES[role] || role),
       imgs ? h("div", { class: "row" }, Array.from({ length: count }, (_, n) => fileThumb(id, role, n, `${ROLE_NAMES[role]} ${n + 1}`))) : h("p", {}, `${count} file(s)`)));
   }
-  if (it.kind === "result" && (it.file_counts || {}).image) {
+  const toTimeline = async () => {
+    if (!state.timeline) state.timeline = (await api("timelines", { name: `Timeline for ${it.name}`.slice(0, 80), shape: "landscape", project: state.project })).id;
+    await api(`timelines/${state.timeline}/add`, { item: id }); toast("Added to the timeline."); show("timeline");
+  };
+  if (it.kind === "result" && (it.file_counts || {}).video) {
+    const motion = h("input", { "aria-label": "What happens next", placeholder: "What happens next, e.g. the kite lifts away" });
+    parts.push(h("section", { class: "card" }, h("h3", {}, "Video"),
+      h("div", { class: "row" }, motion, h("button", { class: "btn primary", onclick: () => act("carry_on", { motion: motion.value.trim() }) }, "Carry on")),
+      h("div", { class: "row" }, h("button", { class: "btn", onclick: () => act("smooth") }, "Smooth it"),
+        h("button", { class: "btn", onclick: toTimeline }, "Add to the timeline"))));
+  } else if (it.kind === "result" && (it.file_counts || {}).audio) {
+    parts.push(h("section", { class: "card" }, h("div", { class: "row" }, h("button", { class: "btn", onclick: toTimeline }, "Add to the timeline"))));
+  }
+  if (it.kind === "result" && (it.file_counts || {}).image && !(it.file_counts || {}).video) {
+    const motion = h("input", { "aria-label": "How it moves", placeholder: "How it moves, e.g. the lanterns sway" });
+    parts.push(h("section", { class: "card" }, h("h3", {}, "Animate"),
+      h("div", { class: "row" }, motion, h("button", { class: "btn", onclick: () => act("animate", { motion: motion.value.trim() }) }, "Animate (heavy)"),
+        h("button", { class: "btn ghost", onclick: toTimeline }, "Add to the timeline"))));
+  }
+  if (it.kind === "result" && (it.file_counts || {}).image && !(it.file_counts || {}).video) {
     const styleSel = h("select", { "aria-label": "Restyle as" }, ["manhwa", "anime", "realistic", "cartoon", "painted"].map((v) => h("option", { value: v }, v)));
     const dirSel = h("select", { "aria-label": "Extend which way" }, [["wider", "Wider"], ["taller", "Taller"], ["left", "Left"], ["right", "Right"], ["top", "Top"], ["bottom", "Bottom"]].map(([v, l]) => h("option", { value: v }, l)));
     const outfit = h("input", { "aria-label": "New outfit", placeholder: "New outfit, e.g. a green raincoat" });
@@ -436,7 +469,7 @@ async function itemPage(c, id) {
     parts.push(h("section", { class: "card" }, h("h3", {}, "Recipe"),
       h("p", { class: "small" }, `Seed ${it.recipe.seed ?? "–"} · ${it.recipe.workflow || ""} · ${it.recipe.width || ""}×${it.recipe.height || ""}`),
       h("div", { class: "row" }, h("button", { class: "btn", onclick: () => act("again") }, "Make again"),
-        h("button", { class: "btn", onclick: () => act("variations", { count: 3 }) }, "Make 3 variations"))));
+        (it.file_counts || {}).video ? null : h("button", { class: "btn", onclick: () => act("variations", { count: 3 }) }, "Make 3 variations"))));
   }
   c.replaceChildren(...parts);
 }

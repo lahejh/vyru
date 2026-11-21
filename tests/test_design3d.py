@@ -1,3 +1,4 @@
+import unittest
 """3D design and materials — made-up designs only, with stand-ins for Gemma, Blender and SketchUp."""
 import io
 import json
@@ -159,3 +160,27 @@ class MaterialTests(AppTestCase):
         img = np.zeros((400, 400, 3), np.uint8)
         out = mt.straighten(img, [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]], aspect=2.0, side=512)
         self.assertEqual(out.shape[:2], (256, 512))
+
+
+class QuickEditTests(unittest.TestCase):
+    SPEC = {"parts": [
+        {"name": "top", "shape": "box", "size_mm": [450, 350, 18], "position_mm": [0, 0, 532], "material": "oak"},
+        {"name": "drawer front", "shape": "box", "size_mm": [430, 18, 150], "position_mm": [10, 0, 360], "material": "oak"},
+        {"name": "knob", "shape": "sphere", "size_mm": [40, 40, 40], "position_mm": [205, -40, 415], "material": "brass"},
+        {"name": "left front leg", "shape": "cylinder", "size_mm": [40, 40, 532], "position_mm": [0, 0, 0], "material": "oak"}]}
+
+    def test_simple_size_changes_are_exact(self):
+        """'10 mm wider' and friends are worked out by Vyru itself; round parts stay round"""
+        from app import design3d as d
+        self.assertEqual(d.quick_edit(self.SPEC, "make the knob 10 mm wider")["size_mm"], [50, 50, 50])
+        self.assertEqual(d.quick_edit(self.SPEC, "the top 2 cm thicker")["size_mm"], [450, 350, 38])
+        self.assertEqual(d.quick_edit(self.SPEC, "left front leg 5 mm wider")["size_mm"], [45, 45, 532])
+        self.assertIsNone(d.quick_edit(self.SPEC, "make it look friendlier"))
+        with self.assertRaises(Exception):
+            d.quick_edit(self.SPEC, "the top 5 cm thinner")
+
+    def test_short_sizes_from_gemma_are_completed(self):
+        """A sphere given one number, a cylinder given two, still change correctly"""
+        from app import design3d as d
+        new, _ = d.apply_edit(self.SPEC, {"part": "knob", "change": "size", "size_mm": [60]})
+        self.assertEqual(next(p for p in new["parts"] if p["name"] == "knob")["size_mm"], [60, 60, 60])

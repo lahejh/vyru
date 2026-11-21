@@ -157,7 +157,9 @@ def check_video(c: Check) -> None:
                             "seconds": 4, "quality": "normal"}, "heavy")
     clip = (res.get("files") or [None])[0]
     info = media.probe(c.app, Path(clip)) if clip else {}
-    c.record("A still animated (MiniMax H3, with sound)", job["state"] == "done" and info.get("video"),
+    first_rep = (res.get("checks") or [{}])[0] or {}
+    c.record("A still animated (MiniMax H3, with sound)", job["state"] == "done" and info.get("video")
+             and first_rep.get("ok", True) and not first_rep.get("extra_people_frames"),
              f"{secs} s for 4 s of video; {info.get('width')}×{info.get('height')}, {info.get('duration')} s, "
              f"sound: {info.get('audio')}; face check {json.dumps((res.get('checks') or [{}])[0])[:200]}")
     if not clip:
@@ -169,8 +171,11 @@ def check_video(c: Check) -> None:
                            {"video": clip, "motion": "the string snaps and the kite lifts away over the hill",
                             "seconds": 4, "anchor": still}, "heavy")
     files = res.get("files") or []
-    c.record("Clip carried on from its last frame (re-anchored to the still) and joined", job["state"] == "done" and len(files) == 2,
-             f"{secs} s; joined length {media.probe(c.app, Path(files[1]))['duration'] if len(files) == 2 else '-'} s")
+    rep = (res.get("checks") or [{}])[0] or {}
+    c.record("Clip carried on from its last frame and joined; nobody new appears, faces hold",
+             job["state"] == "done" and len(files) == 2 and rep.get("ok", True) and not rep.get("extra_people_frames"),
+             f"{secs} s; joined length {media.probe(c.app, Path(files[1]))['duration'] if len(files) == 2 else '-'} s; "
+             f"check {json.dumps(rep)[:200]}")
     c.keep("video-carried-on", files)
 
 

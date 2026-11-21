@@ -46,8 +46,11 @@ def spec_messages(what: str, sizes: dict, notes: str = "", materials: list[str] 
             "position_mm [x, y, z] of its lowest, left, front corner; the object stands on z = 0. The whole object "
             "must fit exactly inside the overall size given. Give every part a clear name (for example 'left front "
             "leg', 'top', 'handle'), a material name and, for parts that belong together, a group. Use as few "
-            "parts as make the design recognisable. List each material once with an RGB colour (0..1) and a "
-            "finish (matte, satin, honed or polished). Answer in JSON only.")},
+            "parts as make the design recognisable. Boards, panels, tops, shelves, doors and drawer fronts are "
+            "thin: their smallest side is the board thickness (about 18 mm for wood unless the design says "
+            "otherwise). Parts touch the part they are fixed to; they don't float or sit inside each other. If "
+            "materials are wanted, use those exact names for the parts they suit. List each material once with an "
+            "RGB colour (0..1) and a finish (matte, satin, honed or polished). Answer in JSON only.")},
         {"role": "user", "content": json.dumps({"design": what, "overall_size_mm": sizes, "notes": notes,
                                                 "materials_wanted": materials or []})},
     ]
@@ -81,7 +84,7 @@ def clean_spec(raw: dict, sizes_mm: dict | None) -> dict:
             continue
         if len(size) < 3 or min(size) <= 0 or len(pos) < 3:
             continue
-        name = re.sub(r"\s+", " ", str(p.get("name") or "part")).strip()[:60] or "part"
+        name = re.sub(r"\s+", " ", str(p.get("name") or "part").replace("_", " ")).strip()[:60] or "part"
         base, k = name, 2
         while name.lower() in seen:
             name, k = f"{base} {k}", k + 1
@@ -140,6 +143,10 @@ def apply_edit(spec: dict, edit: dict) -> tuple[dict, str]:
                          + ", ".join(p["name"] for p in spec["parts"]), "no_part")
     if change == "size":
         size = [abs(float(v)) for v in (edit.get("size_mm") or [])][:3]
+        if len(size) == 1 and target["shape"] == "sphere":
+            size = size * 3
+        elif len(size) == 2 and target["shape"] in ("cylinder", "cone"):
+            size = [size[0], size[0], size[1]]
         if len(size) != 3 or min(size) <= 0:
             raise PlainError("That size can't be used.", "bad_size")
         old = target["size_mm"]
@@ -162,6 +169,55 @@ def apply_edit(spec: dict, edit: dict) -> tuple[dict, str]:
         new["parts"] = [p for p in new["parts"] if p is not target]
         return new, f"Removed {target['name']}."
     raise PlainError("Vyru couldn't tell what to change.", "bad_edit")
+
+
+_GROW = {"wider": (0, 1), "narrower": (0, -1), "deeper": (1, 1), "shallower": (1, -1), "taller": (2, 1),
+         "higher": (2, 1), "shorter": (2, -1), "lower": (2, -1), "thicker": (None, 1), "thinner": (None, -1),
+         "longer": ("long", 1), "bigger": ("all", 1), "larger": ("all", 1), "smaller": ("all", -1)}
+
+
+def find_part(spec: dict, words: str) -> dict | None:
+    """The part an instruction names: its whole name, else the one part whose name words all appear."""
+    text = " " + re.sub(r"[^a-z0-9 ]+", " ", words.lower()) + " "
+    hits = [p for p in spec["parts"] if f" {p['name'].lower()} " in text]
+    if not hits:
+        hits = [p for p in spec["parts"]
+                if all(f" {w} " in text for w in re.sub(r"[^a-z0-9 ]+", " ", p["name"].lower()).split())]
+    if not hits:   # "the knob" for a part named "knob 2": its base name, if only one part has it
+        def base(name):
+            return " ".join(re.sub(r"[^a-z0-9 ]+", " ", re.sub(r"\s+\d+$", "", name.lower())).split())
+        hits = [p for p in spec["parts"] if base(p["name"]) and " " + base(p["name"]) + " " in text]
+    longest = max((len(p["name"]) for p in hits), default=0)
+    hits = [p for p in hits if len(p["name"]) == longest]
+    return hits[0] if len(hits) == 1 else None
+
+
+def quick_edit(spec: dict, instruction: str) -> dict | None:
+    """'make the knob 10 mm wider', 'the top 2 cm thicker': worked out exactly, without asking Gemma.
+    Round parts grow evenly (a wider knob stays round)."""
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*(mm|cm|m|in)\b\s*(" + "|".join(_GROW) + r")\b", instruction.lower())
+    part = find_part(spec, instruction) if m else None
+    if not m or part is None:
+        return None
+    from .clients.sketchup import UNIT_MM
+    delta = float(m.group(1).replace(",", ".")) * UNIT_MM[m.group(2)] * _GROW[m.group(3)][1]
+    axis = _GROW[m.group(3)][0]
+    size = list(part["size_mm"])
+    if axis == "all" or part["shape"] == "sphere":
+        axes = [0, 1, 2]
+    elif part["shape"] in ("cylinder", "cone") and axis in (0, 1):
+        axes = [0, 1]
+    elif axis is None:
+        axes = [size.index(min(size))]
+    elif axis == "long":
+        axes = [size.index(max(size))]
+    else:
+        axes = [axis]
+    for i in axes:
+        size[i] = round(size[i] + delta, 2)
+    if min(size) <= 0:
+        raise PlainError(f"{part['name']} would have no size left. Try a smaller change.", "bad_size")
+    return {"part": part["name"], "change": "size", "size_mm": size}
 
 
 def edit_messages(spec: dict, instruction: str) -> list[dict]:

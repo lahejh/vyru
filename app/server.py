@@ -623,7 +623,8 @@ def _timeline_post(app, tid, op, body):
 
 
 LIBRARY_ACTIONS = ("pick", "lock", "unlock", "favourite", "export", "again", "variations", "rename",
-                   "lora_package", "test_grid", "try_again", "remove", "fix", "extend", "restyle", "outfit", "voice")
+                   "lora_package", "test_grid", "try_again", "remove", "fix", "extend", "restyle", "outfit", "voice",
+                   "animate", "carry_on", "smooth")
 
 
 def _library_action(app, iid, action, body):
@@ -674,6 +675,12 @@ def _library_action(app, iid, action, body):
             asked["count"] = int(body.get("count", 3))
             asked.pop("seed", None)
         params = {k: v for k, v in asked.items() if v not in (None, "")}
+        if item["recipe"].get("workflow") == "minimax_i2v":
+            if action == "variations":
+                raise ApiError(409, "Variations are for pictures. Use Make again for another take of the clip.")
+            params.pop("count", None)
+            block = "video.extend" if item["recipe"].get("carried_on_from") else "video.animate"
+            return job("Make again", block, params, "heavy")
         block = {"fix_spot": "edit.fix_spot", "extend": "edit.extend", "restyle": "edit.restyle",
                  "outfit_swap": "edit.outfit_swap"}.get(item["recipe"].get("edit"), "image.draw")
         if block != "image.draw":
@@ -685,6 +692,26 @@ def _library_action(app, iid, action, body):
                                    if body.get(k) not in (None, "")}}
         return job({"fix": "Fix a spot", "extend": "Extend", "restyle": "Restyle", "outfit": "Swap outfit"}[action],
                    block, params)
+    if action == "animate":
+        if not item["files"].get("image"):
+            raise ApiError(409, "There's no picture to animate.")
+        return job("Animate", "video.animate", {"image": iid, "motion": str(body.get("motion", "")).strip()[:300],
+                                                "seconds": float(body.get("seconds") or 5)}, "heavy")
+    if action in ("carry_on", "smooth"):
+        if not item["files"].get("video"):
+            raise ApiError(409, "There's no video here.")
+        if action == "smooth":
+            return job("Smooth the video", "video.smooth", {"video": iid}, "heavy")
+        asked = item["recipe"].get("asked") or {}
+        params = {"video": iid, "motion": str(body.get("motion", "")).strip()[:300],
+                  "seconds": float(body.get("seconds") or 5)}
+        anchor = item["recipe"].get("anchor") or asked.get("anchor") or item["recipe"].get("first_frame")
+        if anchor and (Path(str(anchor)).is_file() or app.library.get(str(anchor))):
+            params["anchor"] = anchor
+        for k in ("characters", "style"):
+            if asked.get(k):
+                params[k] = asked[k]
+        return job("Carry on the video", "video.extend", params, "heavy")
     if action == "voice":
         voice = app.library.get(str(body.get("voice") or ""))
         if not voice or voice["kind"] != "voice":

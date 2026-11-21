@@ -83,7 +83,8 @@ def check_clip(ctx, clip: Path, refs: list[dict], style: str | None, start: Path
             "extra_people_frames": extra, "why": why}
 
 
-def _animate(ctx, params, first: Path, prompt: str, last: Path | None = None) -> tuple[Path, dict, dict | None]:
+def _animate(ctx, params, first: Path, prompt: str, last: Path | None = None,
+             people_from: Path | None = None) -> tuple[Path, dict, dict | None]:
     seconds = _seconds(params.get("seconds", 5))
     w, h = _size(first, params.get("quality", "normal"), params.get("shape"))
     graph = minimax_i2v(seconds, w, h, turbo=params.get("turbo", True), last_frame=bool(last))
@@ -99,7 +100,8 @@ def _animate(ctx, params, first: Path, prompt: str, last: Path | None = None) ->
         clip = next((Path(f) for f in got if Path(f).suffix.lower() in media.VIDEO_EXT), None)
         if not clip:
             raise PlainError("ComfyUI finished without a video file.", "no_video")
-        report = check_clip(ctx, clip, refs, params.get("style"), first) if params.get("checks") != [] else None
+        report = (check_clip(ctx, clip, refs, params.get("style"), people_from or first)
+                  if params.get("checks") != [] else None)
         tries.append((clip, recipe, report))
         ctx.app.log.write("video_check", job=ctx.job["id"], attempt=attempt + 1,
                           ok=(report or {}).get("ok", True), drifting=(report or {}).get("drifting", 0))
@@ -181,14 +183,27 @@ def _video_extend(ctx, params):
     prev = media.resolve_file(ctx.app, src, ("video",))
     work = ctx.app.paths.cache / "video" / f"{int(time.time() * 1000)}"
     work.mkdir(parents=True, exist_ok=True)
-    end = media.last_frame(ctx.app, prev, work / "last.png")
+    end = original = media.last_frame(ctx.app, prev, work / "last.png")
+    style = params.get("style")
     _, anchors = _anchor_refs(ctx, {**params, "anchor": params.get("anchor")}, end)
-    if params.get("anchor") or params.get("characters"):
-        end = reanchor(ctx, end, anchors, params.get("style"), params.get("poll", 1.0))
-    people = bool(params.get("characters")) or bool(_people_in(ctx, end, params.get("style")))
+    before = _people_in(ctx, original, style)
+    # Re-anchoring brings faces back; a reference with nobody in it has no faces to bring back, and asking
+    # the editor for "the person" there would invent one.
+    faces_in_anchor = bool(params.get("characters")) or bool(params.get("anchor") and
+                                                            _people_in(ctx, Path(anchors[0]), style))
+    if faces_in_anchor and anchors:
+        fixed = reanchor(ctx, end, anchors, style, params.get("poll", 1.0))
+        after = _people_in(ctx, fixed, style)
+        if before is not None and after is not None and after > before:
+            ctx.app.log.write("reanchor_skipped", job=ctx.job["id"], before=before, after=after)
+        else:
+            end = fixed
+    people = bool(params.get("characters")) or bool(before)
     prompt = motion_prompt(str(params.get("motion") or "The scene carries on naturally"), params.get("camera", ""), people)
-    clip, recipe, report = _animate(ctx, params, end, prompt)
+    clip, recipe, report = _animate(ctx, params, end, prompt, people_from=original)
     recipe["carried_on_from"] = str(prev)
+    if params.get("anchor"):
+        recipe["anchor"] = str(media.resolve_image(ctx.app, params["anchor"]))   # the next carry-on keeps the same anchor
     files = [str(clip)]
     if params.get("join", True):
         joined = media.join_clips(ctx.app, [prev, clip], clip.with_name(f"joined_{clip.stem}.mp4"), work / "join")

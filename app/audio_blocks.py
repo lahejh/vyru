@@ -139,7 +139,7 @@ def _audio_transcribe(ctx, params):
     work = ctx.app.paths.cache / "audio" / f"{int(time.time() * 1000)}"
     work.mkdir(parents=True, exist_ok=True)
     wav = work / "speech.wav"
-    media.run_ffmpeg(ctx.app, ["-i", str(src), "-vn", "-ac", "1", "-ar", "16000", str(wav)])
+    media.run_ffmpeg(ctx.app, ["-i", str(src), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)])
     res = run_worker(ctx, {"task": "transcribe", "audio": str(wav), "language": params.get("language", ""),
                            "model_dir": str(ctx.app.paths.models / "speech" / "whisper-large-v3-turbo")})
     segments = res["segments"]

@@ -139,7 +139,8 @@ def _design_edit(ctx, params):
         instruction = str(params.get("change") or "").strip()
         if not instruction:
             raise PlainError("Say what to change.", "no_change")
-        edit = params.get("edit") or _gemma(ctx).json(d3.edit_messages(spec, instruction), d3.EDIT_SCHEMA, temperature=0.2)
+        edit = (params.get("edit") or d3.quick_edit(spec, instruction)
+                or _gemma(ctx).json(d3.edit_messages(spec, instruction), d3.EDIT_SCHEMA, temperature=0.2))
         new, what = d3.apply_edit(spec, edit)
         history.append(spec)
     before = (item["files"].get("image") or [None])[0]

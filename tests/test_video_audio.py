@@ -73,13 +73,43 @@ class VideoTests(Base):
         self.assertIn("kite flutters", graph["10"]["inputs"]["prompt"])
         self.assertEqual(len(self.comfy.uploads), 1)   # the still, uploaded as the first frame
 
+    def kinds(self):
+        return [next(n["class_type"] for n in g.values() if n["class_type"] in ("TextEncodeMOSSImageEdit", "MiniMaxH3ImageToVideo"))
+                for g in self.comfy.prompts.values()]
+
+    def test_carry_on_without_people_is_not_reanchored(self):
+        """A reference with nobody in it has no faces to bring back: no re-anchor, so no invented person"""
+        from unittest import mock
+        prev = self.root / "prev.mp4"
+        prev.write_bytes(sample_video())
+        with mock.patch("app.video_blocks._people_in", return_value=0):
+            res = self.run_job("video.extend", {"video": str(prev), "motion": "the made-up kite lifts away",
+                                                "anchor": self.still("original.png"), "checks": []}, "heavy")
+        self.assertEqual(self.kinds(), ["MiniMaxH3ImageToVideo"])
+        self.assertIn("No people appear", list(self.comfy.prompts.values())[-1]["10"]["inputs"]["prompt"])
+        self.assertEqual(len(res["files"]), 2)
+
+    def test_reanchor_that_adds_someone_is_thrown_away(self):
+        """If re-anchoring puts an extra person in the frame, the original last frame is used instead"""
+        from unittest import mock
+        prev = self.root / "prev.mp4"
+        prev.write_bytes(sample_video())
+        with mock.patch("app.video_blocks._people_in", side_effect=[1, 1, 2]):
+            self.run_job("video.extend", {"video": str(prev), "motion": "the made-up pair walks on",
+                                          "anchor": self.still("original.png"), "checks": []}, "heavy")
+        self.assertEqual(self.kinds(), ["TextEncodeMOSSImageEdit", "MiniMaxH3ImageToVideo"])
+        logged = "".join(f.read_text() for f in self.app.paths.logs.glob("vyru-*.log"))
+        self.assertIn("reanchor_skipped", logged)
+
     def test_carry_on_reanchors_the_last_frame(self):
         """Carrying on: the last frame is brought back to the original first, then animated, then joined"""
+        from unittest import mock
         prev = self.root / "prev.mp4"
         prev.write_bytes(sample_video())
         anchor = self.still("original.png")
-        res = self.run_job("video.extend", {"video": str(prev), "motion": "the made-up kite dives", "anchor": anchor,
-                                            "checks": []}, "heavy")
+        with mock.patch("app.video_blocks._people_in", return_value=1):
+            res = self.run_job("video.extend", {"video": str(prev), "motion": "the made-up kite dives", "anchor": anchor,
+                                                "checks": []}, "heavy")
         kinds = [next(n["class_type"] for n in g.values() if n["class_type"] in ("TextEncodeMOSSImageEdit", "MiniMaxH3ImageToVideo"))
                  for g in self.comfy.prompts.values()]
         self.assertEqual(kinds, ["TextEncodeMOSSImageEdit", "MiniMaxH3ImageToVideo"])   # re-anchor, then animate

@@ -105,6 +105,37 @@ class ServerTests(AppTestCase):
         self.assertIn(b'"test"', buf)
         c.close()
 
+    def test_video_item_actions(self):
+        """A clip in the library can be carried on (same anchor), smoothed, made again and put on a timeline"""
+        from app.standins import sample_video
+        from PIL import Image
+        still = self.root / "made_up_still.png"
+        Image.new("RGB", (64, 48), (40, 90, 160)).save(still)
+        clip = self.root / "made_up.mp4"
+        clip.write_bytes(sample_video())
+        vid = self.app.library.add("result", "Made-up clip", files={"video": [str(clip)], "image": [str(still)]},
+                                   recipe={"workflow": "minimax_i2v", "first_frame": str(still),
+                                           "asked": {"image": str(still), "motion": "made-up kite"}})
+        pic = self.app.library.add("result", "Made-up still", files={"image": [str(still)]})
+        blocks = []
+        for path, body in ((f"/api/library/{vid}/carry_on", {"motion": "the made-up kite lifts away"}),
+                           (f"/api/library/{vid}/smooth", {}), (f"/api/library/{vid}/again", {}),
+                           (f"/api/library/{pic}/animate", {"motion": "made-up lanterns sway"})):
+            code, _, raw = self.req("POST", path, body)
+            res = json.loads(raw)
+            self.assertEqual(code, 200, res)
+            steps = self.app.jobs.get(res["job"])["steps"]
+            blocks.append(steps[0]["block"])
+            if path.endswith("carry_on"):
+                self.assertEqual(steps[0]["params"]["anchor"], str(still))
+        self.assertEqual(blocks, ["video.extend", "video.smooth", "video.animate", "video.animate"])
+        self.assertEqual(self.req("POST", f"/api/library/{vid}/variations", {})[0], 409)
+        self.assertEqual(self.req("POST", f"/api/library/{pic}/smooth", {})[0], 409)
+        t = json.loads(self.req("POST", "/api/timelines", {"name": "Made-up", "shape": "landscape"})[2])
+        code = self.req("POST", f"/api/timelines/{t['id']}/add", {"item": vid})[0]
+        self.assertEqual(code, 200)
+        self.assertEqual(self.req("GET", f"/api/library/{vid}/file/video/0", headers={"Range": "bytes=0-99"})[0], 206)
+
 
 class PrivacyTests(unittest.TestCase):
     def test_logs_never_hold_story_text(self):

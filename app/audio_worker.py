@@ -93,13 +93,26 @@ def voice(job: dict) -> dict:
     return {"ok": True, "file": job["out"], "seconds": round(audio.shape[1] / model.sr, 2), "device": device}
 
 
+def read_wav16k(path: str):
+    """The 16 kHz mono wav Vyru made with ffmpeg, as the float array faster-whisper takes. Reading it here
+    keeps faster-whisper away from its own PyAV decoding, which breaks with newer PyAV versions."""
+    import wave
+
+    import numpy as np
+    with wave.open(path, "rb") as w:
+        if w.getsampwidth() != 2 or w.getnchannels() != 1 or w.getframerate() != 16000:
+            raise ValueError("expected 16 kHz mono 16-bit audio")
+        data = w.readframes(w.getnframes())
+    return np.frombuffer(data, dtype="<i2").astype(np.float32) / 32768.0
+
+
 def transcribe(job: dict) -> dict:
     from faster_whisper import WhisperModel
     try:
         model = WhisperModel(job["model_dir"], device="cuda", compute_type="float16")
     except Exception:  # noqa: BLE001 — no CUDA: the processor works too, slower
         model = WhisperModel(job["model_dir"], device="cpu", compute_type="int8")
-    segs, info = model.transcribe(job["audio"], vad_filter=True, language=job.get("language") or None)
+    segs, info = model.transcribe(read_wav16k(job["audio"]), vad_filter=True, language=job.get("language") or None)
     out = [{"start": round(s.start, 3), "end": round(s.end, 3), "text": s.text.strip()} for s in segs]
     return {"ok": True, "segments": out, "language": info.language}
 
