@@ -21,10 +21,10 @@
 | Print PDF | Export | light | no | planned | Comic pages as a print PDF. |
 | Webtoon slices | Export | light | no | built | Stacks finished panels into one long strip (800 px wide, 1.0's gaps) and cuts it into 800×1280 slices. |
 | Gemma guide | Guide | light | gemma | planned | Turns your words into a plan for a template and asks about the gaps. |
-| Draw | Image | standard | comfyui | built | Text to image in a style, with Manhwa Studio 1.0's proven prompt lines; every picture keeps its recipe. |
-| Run a ComfyUI workflow | Image | standard | comfyui | built | Runs a saved ComfyUI workflow (API format) with the prompt, seed, size and images filled in. |
+| Draw | Image | standard | comfyui | built | Text to image in a style, with Manhwa Studio 1.0's proven prompt lines; every picture keeps its recipe, is checked (blur, stray text, people count, prompt match, character match) and is redrawn if it fails. |
+| Run a ComfyUI workflow | Image | standard | comfyui | built | Runs a saved ComfyUI workflow (API format) with the prompt, seed, size and images filled in. Pictures it makes are checked and redrawn like Draw's. |
 | Material from a photo | Materials | standard | no | planned | Straightens, de-shadows and tiles a photo, works out surface maps, asks real size. |
-| Quality check | Quality | light | checks | planned | Character match, prompt match, stray text, people count and blur, then Gemma. |
+| Quality check | Quality | light | no | built | Checks pictures made earlier (or given): blur, stray text, people and object count, prompt match and character match. Pictures that fail go to the review tray; nothing is redrawn here. |
 | Timeline render | Timeline | heavy | no | planned | Final render of the timeline with ffmpeg. |
 | Animate | Video | heavy | comfyui | planned | Image to video, camera moves, first and last frame. |
 | Carry on a video | Video | heavy | comfyui | planned | New shots start from a video's end and match its faces and style. |

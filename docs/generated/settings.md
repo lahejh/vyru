@@ -22,6 +22,7 @@
 | stall_seconds | 300 | A step that shows no progress for this long counts as stuck. |
 | question_level | normal | How many questions Gemma asks before starting. |
 | max_redraws | 3 | Automatic redraws of a picture that fails the checks, before it waits for you. |
+| check_device | cpu | Where the quality checks' measuring models run: the processor keeps the card free for ComfyUI between redraws; the card (DirectML) is faster but shares memory with ComfyUI. |
 | low_space_gb | 50 | Warn when free space on the drive drops below this (GB). |
 | budget_total_gb | 0 | Storage budget for all of Vyru in GB (0 = no limit). |
 | budget_project_gb | 0 | Storage budget per project in GB (0 = no limit). |
