@@ -4,6 +4,7 @@ and pastes it back with a soft edge, so the rest of the picture stays exactly
 as it was; an extension keeps the original pixels and only fills the new border."""
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 
@@ -21,7 +22,8 @@ def _source(ctx, params) -> Path:
 
 
 def _run_edit(ctx, params, src: Path, instruction: str, extra_images: list[str] | None = None, checks=("blur",),
-              mask: Path | None = None, reference: Path | None = None, characters: list | None = None):
+              mask: Path | None = None, reference: Path | None = None, characters: list | None = None,
+              negative: list[str] | None = None):
     """One MOSS edit of src (Picture 1) with checks and automatic redraws; returns (file, recipe, report).
     With a mask, only its white part may change (the sampler leaves the rest alone)."""
     from .checks import Request
@@ -37,8 +39,8 @@ def _run_edit(ctx, params, src: Path, instruction: str, extra_images: list[str] 
 
     def draw(fixes, seed):
         prompt = instruction + ("" if not fixes["prompt"] else " " + " ".join(fixes["prompt"]))
-        negative = ", ".join([MOSS_EDIT_NEGATIVE] + fixes["negative"])
-        got, recipe = run_comfy(ctx, graph, prompt=prompt, negative=negative, seed=seed, images=images,
+        negative_text = ", ".join([MOSS_EDIT_NEGATIVE] + list(negative or []) + fixes["negative"])
+        got, recipe = run_comfy(ctx, graph, prompt=prompt, negative=negative_text, seed=seed, images=images,
                                 poll=params.get("poll", 1.0))
         recipe.update({"workflow": "moss_edit_masked" if mask else "moss_edit", "instruction": instruction,
                        "source": str(src)})
@@ -157,19 +159,35 @@ def _likeness(ctx, params, src: Path) -> list[dict]:
     return chars or [{"name": "the person", "references": [str(src)]}]
 
 
-def _people_refs(ctx, params) -> tuple[list[str], str]:
-    """When the picture came from Vyru with library characters, their sheets come along as Picture 2 (and 3),
-    so a restyle or outfit swap keeps who they are (the first real check turned a dark-skinned woman light)."""
+SKIN = re.compile(r"\b(very dark|dark brown|dark|deep brown|brown|black|tan|tanned|olive|light brown|pale|fair|light|"
+                  r"porcelain)[- ]skin(ned)?\b", re.I)
+DARK_WORDS = ("very dark", "dark brown", "dark", "deep brown", "brown", "black")
+LIGHT_WORDS = ("pale", "fair", "light", "porcelain")
+
+
+def _people_words(ctx, params) -> tuple[str, list[str]]:
+    """When the picture came from Vyru with library characters, their own words (look, outfit, never-changing
+    traits) go into the instruction, and a skin tone they have is guarded in the negative prompt: the first
+    real checks turned a dark-skinned woman light in a restyle. Their sheets are not shown to the edit: shown
+    as extra pictures, MOSS pasted parts of the sheet into the scene."""
     from . import characters as ch
     item = ctx.app.library.get(str(params.get("image") or params.get("picture") or ""))
     asked = ((item or {}).get("recipe") or {}).get("asked") or {}
-    chars = [c for c in ch.resolve_characters(ctx.app, asked.get("characters") or params.get("characters")) if c["references"]][:2]
-    lines = []
-    for k, c in enumerate(chars, 2):
-        look = ch.appearance(c.get("card") or {})
-        lines.append(f"{c['name']}{f' ({look})' if look else ''} must keep exactly the face, skin tone, hairstyle "
-                     f"and hair colour of the character in Picture {k}.")
-    return [c["references"][0] for c in chars], " ".join(lines)
+    chars = ch.resolve_characters(ctx.app, asked.get("characters") or params.get("characters"))[:3]
+    lines, negative = [], []
+    for c in chars:
+        card = c.get("card") or {}
+        look = ch.appearance(card)
+        text = " ".join([look, str(card.get("description") or "")])
+        tone = SKIN.search(text)
+        skin = f"{tone.group(1).lower()} skin" if tone else ""
+        if look or skin:
+            lines.append(f"{c['name']} keeps their look: {look or skin}" + (f"; their skin stays {skin}" if skin and skin not in look else "") + ".")
+        if tone and tone.group(1).lower() in DARK_WORDS:
+            negative += ["pale skin", "light skin", "fair skin", "lighter skin tone"]
+        elif tone and tone.group(1).lower() in LIGHT_WORDS:
+            negative += ["dark skin", "tanned skin", "darker skin tone"]
+    return " ".join(lines), negative
 
 
 @register("edit.restyle", "Restyle", "Edit", "standard", "comfyui",
@@ -180,18 +198,18 @@ def _restyle(ctx, params):
     src = _source(ctx, params)
     style = params.get("style") or "painted"
     words = prompts.style_words(style) or style
-    refs, who = _people_refs(ctx, params)
+    who, guard = _people_words(ctx, params)
     instruction = (f"Redraw Picture 1 as {words.rstrip('.')}. Keep exactly the same people, faces, skin "
                    "tones, hair colours, clothes and their colours, poses, weather, light and layout; change only "
-                   "the drawing style." + (f" {who} The other pictures are only references for the people." if who else ""))
+                   "the drawing style." + (f" {who}" if who else ""))
     from .checks.marks import family
     item = ctx.app.library.get(str(params.get("image") or params.get("picture") or ""))
     before = (((item or {}).get("recipe") or {}).get("asked") or {}).get("style")
     # likeness can't be measured between a photo-like and a drawn picture (different measuring models)
     across = before and (family(before) == "realistic") != (family(style) == "realistic")
-    edited, recipe, report = _run_edit(ctx, {**params, "style": style}, src, instruction, extra_images=refs,
+    edited, recipe, report = _run_edit(ctx, {**params, "style": style}, src, instruction,
                                        checks=("blur",) if across else ("blur", "character_match"),
-                                       characters=_likeness(ctx, params, src))
+                                       characters=_likeness(ctx, params, src), negative=guard)
     return _finish(ctx, {**params, "style": style}, Path(edited), recipe, report, "restyle")
 
 
@@ -204,9 +222,10 @@ def _outfit_swap(ctx, params):
     if not outfit:
         raise PlainError("Say what they should wear instead.", "no_outfit")
     who = str(params.get("who") or "the person").strip()
-    refs, keep = _people_refs(ctx, params)
+    _, guard = _people_words(ctx, params)
     instruction = (f"In Picture 1, change only {who}'s clothes to {outfit.rstrip('.')}. Keep the face, skin tone, hair, "
-                   "body, pose, hands and background exactly the same." + (f" {keep}" if keep else ""))
-    edited, recipe, report = _run_edit(ctx, params, src, instruction, extra_images=refs,
-                                       checks=("blur", "character_match"), characters=_likeness(ctx, params, src))
+                   "body, pose, hands and background exactly the same. Add no other people.")
+    edited, recipe, report = _run_edit(ctx, params, src, instruction,
+                                       checks=("blur", "character_match"), characters=_likeness(ctx, params, src),
+                                       negative=guard)
     return _finish(ctx, params, Path(edited), recipe, report, "outfit_swap")

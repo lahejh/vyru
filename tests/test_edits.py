@@ -63,7 +63,7 @@ class EditTests(AppTestCase):
         self.assertIn("left and right edges", enc["inputs"]["prompt"])
 
     def test_restyle_keeps_library_characters(self):
-        """A picture drawn with a library character is restyled with that character's sheet as a reference"""
+        """A picture drawn with a library character is restyled with that character's own words and skin tone kept"""
         src = picture(self.root / "made_up.png")
         sheet = picture(self.root / "made_up_sheet.png")
         cid = self.app.library.add("character", "Made-up Rhea", files={"sheet": [str(sheet)]},
@@ -71,10 +71,11 @@ class EditTests(AppTestCase):
         iid = self.app.library.add("result", "made-up scene", files={"image": [str(src)]},
                                    recipe={"asked": {"characters": [cid]}})
         self.run_job("edit.restyle", {"image": iid, "style": "anime", "checks": []})
-        enc = next(n for n in list(self.comfy.prompts.values())[-1].values() if n["class_type"] == "TextEncodeMOSSImageEdit")
-        self.assertIn("Picture 2", enc["inputs"]["prompt"])
-        self.assertIn("dark brown skin", enc["inputs"]["prompt"])
-        self.assertIn("images.image_1", enc["inputs"])
+        graph = list(self.comfy.prompts.values())[-1]
+        enc = [n for n in graph.values() if n["class_type"] == "TextEncodeMOSSImageEdit"]
+        self.assertIn("dark brown skin", enc[0]["inputs"]["prompt"])
+        self.assertNotIn("images.image_1", enc[0]["inputs"])           # sheets aren't pasted into the scene
+        self.assertIn("pale skin", enc[1]["inputs"]["prompt"])          # the skin tone is guarded
 
     def test_restyle_and_outfit_swap_instructions(self):
         """Restyle names the style's words; outfit swap keeps face, hair and background"""
