@@ -51,6 +51,13 @@ def explain(error: BaseException) -> Problem:
                        retry_lighter=True)
     if isinstance(error, ServiceError):
         return Problem("service_error", f"{error.service} reported an error while working on this step.")
+    if type(error).__name__ == "MissingNodes":
+        return Problem("missing_nodes", "ComfyUI is missing a node this step needs (" + ", ".join(error.nodes[:3])
+                       + "). Updating ComfyUI usually adds it; System → Models can do that after your approval.",
+                       "open_models")
+    if type(error).__name__ == "MissingModels":
+        return Problem("missing_model", "A model this step needs isn't installed (" + ", ".join(error.files[:3])
+                       + "). System → Models can fetch it after your approval.", "open_models")
     if isinstance(error, FileNotFoundError):
         return Problem("missing_file", "A file this step needs isn't installed yet, such as a workflow or a model. "
                        "System → Models can fetch it after your approval.", "open_models")

@@ -1,0 +1,56 @@
+"""Prompt words. The fixed lines are the ones that worked in Manhwa Studio 1.0
+(no stray text, one full-bleed picture, no duplicated people); style words are
+starting points that a style kit replaces."""
+from __future__ import annotations
+
+NO_TEXT = ("No text, no letters, no speech bubbles, no captions, no sound effects, no lettering strokes, "
+           "no signature, no watermark.")
+FRAME = "Full-bleed illustration filling the whole frame, no blank areas, no borders, no panels, no split screen."
+EXTRA_NEGATIVE = ("comic page layout, multiple panels, panel grid, split screen, collage, inset panels, "
+                  "duplicated person, clone")
+YOUNG_NEGATIVE = "teenager, child, baby face"
+PEOPLE_NEGATIVE = "people, person, man, woman, human figure, character, crowd"
+
+STYLE_WORDS = {
+    "manhwa": "Korean webtoon (manhwa) style, clean confident line art, soft cel shading, rich saturated colour",
+    "anime": "Anime style, crisp line art, cel shading, expressive eyes, clean colour blocks",
+    "realistic": "Photorealistic, natural light, true-to-life skin and materials, shallow depth of field",
+    "cartoon": "Cartoon style, bold simple shapes, thick outlines, flat bright colours",
+    "painted": "Painterly illustration, visible brush strokes, soft edges, warm layered colour",
+}
+
+
+def style_words(style: str | None) -> str:
+    if not style:
+        return ""
+    return STYLE_WORDS.get(style, style)
+
+
+def scene_prompt(subject: str, style: str | None = None, people: int | None = None, adults: bool = False) -> str:
+    parts = [subject.strip().rstrip(".") + "."]
+    if people == 1:
+        parts.append("Only one person in the picture, no duplicates" + (", clearly a grown adult." if adults else "."))
+    elif people and people > 1:
+        parts.append(f"Exactly {'two' if people == 2 else people} people in the picture, each appearing only once"
+                     + (", clearly grown adults, not teenagers." if adults else "."))
+    sw = style_words(style)
+    if sw:
+        parts.append(sw.rstrip(".") + ".")
+    parts += [FRAME, NO_TEXT]
+    return " ".join(parts)
+
+
+def sheet_prompt(appearance: str, style: str | None = None) -> str:
+    return (f"Character model sheet of one person: {appearance.strip().rstrip('.')}. Full body front view, side view and "
+            "three-quarter view in a row, neutral standing pose, plus one face close-up, identical design in every view, "
+            f"plain white background. {style_words(style).rstrip('.')}. Even flat light. No labels. {NO_TEXT}")
+
+
+def negative(base: str = "", people: int | None = None, adults: bool = False) -> str:
+    neg = [base.strip().rstrip(",")] if base.strip() else []
+    neg.append(EXTRA_NEGATIVE)
+    if people == 0:
+        neg.append(PEOPLE_NEGATIVE)
+    elif adults:
+        neg.append(YOUNG_NEGATIVE)
+    return ", ".join(neg)

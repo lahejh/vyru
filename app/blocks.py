@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import random
 import time
+from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -71,33 +72,28 @@ def _gemma_text(ctx, params):
     return {"text": text}
 
 
-@register("comfy.workflow", "Run a ComfyUI workflow", "Image", "standard", "comfyui",
-          "Runs a saved ComfyUI workflow (API format) with the prompt, seed, size and images filled in.",
-          accepts=("text", "image"), produces=("image", "video", "audio"))
-def _comfy_workflow(ctx, params):
+def run_comfy(ctx, graph: dict, *, prompt=None, negative=None, seed=None, width=None, height=None,
+              images=None, need_mb: int = 0, timeout: float = 3600, poll: float = 1.0) -> tuple[list[str], dict]:
+    """Shared by every ComfyUI block: check nodes and models, take the card, queue, wait (games
+    interrupt and the piece is redone after), save the results, delete ComfyUI's own copies."""
     from .clients.comfy import fill_workflow, read_workflow
-    graph = params.get("graph")
-    if graph is None:
-        path = ctx.app.paths.workflows / f"{params['workflow']}.json"
-        graph = json.loads(path.read_text(encoding="utf-8"))
-    info = read_workflow(graph)
-    seed = params.get("seed")
-    if seed is None:
-        seed = random.randint(1, 2**48)
-    w, h = params.get("width"), params.get("height")
-    if not (w and h) and params.get("shape") in SHAPES:
-        w, h = SHAPES[params["shape"]]
-    if ctx.lighter and w and h:  # retry after out-of-memory: smaller, then upscale later
-        w, h = int(w * 0.75) // 8 * 8, int(h * 0.75) // 8 * 8
-    filled = fill_workflow(graph, info, prompt=params.get("prompt"), negative=params.get("negative"),
-                           seed=seed, width=w, height=h, images=params.get("images"))
-    ctx.acquire_gpu("comfyui", need_mb=params.get("need_mb", 0))
-    comfy = ctx.app.comfy
-    prompt_id = comfy.queue(filled)
     from .engine.jobs import InterruptForPause, JobStopped
+    from .modelcheck import check_graph
+    info = read_workflow(graph)
+    if seed is None and info.seeds:
+        seed = random.randint(1, 2**48)
+    if ctx.lighter and width and height:  # retry after out-of-memory: smaller, upscale later
+        width, height = int(width * 0.75) // 8 * 8, int(height * 0.75) // 8 * 8
+    comfy = ctx.app.comfy
+    uploaded = [comfy.upload_image(Path(p).read_bytes(), f"vyru_{Path(p).name}") for p in (images or [])]
+    filled = fill_workflow(graph, info, prompt=prompt, negative=negative, seed=seed, width=width, height=height,
+                           images=uploaded or None)
+    check_graph(filled, ctx.app.comfy_nodes(), ctx.app.model_index)
+    ctx.acquire_gpu("comfyui", need_mb=need_mb)
+    prompt_id = comfy.queue(filled)
     try:
-        history = comfy.wait(prompt_id, timeout=params.get("timeout", 3600), poll=params.get("poll", 1.0),
-                             on_progress=lambda running: ctx.progress(None), safe_point=ctx.poll_point)
+        history = comfy.wait(prompt_id, timeout=timeout, poll=poll, on_progress=lambda running: ctx.progress(None),
+                             safe_point=ctx.poll_point)
     except (InterruptForPause, JobStopped):
         comfy.interrupt()  # frees the card now; this piece is redone after the pause
         raise
@@ -106,9 +102,91 @@ def _comfy_workflow(ctx, params):
         data = comfy.view(f["filename"], f.get("subfolder", ""), f.get("type", "output"))
         saved.append(str(ctx.save_output(f["filename"], data)))
         ctx.app.delete_comfy_copy(f)
+    return saved, {"seed": seed, "width": width, "height": height, "models": info.models}
+
+
+def load_workflow(ctx, name: str) -> dict:
+    return json.loads((ctx.app.paths.workflows / f"{name}.json").read_text(encoding="utf-8"))
+
+
+@register("comfy.workflow", "Run a ComfyUI workflow", "Image", "standard", "comfyui",
+          "Runs a saved ComfyUI workflow (API format) with the prompt, seed, size and images filled in.",
+          accepts=("text", "image"), produces=("image", "video", "audio"))
+def _comfy_workflow(ctx, params):
+    graph = params.get("graph") or load_workflow(ctx, params["workflow"])
+    w, h = params.get("width"), params.get("height")
+    if not (w and h) and params.get("shape") in SHAPES:
+        w, h = SHAPES[params["shape"]]
+    files, recipe = run_comfy(ctx, graph, prompt=params.get("prompt"), negative=params.get("negative"),
+                              seed=params.get("seed"), width=w, height=h, images=params.get("images"),
+                              need_mb=params.get("need_mb", 0), timeout=params.get("timeout", 3600),
+                              poll=params.get("poll", 1.0))
     ctx.progress(1.0)
-    return {"files": saved, "recipe": {"seed": seed, "width": w, "height": h,
-                                       "workflow": params.get("workflow", "inline"), "models": info.models}}
+    return {"files": files, "recipe": {**recipe, "workflow": params.get("workflow", "inline")}}
+
+
+@register("image.draw", "Draw", "Image", "standard", "comfyui",
+          "Text to image in a style, with Manhwa Studio 1.0's proven prompt lines; every picture keeps its recipe.",
+          accepts=("text", "item"), produces=("image",))
+def _image_draw(ctx, params):
+    from . import prompts
+    workflow = params.get("workflow") or "moss_txt2img"
+    graph = load_workflow(ctx, workflow)
+    w, h = params.get("width"), params.get("height")
+    if not (w and h):
+        w, h = SHAPES.get(params.get("shape") or ("portrait" if params.get("kind") == "sheet" else "square"))
+    subject = params.get("prompt") or params.get("scene") or ""
+    style = params.get("style")
+    people, adults = params.get("people"), bool(params.get("adults"))
+    text = (prompts.sheet_prompt(subject, style) if params.get("kind") == "sheet"
+            else prompts.scene_prompt(subject, style, people, adults))
+    neg = prompts.negative(params.get("negative", ""), people, adults)
+    count = max(1, min(int(params.get("count", 1)), 8))
+    files, items = [], []
+    for i in range(count):
+        ctx.safe_point()
+        got, recipe = run_comfy(ctx, graph, prompt=text, negative=neg, seed=params.get("seed") if count == 1 else None,
+                                width=w, height=h, poll=params.get("poll", 1.0))
+        recipe.update({"prompt": text, "negative": neg, "workflow": workflow, "style": style})
+        for f in got:
+            items.append(ctx.app.library.add("result", Path(f).stem, recipe=recipe, files={"image": [f]},
+                                             tags=[t for t in ("made", style) if t]))
+        files += got
+        ctx.progress((i + 1) / count)
+    return {"files": files, "items": items}
+
+
+def _edit_images(ctx, params, workflow: str, model_key: str | None = None, model: str | None = None):
+    graph = load_workflow(ctx, workflow)
+    if model_key and model:
+        for node in graph.values():
+            if model_key in node.get("inputs", {}):
+                node["inputs"][model_key] = model
+    sources = params.get("images") or ctx.earlier_files()
+    if not sources:
+        raise ValueError("There's no picture to work on yet.")
+    files = []
+    for i, src in enumerate(sources):
+        ctx.safe_point()
+        got, _ = run_comfy(ctx, graph, images=[src], poll=params.get("poll", 1.0))
+        files += got
+        ctx.progress((i + 1) / len(sources))
+    return {"files": files, "sources": sources}
+
+
+@register("edit.upscale", "Upscale", "Edit", "standard", "comfyui",
+          "Upscales pictures 4× (anime model for drawn styles, general model for realistic).",
+          accepts=("image",), produces=("image",))
+def _edit_upscale(ctx, params):
+    drawn = params.get("style") not in ("realistic",)
+    model = params.get("model") or ("RealESRGAN_x4plus_anime_6B.pth" if drawn else "RealESRGAN_x4plus.pth")
+    return _edit_images(ctx, params, "upscale", "model_name", model)
+
+
+@register("edit.remove_background", "Remove background", "Edit", "standard", "comfyui",
+          "Cuts the subject out with BiRefNet; the result keeps transparency.", accepts=("image",), produces=("image",))
+def _edit_remove_background(ctx, params):
+    return _edit_images(ctx, params, "remove_background")
 
 
 @register("test.wait", "Test step", "System", "light", None,
@@ -147,12 +225,8 @@ planned("writing.import_novel", "Import a novel", "Writing", "light", None,
         "Splits a Word, text or PDF novel into chapters.", ("file",), ("text",))
 planned("writing.storyboard", "Storyboard", "Writing", "light", "gemma",
         "Breaks a script or idea into shots with size, angle and characters.", ("text",), ("shots",))
-planned("image.draw", "Draw", "Image", "standard", "comfyui",
-        "Text to image with character references, poses, depth and a box per character.", ("text", "item"), ("image",))
 planned("edit.fix_spot", "Fix a spot", "Edit", "standard", "comfyui", "Redraws one marked area.", ("image",), ("image",))
 planned("edit.extend", "Extend", "Edit", "standard", "comfyui", "Extends the canvas outward.", ("image",), ("image",))
-planned("edit.upscale", "Upscale", "Edit", "standard", "comfyui", "Upscales for print or video.", ("image", "video"), ("image", "video"))
-planned("edit.remove_background", "Remove background", "Edit", "standard", "comfyui", "Cuts the subject out.", ("image",), ("image",))
 planned("edit.restyle", "Restyle", "Edit", "standard", "comfyui", "Redraws a picture in another style.", ("image",), ("image",))
 planned("edit.outfit_swap", "Swap outfit", "Edit", "standard", "comfyui", "Changes clothes, keeps the person.", ("image",), ("image",))
 planned("video.animate", "Animate", "Video", "heavy", "comfyui",

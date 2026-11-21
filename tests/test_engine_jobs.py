@@ -90,7 +90,7 @@ class QueueTests(AppTestCase):
 
     def test_failure_is_explained_in_plain_words(self):
         """A failing step stops cleanly with a plain message and no technical text"""
-        jid = self.app.jobs.create("made-up job", steps("image.draw"), "standard")
+        jid = self.app.jobs.create("made-up job", steps("edit.fix_spot"), "standard")
         self.app.runner.run_next()
         job = self.app.jobs.get(jid)
         self.assertEqual(job["state"], "failed")

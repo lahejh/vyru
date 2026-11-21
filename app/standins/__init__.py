@@ -176,7 +176,8 @@ class FakeComfy(_Server):
         self.node_types = node_types or ["KSampler", "CLIPTextEncode", "EmptyLatentImage", "SaveImage", "PreviewImage",
                                          "LoadImage", "CheckpointLoaderSimple", "VAEDecode", "UNETLoader", "CLIPLoader",
                                          "VAELoader", "EmptyFlux2LatentImage", "SkipLayerGuidanceDiTSimple",
-                                         "ComfySwitchNode"]
+                                         "ComfySwitchNode", "UpscaleModelLoader", "ImageUpscaleWithModel",
+                                         "LoadBackgroundRemovalModel", "RemoveBackground"]
         super().__init__(_ComfyHandler)
 
     def _run(self, pid: str, graph: dict):

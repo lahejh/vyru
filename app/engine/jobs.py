@@ -120,6 +120,11 @@ class StepContext:
         heat waits for the current piece to finish (no work wasted)."""
         self.runner.poll_point(self.job["id"], self.key)
 
+    def earlier_files(self) -> list[str]:
+        """Files made by the steps before this one, so blocks chain (draw → upscale → cut out)."""
+        job = self.runner.store.get(self.job["id"])
+        return [f for s in job["steps"][:self.idx] for f in ((s.get("result") or {}).get("files") or [])]
+
     def acquire_gpu(self, holder: str, need_mb: int = 0) -> None:
         self.runner.gpu.acquire(holder, need_mb)
 

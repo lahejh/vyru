@@ -53,6 +53,9 @@ class VyruApp:
         self.docs = docsgen.DocsIndex(self.paths.docs)
         self._guide_model: str | None = None
         self._comfy_folders: dict | None = None
+        self._comfy_nodes: set[str] | None = None
+        from .modelcheck import ModelIndex
+        self.model_index = ModelIndex(s.get("comfy_models_dir") or None)
         self.guide = Guide(self.ollama, self.guide_model, self.templates, self.actions, self.docs, self.log, s)
         self.runner = Runner(self, self.jobs, self.blocks, self.gpu, self.monitor, self.thermal, self.games, s,
                              self.log, self.events, clock=clock, poll=runner_poll)
@@ -95,6 +98,15 @@ class VyruApp:
             pass
         return False
 
+    def comfy_nodes(self) -> set[str] | None:
+        """ComfyUI's node list, read once per session (None if ComfyUI isn't answering yet)."""
+        if self._comfy_nodes is None:
+            try:
+                self._comfy_nodes = self.comfy.node_types()
+            except (ServiceDown, ServiceError):
+                return None
+        return self._comfy_nodes
+
     def create_project(self, name: str) -> str:
         pid = secrets.token_hex(6)
         folder = secrets.token_hex(8)  # random folder names: nothing about the story shows on disk
@@ -108,6 +120,9 @@ class VyruApp:
         self.thermal.configure(s.get("temp_pause_c"), s.get("temp_resume_c"), s.get("temp_sustain_s"))
         self.games.extra = {g.lower() for g in s.get("game_list")}
         self.runner.watchdog.stall_seconds = s.get("stall_seconds")
+        from .modelcheck import ModelIndex
+        self.model_index = ModelIndex(s.get("comfy_models_dir") or None)
+        self._comfy_nodes = None
 
     def services(self) -> dict:
         def up(client):

@@ -9,11 +9,11 @@ A part is signed off only when its automatic tests and its real check both pass.
 | Interface shell: rail, top bar, Home, Queue, Templates, Library, System, Help | pass | waiting for PC one | no |
 | Gemma guide: needs lists, ask instead of guess, Gemma's guess, You choose, fixed actions | pass | waiting for PC one (real Gemma, local models compared) | no |
 | Library and characters | core passes; sheets and LoRA flow not built | — | no |
-| Image, edit and templates | ComfyUI workflow block passes; edits not built | — | no |
+| Image, edit and templates | draw (MOSS), upscale and background removal pass; fix a spot, extend, restyle, outfit swap not built | RealCheck.bat waiting to run | no |
 | Quality checks | not built | — | no |
 | Writing and comics | not built | — | no |
 | Video | not built | — | no |
 | Audio and timeline | not built | — | no |
 | 3D design and materials | SketchUp protocol and stand-in pass; add-on not built | — | no |
 | LoRA | AI Toolkit runner and stand-in pass; packaging not built | — | no |
-| Models, cleanup, help | generated docs pass; model checks and cleanup not built | — | no |
+| Models, cleanup, help | setup, approved downloads, node and model checks, generated docs pass; cleanup not built | Setup.bat run on PC one | no |
