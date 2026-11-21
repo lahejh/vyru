@@ -56,6 +56,25 @@ class EditTests(AppTestCase):
         self.assertEqual(out.size, (800 + 400, 600))
         self.assertEqual(out.getpixel((600, 300)), (220, 200, 40))       # original yellow block, moved by 200
         self.assertEqual(out.getpixel((10, 300)), (0, 255, 0))           # new border: filled by the edit
+        graph = list(self.comfy.prompts.values())[-1]
+        enc = next(n for n in graph.values() if n["class_type"] == "TextEncodeMOSSImageEdit")
+        self.assertEqual(enc["inputs"]["images.image_0"], ["22", 0])     # the instruction sees the original, not the blur
+        self.assertEqual(len(self.comfy.uploads), 3)                      # canvas, mask, original
+        self.assertIn("left and right edges", enc["inputs"]["prompt"])
+
+    def test_restyle_keeps_library_characters(self):
+        """A picture drawn with a library character is restyled with that character's sheet as a reference"""
+        src = picture(self.root / "made_up.png")
+        sheet = picture(self.root / "made_up_sheet.png")
+        cid = self.app.library.add("character", "Made-up Rhea", files={"sheet": [str(sheet)]},
+                                   data={"state": "ready", "card": {"name": "Made-up Rhea", "look": "dark brown skin, silver bob"}})
+        iid = self.app.library.add("result", "made-up scene", files={"image": [str(src)]},
+                                   recipe={"asked": {"characters": [cid]}})
+        self.run_job("edit.restyle", {"image": iid, "style": "anime", "checks": []})
+        enc = next(n for n in list(self.comfy.prompts.values())[-1].values() if n["class_type"] == "TextEncodeMOSSImageEdit")
+        self.assertIn("Picture 2", enc["inputs"]["prompt"])
+        self.assertIn("dark brown skin", enc["inputs"]["prompt"])
+        self.assertIn("images.image_1", enc["inputs"])
 
     def test_restyle_and_outfit_swap_instructions(self):
         """Restyle names the style's words; outfit swap keeps face, hair and background"""
@@ -66,7 +85,7 @@ class EditTests(AppTestCase):
         self.run_job("edit.outfit_swap", {"image": str(src), "outfit": "a made-up green raincoat", "checks": []})
         enc = next(n for n in list(self.comfy.prompts.values())[-1].values() if n["class_type"] == "TextEncodeMOSSImageEdit")
         self.assertIn("green raincoat", enc["inputs"]["prompt"])
-        self.assertIn("Keep the face, hair", enc["inputs"]["prompt"])
+        self.assertIn("Keep the face, skin tone, hair", enc["inputs"]["prompt"])
 
     def test_edit_works_on_a_library_picture(self):
         """A picture can be given by its library id, as the picker does"""

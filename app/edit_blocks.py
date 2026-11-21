@@ -21,13 +21,14 @@ def _source(ctx, params) -> Path:
 
 
 def _run_edit(ctx, params, src: Path, instruction: str, extra_images: list[str] | None = None, checks=("blur",),
-              mask: Path | None = None):
+              mask: Path | None = None, reference: Path | None = None):
     """One MOSS edit of src (Picture 1) with checks and automatic redraws; returns (file, recipe, report).
     With a mask, only its white part may change (the sampler leaves the rest alone)."""
     from .checks import Request
     from .checks.redraw import draw_checked
     if mask:
-        images, graph = [str(src), str(mask)], moss_edit_masked()
+        images = [str(src), str(mask)] + ([str(reference)] if reference else [])
+        graph = moss_edit_masked(separate_reference=bool(reference))
     else:
         images = [str(src)] + list(extra_images or [])
         graph = moss_edit(len(images), size_from_image=True)
@@ -129,10 +130,13 @@ def _extend(ctx, params):
               if b[2] > b[0] and b[3] > b[1]]
     mask = media.mask_picture((cw, ch_), border, work / "mask.png", grow=24)
     note = str(params.get("change") or "").strip()
-    instruction = ("Continue the scene naturally into the blurred edges of the picture: the same place, style, light "
-                   "and perspective, sharp and detailed" + (f"; {note.rstrip('.')}" if note else "")
-                   + ". Keep the middle of the picture exactly the same. No borders, no frames.")
-    edited, recipe, report = _run_edit(ctx, params, canvas, instruction, mask=mask)
+    where = " and ".join(k for k in ("left", "right", "top", "bottom") if sides[k]) or "edges"
+    instruction = (f"Picture 1 is the middle part of a wider picture. Draw the whole wider picture: the same scene "
+                   f"carries on past the {where} edge{'s' if ' and ' in where else ''} with more of the same place, in "
+                   "the same style, light and perspective, sharp and detailed everywhere"
+                   + (f"; {note.rstrip('.')}" if note else "")
+                   + ". Keep everything from Picture 1 exactly as it is. No borders, no frames, no blur.")
+    edited, recipe, report = _run_edit(ctx, params, canvas, instruction, mask=mask, reference=src)
     with Image.open(edited) as e, Image.open(src) as o:   # the original keeps its exact pixels
         e = e.convert("RGB").resize((w + sides["left"] + sides["right"], h + sides["top"] + sides["bottom"]))
         e.paste(o.convert("RGB"), (sides["left"], sides["top"]))
@@ -140,6 +144,21 @@ def _extend(ctx, params):
         e.save(out)
     recipe["sides"] = sides
     return _finish(ctx, params, out, recipe, report, "extend")
+
+
+def _people_refs(ctx, params) -> tuple[list[str], str]:
+    """When the picture came from Vyru with library characters, their sheets come along as Picture 2 (and 3),
+    so a restyle or outfit swap keeps who they are (the first real check turned a dark-skinned woman light)."""
+    from . import characters as ch
+    item = ctx.app.library.get(str(params.get("image") or params.get("picture") or ""))
+    asked = ((item or {}).get("recipe") or {}).get("asked") or {}
+    chars = [c for c in ch.resolve_characters(ctx.app, asked.get("characters") or params.get("characters")) if c["references"]][:2]
+    lines = []
+    for k, c in enumerate(chars, 2):
+        look = ch.appearance(c.get("card") or {})
+        lines.append(f"{c['name']}{f' ({look})' if look else ''} must keep exactly the face, skin tone, hairstyle "
+                     f"and hair colour of the character in Picture {k}.")
+    return [c["references"][0] for c in chars], " ".join(lines)
 
 
 @register("edit.restyle", "Restyle", "Edit", "standard", "comfyui",
@@ -150,10 +169,11 @@ def _restyle(ctx, params):
     src = _source(ctx, params)
     style = params.get("style") or "painted"
     words = prompts.style_words(style) or style
-    instruction = (f"Redraw this whole picture as {words.rstrip('.')}. Keep exactly the same people, faces, skin "
+    refs, who = _people_refs(ctx, params)
+    instruction = (f"Redraw Picture 1 as {words.rstrip('.')}. Keep exactly the same people, faces, skin "
                    "tones, hair colours, clothes and their colours, poses, weather, light and layout; change only "
-                   "the drawing style.")
-    edited, recipe, report = _run_edit(ctx, {**params, "style": style}, src, instruction)
+                   "the drawing style." + (f" {who} The other pictures are only references for the people." if who else ""))
+    edited, recipe, report = _run_edit(ctx, {**params, "style": style}, src, instruction, extra_images=refs)
     return _finish(ctx, {**params, "style": style}, Path(edited), recipe, report, "restyle")
 
 
@@ -166,7 +186,8 @@ def _outfit_swap(ctx, params):
     if not outfit:
         raise PlainError("Say what they should wear instead.", "no_outfit")
     who = str(params.get("who") or "the person").strip()
-    instruction = (f"Change only {who}'s clothes to {outfit.rstrip('.')}. Keep the face, hair, body, pose, "
-                   "hands and background exactly the same.")
-    edited, recipe, report = _run_edit(ctx, params, src, instruction)
+    refs, keep = _people_refs(ctx, params)
+    instruction = (f"In Picture 1, change only {who}'s clothes to {outfit.rstrip('.')}. Keep the face, skin tone, hair, "
+                   "body, pose, hands and background exactly the same." + (f" {keep}" if keep else ""))
+    edited, recipe, report = _run_edit(ctx, params, src, instruction, extra_images=refs)
     return _finish(ctx, params, Path(edited), recipe, report, "outfit_swap")
