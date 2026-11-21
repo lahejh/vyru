@@ -707,10 +707,14 @@ GUIDE_TASKS = [
     ("write 3 chapters of my story, about 2000 to 2500 words each", "write_chapters", {"count": 3, "words": "2000-2500"}),
     ("turn chapter 2 into a webtoon in anime style", "webtoon_chapter", {"chapter": 2, "style": "anime"}),
     ("help me with a scene where two made-up rivals argue on a rooftop", "help_with_scene", {}),
+    ("make a 10 second video of a made-up paper boat drifting down a rainy street, painted style",
+     "video_from_description", {"seconds": 10, "style": "painted"}),
+    ("design a made-up side table 50 cm wide, 40 cm deep and 60 cm tall", "product_model",
+     {"width": "50 cm", "depth": "40 cm", "height": "60 cm"}),
 ]
 
 
-def compare_guides(app: VyruApp | None = None, say=print, max_models: int = 4) -> int:
+def compare_guides(app: VyruApp | None = None, say=print, max_models: int = 4, only_guide: bool = False) -> int:
     """The same made-up requests planned by each local model that fits the card: right template, the right
     values taken from the words, nothing guessed silently, how long it took. Nothing is downloaded."""
     app = app or VyruApp()
@@ -718,6 +722,8 @@ def compare_guides(app: VyruApp | None = None, say=print, max_models: int = 4) -
     out.mkdir(parents=True, exist_ok=True)
     tags = (app.ollama.get("/api/tags") or {}).get("models", [])
     models = [m for m in tags if "embed" not in m["name"].lower() and (m.get("size") or 0) < 13 * 1024 ** 3][:max_models]
+    if only_guide:   # just the guide Vyru uses, for a quick check of new templates
+        models = [m for m in tags if m["name"] == app.guide_model] or models[:1]
     lines = [f"Vyru guide-model comparison — {time.strftime('%Y-%m-%d %H:%M')} (made-up requests only)", "",
              f"Local models found: {', '.join(m['name'] for m in tags) or 'none'}", ""]
     results = []
@@ -911,7 +917,7 @@ if __name__ == "__main__":
         from .realcheck2 import ALL_PARTS, run as run_parts
         raise SystemExit(run_parts(tuple(mode.get("parts") or ALL_PARTS)))
     if mode and mode["mode"] == "guides":
-        raise SystemExit(compare_guides())
+        raise SystemExit(compare_guides(only_guide=bool(mode.get("only_guide"))))
     if mode and mode["mode"] == "serve":
         raise SystemExit(serve_for(float(mode.get("minutes", 20)), sandbox=mode.get("sandbox", True) is not False))
     if mode and mode["mode"] == "writing":
