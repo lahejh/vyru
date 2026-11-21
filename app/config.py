@@ -39,6 +39,8 @@ LABELS = {
     "low_space_gb": "Low-space warning (GB)", "budget_total_gb": "Total budget (GB)",
     "budget_project_gb": "Budget per project (GB)", "update_check": "Update check", "internet_allowed": "Internet use",
     "mode": "Mode", "theme": "Theme", "storyboard_previews": "Storyboard previews",
+    "video_redraws": "Automatic video remakes", "video_quality": "Video quality", "smoothing_model": "Smoothing model",
+    "audio_python": "Audio Python", "voice_language": "Voice language", "music_duck_db": "Music under voices (dB)",
 }
 
 
@@ -66,6 +68,13 @@ SETTINGS: list[Setting] = [
     Setting("max_redraws", 3, "Automatic redraws of a picture that fails the checks, before it waits for you.", minimum=0, maximum=10),
     Setting("check_device", "cpu", "Where the quality checks' measuring models run: the processor keeps the card free for "
             "ComfyUI between redraws; the card (DirectML) is faster but shares memory with ComfyUI.", choices=("cpu", "gpu")),
+    # video and audio
+    Setting("video_redraws", 1, "Times a clip whose faces drift from the reference is made again (video is slow on 12 GB).", minimum=0, maximum=3),
+    Setting("video_quality", "normal", "Video size: draft (fast), normal or high (slow on 12 GB).", choices=("draft", "normal", "high")),
+    Setting("smoothing_model", "", "Frame-interpolation model for smoother video (installed through Models and updates)."),
+    Setting("audio_python", "", "Python of Vyru's audio environment (python\\audio); empty means the usual place."),
+    Setting("voice_language", "en", "Language voices speak when a voice has none of its own."),
+    Setting("music_duck_db", -14, "How far music dips under voices on the timeline (dB).", minimum=-40, maximum=0),
     # storage
     Setting("low_space_gb", 50, "Warn when free space on the drive drops below this (GB).", minimum=1, maximum=2000),
     Setting("budget_total_gb", 0, "Storage budget for all of Vyru in GB (0 = no limit).", minimum=0),

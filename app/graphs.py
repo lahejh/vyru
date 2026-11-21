@@ -69,6 +69,34 @@ def moss_edit(n_images: int = 1, size_from_image: bool = True, steps: int = 30, 
     return g
 
 
+def moss_edit_masked(steps: int = 30, cfg: float = 4.0) -> dict:
+    """MOSS image edit that may only change the white part of a mask (Picture 1 = the picture, Picture 2 = the
+    mask, same size, sides a multiple of 16). Used for fixing a spot and for extending the canvas: the rest of
+    the picture can't change, and the instruction sees the whole picture."""
+    g = {
+        "20": _n("LoadImage", "Picture 1", image="vyru_picture_1.png"),
+        "21": _n("LoadImage", "Mask", image="vyru_mask.png"),
+        "1": _n("UNETLoader", unet_name=MOSS_UNET, weight_dtype="default"),
+        "2": _n("LoraLoaderModelOnly", "MOSS edit LoRA", model=["1", 0], lora_name=MOSS_EDIT_LORA, strength_model=1.0),
+        "3": _n("SkipLayerGuidanceDiTSimple", model=["2", 0], double_layers="", single_layers="22",
+                start_percent=0.0, end_percent=1.0),
+        "4": _n("CLIPLoader", clip_name=MOSS_CLIP, type="moss_image", device="default"),
+        "5": _n("VAELoader", vae_name=MOSS_VAE),
+        "6": _n("ImageToMask", image=["21", 0], channel="red"),
+        "7": _n("VAEEncode", pixels=["20", 0], vae=["5", 0]),
+        "8": _n("SetLatentNoiseMask", samples=["7", 0], mask=["6", 0]),
+        "10": _n("TextEncodeMOSSImageEdit", "Instruction", clip=["4", 0], prompt=PROMPT, edit_format="Moss-Image-Edit",
+                 image_strength=1.0, vae=["5", 0], **{"images.image_0": ["20", 0]}),
+        "11": _n("TextEncodeMOSSImageEdit", "Negative", clip=["4", 0], prompt=NEGATIVE, edit_format="Moss-Image-Edit",
+                 image_strength=1.0, vae=["5", 0], **{"images.image_0": ["20", 0]}),
+        "12": _n("KSampler", model=["3", 0], positive=["10", 0], negative=["11", 0], latent_image=["8", 0],
+                 seed=42, steps=steps, cfg=cfg, sampler_name="euler", scheduler="normal", denoise=1.0),
+        "13": _n("VAEDecode", samples=["12", 0], vae=["5", 0]),
+        "14": _n("SaveImage", images=["13", 0], filename_prefix="vyru_edit"),
+    }
+    return g
+
+
 def h3_length(seconds: float) -> int:
     """Frames for MiniMax H3: 24 a second, rounded so length % 17 == 5 (as ComfyUI's example does)."""
     n = max(5, round(float(seconds) * H3_FPS))

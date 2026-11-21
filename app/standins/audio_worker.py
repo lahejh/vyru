@@ -1,0 +1,24 @@
+"""Stand-in for Vyru's audio environment: answers like audio_worker.py without torch or models."""
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from app.standins import sample_wav  # noqa: E402
+
+
+def main(path):
+    job = json.loads(Path(path).read_text(encoding="utf-8"))
+    if job.get("text") == "FAIL":
+        result = {"ok": False, "error": "RuntimeError: made-up failure"}
+    elif job["task"] == "voice":
+        Path(job["out"]).write_bytes(sample_wav(1.0 + len(job["text"]) / 40, 24000))
+        result = {"ok": True, "file": job["out"], "seconds": 1.0, "device": "standin", "sample": job.get("sample", "")}
+    else:
+        result = {"ok": True, "language": "en", "segments": [{"start": 0.0, "end": 0.8, "text": "Made-up words."},
+                                                             {"start": 0.9, "end": 1.6, "text": "Spoken here."}]}
+    Path(job["result_file"]).write_text(json.dumps(result), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

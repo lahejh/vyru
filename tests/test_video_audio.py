@@ -1,0 +1,229 @@
+"""Video, audio, timeline and export — made-up material only, with stand-ins for ComfyUI and the audio helper."""
+import io
+import json
+import sys
+from pathlib import Path
+
+from PIL import Image
+
+from app import media
+from app.standins import sample_video, sample_wav
+from app.timeline import Timeline
+from app.video_blocks import plan_shots
+from app.graphs import h3_length, minimax_i2v
+from tests.helpers import AppTestCase
+
+
+def png_bytes(size=(832, 480), colour=(90, 140, 200)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", size, colour).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def shots_gemma(body):
+    text = json.dumps(body.get("messages") or "")
+    if "Split a video idea" in text:
+        return json.dumps({"shots": [
+            {"start": "new", "scene": "a made-up kite over a beach", "motion": "the kite climbs", "camera": "zoom_out", "seconds": 4},
+            {"start": "continue", "motion": "the kite loops once", "camera": "orbit", "seconds": 4},
+            {"start": "new", "scene": "", "motion": "a made-up dog runs after it", "seconds": 3}]})
+    return "{}"
+
+
+class Base(AppTestCase):
+    def setUp(self):
+        super().setUp()
+        self.comfy.image_bytes = png_bytes()
+        self.app.audio_command = [sys.executable, str(Path(__file__).resolve().parents[1] / "app" / "standins" / "audio_worker.py")]
+
+    def run_job(self, block, params, weight="standard"):
+        jid = self.app.jobs.create("made-up", [{"name": "s", "block": block, "params": {**params, "poll": 0.02}}], weight, start_now=True)
+        self.app.runner.run_next()
+        job = self.app.jobs.get(jid)
+        self.assertEqual(job["state"], "done", job["error_plain"])
+        return job["steps"][0]["result"]
+
+    def still(self, name="still.png") -> str:
+        p = self.root / name
+        p.write_bytes(png_bytes())
+        return str(p)
+
+
+class VideoTests(Base):
+    ollama_responder = staticmethod(shots_gemma)
+
+    def test_frames_formula_and_graph(self):
+        """Clip length follows ComfyUI's MiniMax H3 example (24 fps, length % 17 == 5); turbo uses 6 steps"""
+        self.assertEqual(h3_length(5), 124)
+        self.assertEqual(h3_length(5) % 17, 5)
+        g = minimax_i2v(5, 832, 480, turbo=True)
+        self.assertEqual(g["14"]["inputs"]["steps"], 6)
+        self.assertEqual(g["10"]["inputs"]["length"], 124)
+
+    def test_animate_a_still_keeps_a_checked_clip(self):
+        """A still becomes a clip with its own poster; the face check looks at frames over the clip"""
+        res = self.run_job("video.animate", {"image": self.still(), "motion": "a made-up kite flutters", "seconds": 5,
+                                             "checks": []}, "heavy")
+        clip = Path(res["files"][0])
+        self.assertEqual(clip.suffix, ".mp4")
+        item = self.app.library.get(res["items"][0])
+        self.assertIn("video", item["files"])
+        self.assertTrue(Path(item["files"]["image"][0]).is_file())
+        graph = list(self.comfy.prompts.values())[-1]
+        self.assertIn("kite flutters", graph["10"]["inputs"]["prompt"])
+        self.assertEqual(len(self.comfy.uploads), 1)   # the still, uploaded as the first frame
+
+    def test_carry_on_reanchors_the_last_frame(self):
+        """Carrying on: the last frame is brought back to the original first, then animated, then joined"""
+        prev = self.root / "prev.mp4"
+        prev.write_bytes(sample_video())
+        anchor = self.still("original.png")
+        res = self.run_job("video.extend", {"video": str(prev), "motion": "the made-up kite dives", "anchor": anchor,
+                                            "checks": []}, "heavy")
+        kinds = [next(n["class_type"] for n in g.values() if n["class_type"] in ("TextEncodeMOSSImageEdit", "MiniMaxH3ImageToVideo"))
+                 for g in self.comfy.prompts.values()]
+        self.assertEqual(kinds, ["TextEncodeMOSSImageEdit", "MiniMaxH3ImageToVideo"])   # re-anchor, then animate
+        joined = Path(res["files"][1])
+        self.assertAlmostEqual(media.probe(self.app, joined)["duration"], 2.0, delta=0.3)
+
+    def test_long_video_from_shots(self):
+        """Gemma's shot list: new stills are drawn, carry-ons continue, everything is joined and put on a timeline"""
+        res = self.run_job("video.long", {"description": "a made-up kite and dog on a beach", "seconds": 12,
+                                          "style": "cartoon", "checks": []}, "heavy")
+        self.assertEqual([s["start"] for s in res["shots"]], ["new", "continue", "new"])
+        self.assertTrue(res["timeline"])
+        t = Timeline.load(self.app, res["timeline"])
+        self.assertEqual(len(t.track("video")["clips"]), 3)
+        self.assertTrue(Path(res["files"][0]).is_file())
+
+    def test_shot_plan_cleaning(self):
+        """The first shot is always new, lengths are kept between 2 and 10 seconds, the total is kept"""
+        shots = plan_shots({"shots": [{"start": "continue", "motion": "x", "seconds": 30},
+                                      {"start": "new", "motion": "y", "seconds": 1}] + [{"start": "continue", "motion": "z", "seconds": 5}] * 10},
+                           total=20)
+        self.assertEqual(shots[0]["start"], "new")
+        self.assertEqual(shots[0]["seconds"], 10)
+        self.assertEqual(shots[1]["seconds"], 2)
+        self.assertLessEqual(sum(s["seconds"] for s in shots), 25)
+
+    def test_smoothing_without_a_model_says_so(self):
+        """Smoothing needs a model that isn't installed: a plain message pointing to Models and updates"""
+        prev = self.root / "prev.mp4"
+        prev.write_bytes(sample_video())
+        jid = self.app.jobs.create("made-up", [{"name": "s", "block": "video.smooth", "params": {"video": str(prev)}}], "heavy", start_now=True)
+        self.app.runner.run_next()
+        job = self.app.jobs.get(jid)
+        self.assertEqual(job["state"], "failed")
+        self.assertIn("Models and updates", job["error_plain"])
+
+
+class AudioTests(Base):
+    def test_voice_lines_each_become_a_clip(self):
+        """Each line becomes its own sound file in the library, spoken in the chosen voice"""
+        sample = self.root / "made_up_voice.wav"
+        sample.write_bytes(sample_wav(12.0, 24000))
+        vid = self.run_job("voice.from_sample", {"sample": str(sample), "name": "Made-up narrator", "language": "en"})["voice"]
+        res = self.run_job("audio.voice", {"voice": vid, "text": "Hello there.\nThis is made up."})
+        self.assertEqual(len(res["files"]), 2)
+        self.assertTrue(all(media.probe(self.app, Path(f))["audio"] for f in res["files"]))
+        self.assertEqual(self.app.library.get(res["items"][0])["recipe"]["asked"]["language"], "en")
+
+    def test_voice_failure_is_plain(self):
+        """A failure inside the audio helper comes back as a plain message"""
+        jid = self.app.jobs.create("made-up", [{"name": "s", "block": "audio.voice", "params": {"text": "FAIL"}}], "standard")
+        self.app.runner.run_next()
+        job = self.app.jobs.get(jid)
+        self.assertEqual(job["state"], "failed")
+        self.assertIn("audio helper", job["error_plain"])
+
+    def test_sound_effect_through_comfyui(self):
+        """A sound effect is drawn by Stable Audio 3 small in ComfyUI and kept as sound"""
+        res = self.run_job("audio.effects", {"description": "a made-up door creak", "seconds": 3})
+        self.assertTrue(res["files"][0].endswith(".flac"))
+        graph = list(self.comfy.prompts.values())[-1]
+        self.assertEqual(graph["5"]["inputs"]["seconds"], 3.0)
+
+    def test_subtitles_from_speech_onto_a_timeline(self):
+        """Speech becomes an .srt file and subtitles on the timeline"""
+        speech = self.root / "speech.wav"
+        speech.write_bytes(sample_wav(2.0))
+        t = Timeline.new(self.app, "made-up")
+        res = self.run_job("audio.transcribe", {"audio": str(speech), "timeline": t.data["id"]})
+        self.assertIn("Made-up words.", Path(res["files"][0]).read_text())
+        self.assertEqual(len(Timeline.load(self.app, t.data["id"]).track("subtitles")["clips"]), 2)
+
+
+class TimelineTests(Base):
+    def make(self):
+        t = Timeline.new(self.app, "made-up")
+        v = self.root / "clip.mp4"
+        v.write_bytes(sample_video())
+        a = self.root / "voice.wav"
+        a.write_bytes(sample_wav(1.0, 48000, 300))
+        m = self.root / "music.wav"
+        m.write_bytes(sample_wav(3.0, 48000, 600))
+        return t, t.add_clip("video", str(v)), t.add_clip("video", self.still(), seconds=2), \
+            t.add_clip("voice", str(a), start=0.5), t.add_clip("music", str(m), start=0)
+
+    def test_edits_and_undo(self):
+        """Trim, split, move and remove; every step can be undone"""
+        t, c1, c2, *_ = self.make()
+        self.assertEqual(t.duration(), 3.0)
+        a, b = t.split(c2["id"], 2.0)
+        self.assertEqual((a["out"], b["start"], b["in"]), (1.0, 2.0, 1.0))
+        t.trim(c1["id"], out_s=0.5)
+        t.move(b["id"], 5.0)
+        self.assertEqual(t.duration(), 6.0)
+        for _ in range(3):
+            self.assertTrue(t.undo())
+        self.assertEqual(len(t.track("video")["clips"]), 2)
+        self.assertEqual(t.duration(), 3.0)
+
+    def test_wrong_track_and_tiny_clips_are_refused(self):
+        """Sound can't go on the video track; a clip can't be trimmed to nothing"""
+        from app.engine.watchdog import PlainError
+        t, c1, *_ = self.make()
+        with self.assertRaises(PlainError):
+            t.add_clip("video", str(self.root / "voice.wav"))
+        with self.assertRaises(PlainError):
+            t.trim(c1["id"], in_s=0.0, out_s=0.05)
+
+    def test_render_with_music_dipping_under_voice(self):
+        """The render has sound and picture for the whole length; music dips while the voice speaks"""
+        t, *_ = self.make()
+        t.add_text("titles", "A made-up title", 0, 1, "middle")
+        t.subtitles_from_text("Made-up words. Spoken here.", 0.5)
+        res = self.run_job("timeline.render", {"timeline": t.data["id"], "preset": "vertical"}, "heavy")
+        info = media.probe(self.app, Path(res["files"][0]))
+        self.assertEqual((info["width"], info["height"]), (1080, 1920))
+        self.assertAlmostEqual(info["duration"], 3.0, delta=0.15)
+        self.assertTrue(res["files"][1].endswith(".srt"))
+        graph = sorted(self.app.paths.data.rglob("filter.txt"))   # work files are cleaned up after the render
+        self.assertEqual(graph, [])
+
+    def test_srt_times(self):
+        """Subtitles from the script are timed by reading speed and written as .srt"""
+        t = Timeline.new(self.app, "made-up")
+        t.subtitles_from_text("One made-up line. Another one here.", 1.0)
+        srt = t.srt()
+        self.assertIn("00:00:01,000 -->", srt)
+        self.assertIn("Another one here.", srt)
+
+
+class ExportTests(Base):
+    def test_comic_page_and_pdf(self):
+        """Four panels become a print-size strip; pages become one PDF"""
+        pics = [self.still(f"p{k}.png") for k in range(4)]
+        res = self.run_job("comic.page", {"images": pics})
+        with Image.open(res["files"][0]) as page:
+            self.assertEqual(page.size, (2480, 3508))
+        res = self.run_job("export.pdf", {"images": pics[:2], "name": "made-up"})
+        self.assertTrue(Path(res["files"][0]).read_bytes().startswith(b"%PDF"))
+
+    def test_platform_preset(self):
+        """A clip fitted to vertical 1080×1920"""
+        v = self.root / "clip.mp4"
+        v.write_bytes(sample_video())
+        res = self.run_job("export.video_preset", {"video": str(v), "preset": "vertical"})
+        info = media.probe(self.app, Path(res["files"][0]))
+        self.assertEqual((info["width"], info["height"]), (1080, 1920))

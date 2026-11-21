@@ -10,7 +10,7 @@ from pathlib import Path
 from . import media
 from .blocks import _keep_result, register, run_comfy
 from .engine.watchdog import PlainError
-from .graphs import MOSS_EDIT_NEGATIVE, moss_edit
+from .graphs import MOSS_EDIT_NEGATIVE, moss_edit, moss_edit_masked
 
 KEEP = "Change only that; keep everything else in the picture exactly the same."
 
@@ -20,12 +20,17 @@ def _source(ctx, params) -> Path:
     return media.resolve_image(ctx.app, value)
 
 
-def _run_edit(ctx, params, src: Path, instruction: str, extra_images: list[str] | None = None, checks=("blur",)):
-    """One MOSS edit of src (Picture 1) with checks and automatic redraws; returns (file, recipe, report)."""
+def _run_edit(ctx, params, src: Path, instruction: str, extra_images: list[str] | None = None, checks=("blur",),
+              mask: Path | None = None):
+    """One MOSS edit of src (Picture 1) with checks and automatic redraws; returns (file, recipe, report).
+    With a mask, only its white part may change (the sampler leaves the rest alone)."""
     from .checks import Request
     from .checks.redraw import draw_checked
-    images = [str(src)] + list(extra_images or [])
-    graph = moss_edit(len(images), size_from_image=True)
+    if mask:
+        images, graph = [str(src), str(mask)], moss_edit_masked()
+    else:
+        images = [str(src)] + list(extra_images or [])
+        graph = moss_edit(len(images), size_from_image=True)
     request = Request(subject="", style=params.get("style"), checks=list(checks) if params.get("checks") != [] else [])
 
     def draw(fixes, seed):
@@ -33,7 +38,8 @@ def _run_edit(ctx, params, src: Path, instruction: str, extra_images: list[str] 
         negative = ", ".join([MOSS_EDIT_NEGATIVE] + fixes["negative"])
         got, recipe = run_comfy(ctx, graph, prompt=prompt, negative=negative, seed=seed, images=images,
                                 poll=params.get("poll", 1.0))
-        recipe.update({"workflow": "moss_edit", "instruction": instruction, "source": str(src)})
+        recipe.update({"workflow": "moss_edit_masked" if mask else "moss_edit", "instruction": instruction,
+                       "source": str(src)})
         return got, recipe
     try:
         if request.checks:
@@ -72,7 +78,14 @@ def _fix_spot(ctx, params):
     box = params.get("box")
     if box:
         info = media.crop_area(src, box, work / "area.png")
-        edited, recipe, report = _run_edit(ctx, params, work / "area.png", f"{change.rstrip('.')}. {KEEP}")
+        area, (aw, ah) = media.to_multiple(work / "area.png", work / "area16.png", 1.0)
+        cx0, cy0, cx1, cy1 = info["crop"]
+        sx, sy = aw / (cx1 - cx0), ah / (cy1 - cy0)
+        bx0, by0, bx1, by1 = info["box"]
+        mask = media.mask_picture((aw, ah), [(int((bx0 - cx0) * sx), int((by0 - cy0) * sy), int((bx1 - cx0) * sx),
+                                              int((by1 - cy0) * sy))], work / "mask.png", grow=16)
+        edited, recipe, report = _run_edit(ctx, params, area, f"{change.rstrip('.')}, in the middle of the picture. "
+                                                              f"{KEEP}", mask=mask)
         out = media.paste_area(src, Path(edited), info, Path(edited).with_name(f"fixed_{src.stem}.png"))
         recipe["box"] = info["box"]
     else:
@@ -107,12 +120,19 @@ def _extend(ctx, params):
         raise PlainError("Say which way to extend the picture.", "no_direction")
     work = ctx.app.paths.cache / "edits" / f"{int(time.time() * 1000)}"
     work.mkdir(parents=True, exist_ok=True)
-    padded = media.pad_canvas(src, work / "padded.png", **sides)
+    filled = media.edge_fill(src, work / "filled.png", **sides)
+    full_w, full_h = w + sides["left"] + sides["right"], h + sides["top"] + sides["bottom"]
+    canvas, (cw, ch_) = media.to_multiple(filled, work / "canvas16.png", min(1.6, full_w * full_h / 1e6))
+    sx, sy = cw / full_w, ch_ / full_h
+    keep = (int(sides["left"] * sx), int(sides["top"] * sy), int((sides["left"] + w) * sx), int((sides["top"] + h) * sy))
+    border = [b for b in ((0, 0, keep[0], ch_), (keep[2], 0, cw, ch_), (0, 0, cw, keep[1]), (0, keep[3], cw, ch_))
+              if b[2] > b[0] and b[3] > b[1]]
+    mask = media.mask_picture((cw, ch_), border, work / "mask.png", grow=24)
     note = str(params.get("change") or "").strip()
-    instruction = ("Fill in the plain grey border so the scene continues naturally beyond the original edges, "
-                   "matching its style, light and perspective" + (f"; {note.rstrip('.')}" if note else "")
-                   + ". Keep the original part of the picture exactly the same. No borders, no frames.")
-    edited, recipe, report = _run_edit(ctx, params, padded, instruction)
+    instruction = ("Continue the scene naturally into the blurred edges of the picture: the same place, style, light "
+                   "and perspective, sharp and detailed" + (f"; {note.rstrip('.')}" if note else "")
+                   + ". Keep the middle of the picture exactly the same. No borders, no frames.")
+    edited, recipe, report = _run_edit(ctx, params, canvas, instruction, mask=mask)
     with Image.open(edited) as e, Image.open(src) as o:   # the original keeps its exact pixels
         e = e.convert("RGB").resize((w + sides["left"] + sides["right"], h + sides["top"] + sides["bottom"]))
         e.paste(o.convert("RGB"), (sides["left"], sides["top"]))
@@ -130,8 +150,9 @@ def _restyle(ctx, params):
     src = _source(ctx, params)
     style = params.get("style") or "painted"
     words = prompts.style_words(style) or style
-    instruction = (f"Redraw this whole picture as {words.rstrip('.')}. Keep the same people, faces, poses, "
-                   "clothes, layout and colours; change only the drawing style.")
+    instruction = (f"Redraw this whole picture as {words.rstrip('.')}. Keep exactly the same people, faces, skin "
+                   "tones, hair colours, clothes and their colours, poses, weather, light and layout; change only "
+                   "the drawing style.")
     edited, recipe, report = _run_edit(ctx, {**params, "style": style}, src, instruction)
     return _finish(ctx, {**params, "style": style}, Path(edited), recipe, report, "restyle")
 

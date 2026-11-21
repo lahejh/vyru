@@ -110,8 +110,12 @@ def reference_plan(chars: list[dict], style_kit: dict | None = None) -> tuple[li
         if c.get("references") and len(images) < MAX_REFERENCES:
             images.append(c["references"][0])
             fixed = c.get("card", {}).get("fixed_traits") or []
-            lines.append(f"{c['name']} must look exactly like the character in Picture {len(images)}: the same face, "
-                         f"hairstyle, hair colour, eye colour, body shape and outfit"
+            look = appearance(c.get("card") or {})
+            lines.append(f"{c['name']} ({look}) must look exactly like the character in Picture {len(images)}: the "
+                         f"same face, skin tone, hairstyle, hair colour, eye colour, body shape and outfit"
+                         + (f", always {', '.join(fixed)}" if fixed else "") + ". Show them only once." if look else
+                         f"{c['name']} must look exactly like the character in Picture {len(images)}: the same face, "
+                         f"skin tone, hairstyle, hair colour, eye colour, body shape and outfit"
                          + (f", always {', '.join(fixed)}" if fixed else "") + ". Show them only once.")
     if style_kit and style_kit.get("samples") and len(images) < MAX_REFERENCES:
         images.append(style_kit["samples"][0])

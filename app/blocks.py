@@ -395,3 +395,5 @@ planned("lora.package", "LoRA training package", "Characters", "light", None,
 from .story import blocks as _story_blocks  # noqa: E402,F401 — registers the writing and comics blocks
 from . import character_blocks as _character_blocks  # noqa: E402,F401 — characters, style kits, LoRA
 from . import edit_blocks as _edit_blocks  # noqa: E402,F401 — fix a spot, extend, restyle, outfit swap
+from . import video_blocks as _video_blocks  # noqa: E402,F401 — animate, carry on, long video, smoothing
+from . import audio_blocks as _audio_blocks  # noqa: E402,F401 — voices, effects, subtitles, timeline, export

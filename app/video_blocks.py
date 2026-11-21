@@ -1,0 +1,293 @@
+"""Video with MiniMax H3 (installed; image to video with sound, slow on 12 GB).
+
+- Animate: a still becomes a clip of a few seconds.
+- Carry on: a new clip starts from where the last one stops. The last frame is
+  first brought back to the original reference (MOSS image edit with the
+  reference sheet or original picture), so faces don't drift clip after clip.
+- Long video: Gemma splits what you describe into short shots; each shot is a
+  new still or a carry-on; the clips are joined and also placed on a timeline.
+- Every clip gets the face check: frames spread over the clip are compared with
+  the original reference; a clip that drifts is made again (once by default).
+"""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+from . import media
+from .blocks import REGISTRY, register, run_comfy
+from .engine.watchdog import PlainError
+from .graphs import MOSS_EDIT_NEGATIVE, minimax_i2v, moss_edit
+
+QUALITY = {"draft": 0.25, "normal": 0.4, "high": 0.6}   # megapixels; 0.4 is ComfyUI's example on this model
+MAX_SECONDS = 10
+
+
+def _seconds(v) -> float:
+    try:
+        s = float(str(v).split()[0])
+    except (ValueError, IndexError):
+        s = 5.0
+    return max(2.0, min(s, MAX_SECONDS))
+
+
+def _size(src: Path, quality: str, shape: str | None = None) -> tuple[int, int]:
+    w, h = media.image_size(src)
+    if shape == "vertical":
+        w, h = 9, 16
+    elif shape == "landscape":
+        w, h = 16, 9
+    return media.fit_size(w, h, QUALITY.get(quality, 0.4), 32)
+
+
+def _anchor_refs(ctx, params, first: Path) -> tuple[list[dict], list[str]]:
+    """What the face check compares with: library characters' sheets, else the original picture."""
+    from . import characters as ch
+    chars = ch.resolve_characters(ctx.app, params.get("characters"))
+    if chars:
+        return ch.check_characters(chars), [c["references"][0] for c in chars if c["references"]]
+    anchor = params.get("anchor")
+    anchor_path = media.resolve_image(ctx.app, anchor) if anchor else first
+    return [{"name": "the person", "references": [str(anchor_path)]}], [str(anchor_path)]
+
+
+def check_clip(ctx, clip: Path, refs: list[dict], style: str | None) -> dict:
+    """Frames over the clip against the reference: the clip passes when most frames match."""
+    from .checks import Request
+    work = ctx.app.paths.cache / "frames" / clip.stem
+    frames = media.sample_frames(ctx.app, clip, work, n=5)
+    req = Request(subject="", style=style, characters=refs, checks=["character_match", "blur"])
+    reports = [ctx.app.check(str(f), req) for f in frames]
+    judged = [r for r in reports if any(x["check"] == "character_match" and x["ok"] is not None for x in r["results"])]
+    bad = [r for r in judged if not r["ok"]]
+    ok = not judged or len(bad) * 2 < len(judged)
+    scores = [x.get("score") for r in judged for x in r["results"] if x["check"] == "character_match"]
+    return {"ok": ok, "frames": len(frames), "judged": len(judged), "drifting": len(bad), "scores": scores,
+            "why": [] if ok else [f"Faces drift from the reference in {len(bad)} of {len(judged)} checked frames"]}
+
+
+def _animate(ctx, params, first: Path, prompt: str, last: Path | None = None) -> tuple[Path, dict, dict | None]:
+    seconds = _seconds(params.get("seconds", 5))
+    w, h = _size(first, params.get("quality", "normal"), params.get("shape"))
+    graph = minimax_i2v(seconds, w, h, turbo=params.get("turbo", True), last_frame=bool(last))
+    refs, _ = _anchor_refs(ctx, params, first)
+    redraws = int(params.get("redraws", ctx.app.settings.get("video_redraws")))
+    tries, best = [], None
+    for attempt in range(1 + max(0, redraws)):
+        if attempt:
+            ctx.safe_point()
+        got, recipe = run_comfy(ctx, graph, prompt=prompt, seed=params.get("seed") if attempt == 0 else None,
+                                images=[str(first)] + ([str(last)] if last else []), poll=params.get("poll", 2.0),
+                                timeout=params.get("timeout", 3 * 3600))
+        clip = next((Path(f) for f in got if Path(f).suffix.lower() in media.VIDEO_EXT), None)
+        if not clip:
+            raise PlainError("ComfyUI finished without a video file.", "no_video")
+        report = check_clip(ctx, clip, refs, params.get("style")) if params.get("checks") != [] else None
+        tries.append((clip, recipe, report))
+        ctx.app.log.write("video_check", job=ctx.job["id"], attempt=attempt + 1,
+                          ok=(report or {}).get("ok", True), drifting=(report or {}).get("drifting", 0))
+        if not report or report["ok"]:
+            break
+    keep = next((i for i, t in enumerate(tries) if not t[2] or t[2]["ok"]), None)
+    if keep is None:
+        keep = min(range(len(tries)), key=lambda i: tries[i][2]["drifting"])
+    for i, t in enumerate(tries):
+        if i != keep:
+            t[0].unlink(missing_ok=True)
+    clip, recipe, report = tries[keep]
+    recipe.update({"workflow": "minimax_i2v", "seconds": seconds, "width": w, "height": h, "motion": prompt,
+                   "first_frame": str(first), "tries": len(tries)})
+    return clip, recipe, report
+
+
+def _keep_clip(ctx, clip: Path, recipe: dict, report: dict | None, name: str, params: dict) -> str:
+    still = media.poster(ctx.app, clip, clip.with_suffix(".jpg"), at=0.0)
+    recipe["asked"] = {k: v for k, v in params.items() if k != "poll"}
+    tags = ["made", "video"] + (["review"] if report and not report["ok"] else [])
+    data = {"checks": {"ok": report["ok"], "why": report["why"], "tries": recipe.get("tries", 1),
+                       "scores": report["scores"]}} if report else None
+    iid = ctx.app.library.add("result", name[:80], recipe=recipe, files={"video": [str(clip)], "image": [str(still)]},
+                              tags=tags, data=data)
+    if ctx.job.get("project_id"):
+        ctx.app.library.use(iid, ctx.job["project_id"])
+    return iid
+
+
+def motion_prompt(motion: str, camera: str = "") -> str:
+    m = motion.strip().rstrip(".")
+    words = {"zoom_in": "The camera slowly pushes in.", "zoom_out": "The camera slowly pulls back.",
+             "pan_left": "The camera pans slowly to the left.", "pan_right": "The camera pans slowly to the right.",
+             "orbit": "The camera slowly orbits around the subject.", "still": "The camera stays still."}
+    return (f"{m}. " if m else "") + words.get(camera, "") + " Natural, smooth movement; faces stay the same throughout."
+
+
+@register("video.animate", "Animate", "Video", "heavy", "comfyui",
+          "Animates a still into a clip of a few seconds with MiniMax H3 (with sound). The face check compares "
+          "frames over the clip with the original and makes a drifting clip again.", accepts=("image",),
+          produces=("video",))
+def _video_animate(ctx, params):
+    src = params.get("image") or params.get("picture") or next(
+        (f for f in reversed(ctx.earlier_files()) if Path(f).suffix.lower() in media.IMAGE_EXT), None)
+    first = media.resolve_image(ctx.app, src)
+    last = media.resolve_image(ctx.app, params["last_image"]) if params.get("last_image") else None
+    prompt = motion_prompt(str(params.get("motion") or ""), params.get("camera", ""))
+    clip, recipe, report = _animate(ctx, params, first, prompt, last)
+    iid = _keep_clip(ctx, clip, recipe, report, "Clip: " + (str(params.get("motion") or "animated still"))[:60], params)
+    ctx.progress(1.0)
+    return {"files": [str(clip)], "items": [iid], "checks": [report] if report else []}
+
+
+def reanchor(ctx, frame: Path, refs: list[str], style: str | None, poll: float = 1.0) -> Path:
+    """Bring a clip's last frame back to the original look before the next clip starts from it."""
+    if not refs:
+        return frame
+    graph = moss_edit(1 + min(len(refs), 2), size_from_image=True)
+    words = " ".join(f"The person who looks like Picture {k + 2} must match Picture {k + 2} exactly: same face, hair "
+                     "and outfit." for k in range(min(len(refs), 2)))
+    prompt = (f"Keep Picture 1 exactly as it is: same pose, framing, camera angle, light and background. {words} "
+              "Change nothing else.")
+    got, _ = run_comfy(ctx, graph, prompt=prompt, negative=MOSS_EDIT_NEGATIVE, images=[str(frame)] + refs[:2],
+                       poll=poll)
+    return Path(got[0])
+
+
+@register("video.extend", "Carry on a video", "Video", "heavy", "comfyui",
+          "Starts a new clip from the end of a video. The last frame is first brought back to the original "
+          "reference (photo or sheet), so faces stay the same over many clips; the clips can be joined.",
+          accepts=("video",), produces=("video",))
+def _video_extend(ctx, params):
+    src = params.get("video") or next((f for f in reversed(ctx.earlier_files())
+                                       if Path(f).suffix.lower() in media.VIDEO_EXT), None)
+    prev = media.resolve_file(ctx.app, src, ("video",))
+    work = ctx.app.paths.cache / "video" / f"{int(time.time() * 1000)}"
+    work.mkdir(parents=True, exist_ok=True)
+    end = media.last_frame(ctx.app, prev, work / "last.png")
+    _, anchors = _anchor_refs(ctx, {**params, "anchor": params.get("anchor")}, end)
+    if params.get("anchor") or params.get("characters"):
+        end = reanchor(ctx, end, anchors, params.get("style"), params.get("poll", 1.0))
+    prompt = motion_prompt(str(params.get("motion") or "The scene carries on naturally"), params.get("camera", ""))
+    clip, recipe, report = _animate(ctx, params, end, prompt)
+    recipe["carried_on_from"] = str(prev)
+    files = [str(clip)]
+    if params.get("join", True):
+        joined = media.join_clips(ctx.app, [prev, clip], clip.with_name(f"joined_{clip.stem}.mp4"), work / "join")
+        files.append(str(joined))
+    iid = _keep_clip(ctx, clip, recipe, report, "Carried on: " + str(params.get("motion") or "")[:50], params)
+    items = [iid]
+    if len(files) > 1:
+        items.append(ctx.app.library.add("result", "Joined video", recipe={"clips": [str(prev), str(clip)]},
+                                         files={"video": [files[1]]}, tags=["made", "video", "joined"]))
+    ctx.progress(1.0)
+    return {"files": files, "items": items, "checks": [report] if report else []}
+
+
+SHOTS_SCHEMA = {"type": "object", "properties": {"shots": {"type": "array", "items": {"type": "object", "properties": {
+    "start": {"type": "string", "enum": ["new", "continue"]}, "scene": {"type": "string"},
+    "motion": {"type": "string"}, "camera": {"type": "string"}, "seconds": {"type": "number"}},
+    "required": ["start", "motion", "seconds"]}}}, "required": ["shots"]}
+
+
+def plan_shots(raw: dict, total: float, shot_seconds: float = 5.0) -> list[dict]:
+    """Gemma's shot list, cleaned: the first shot is always new, lengths add up to about the total."""
+    shots = []
+    for s in (raw.get("shots") or [])[:200]:
+        if not isinstance(s, dict) or not str(s.get("motion") or "").strip():
+            continue
+        shots.append({"start": "continue" if s.get("start") == "continue" and shots else "new",
+                      "scene": str(s.get("scene") or "").strip(), "motion": str(s["motion"]).strip(),
+                      "camera": s.get("camera") if s.get("camera") in ("zoom_in", "zoom_out", "pan_left", "pan_right",
+                                                                         "orbit", "still") else "",
+                      "seconds": _seconds(s.get("seconds", shot_seconds))})
+    if not shots:
+        raise PlainError("Gemma couldn't split that into shots. Say a little more about what happens.", "no_shots")
+    while sum(s["seconds"] for s in shots) > total + shot_seconds and len(shots) > 1:
+        shots.pop()
+    for s in shots:
+        if s["start"] == "new" and not s["scene"]:
+            s["scene"] = s["motion"]
+    return shots
+
+
+@register("video.long", "Long video from shots", "Video", "heavy", "comfyui",
+          "Gemma splits what you describe into short shots; each starts from a new still (drawn with your "
+          "characters' sheets) or carries on from the shot before, anchored to the original look. The clips are "
+          "joined and placed on a timeline. A minute or two is a realistic start on 12 GB.",
+          accepts=("text", "item"), produces=("video",))
+def _video_long(ctx, params):
+    from .story.writer import Gemma
+    total = max(4.0, min(float(params.get("seconds") or 30), 1200))
+    description = str(params.get("description") or params.get("script") or "").strip()
+    if not description:
+        raise PlainError("Describe what happens in the video.", "no_description")
+    raw = Gemma(ctx).json([
+        {"role": "system", "content": (
+            "Split a video idea into short shots of 3 to 8 seconds for an image-to-video model. 'start' is 'new' "
+            "when the shot needs a new still (new place or angle; then 'scene' describes that still), or "
+            "'continue' when it carries on from the shot before. 'motion' says what moves. 'camera' is one of "
+            "zoom_in, zoom_out, pan_left, pan_right, orbit, still. Keep the total close to the seconds asked. "
+            "Only what the idea says; no new characters. Answer in JSON.")},
+        {"role": "user", "content": json.dumps({"idea": description, "total_seconds": total})}],
+        SHOTS_SCHEMA, temperature=0.4)
+    shots = plan_shots(raw, total)
+    ctx.app.log.write("video_shots", shots=len(shots), seconds=round(sum(s["seconds"] for s in shots)))
+    clips, prev, items = [], None, []
+    first_image = params.get("image")
+    for k, s in enumerate(shots):
+        ctx.safe_point()
+        common = {k2: params[k2] for k2 in ("characters", "style", "quality", "shape", "turbo", "poll", "checks", "anchor")
+                  if k2 in params}
+        if s["start"] == "new" or prev is None:
+            if k == 0 and first_image:
+                still = str(media.resolve_image(ctx.app, first_image))
+            else:
+                drawn = REGISTRY["image.draw"].run(ctx, {"prompt": s["scene"], "style": params.get("style", "realistic"),
+                                                         "shape": "landscape" if params.get("shape") != "vertical" else "portrait",
+                                                         "characters": params.get("characters"), "poll": params.get("poll", 1.0)})
+                still = drawn["files"][0]
+            res = _video_animate(ctx, {**common, "image": still, "motion": s["motion"], "camera": s["camera"],
+                                       "seconds": s["seconds"]})
+        else:
+            res = _video_extend(ctx, {**common, "video": str(prev), "motion": s["motion"], "camera": s["camera"],
+                                      "seconds": s["seconds"], "join": False})
+        prev = Path(res["files"][0])
+        clips.append(prev)
+        items += res["items"]
+        ctx.progress((k + 1) / (len(shots) + 1))
+    work = ctx.app.paths.cache / "video" / f"long_{int(time.time())}"
+    joined = media.join_clips(ctx.app, clips, clips[-1].with_name(f"video_{int(time.time())}.mp4"), work)
+    still = media.poster(ctx.app, joined, joined.with_suffix(".jpg"))
+    iid = ctx.app.library.add("result", ("Video: " + description)[:80], recipe={"shots": shots, "clips": [str(c) for c in clips],
+                                                                              "asked": {k: v for k, v in params.items() if k != "poll"}},
+                              files={"video": [str(joined)], "image": [str(still)]}, tags=["made", "video", "long"])
+    timeline = None
+    try:
+        from .timeline import Timeline
+        timeline = Timeline.from_clips(ctx.app, [str(c) for c in clips], name=description[:60]).data["id"]
+    except PlainError as e:  # the timeline is a convenience; the joined video is the result
+        ctx.app.log.write("timeline_skipped", code=e.code)
+    ctx.progress(1.0)
+    return {"files": [str(joined)], "items": [iid] + items, "shots": shots, "timeline": timeline}
+
+
+@register("video.smooth", "Smooth and upscale video", "Video", "heavy", "comfyui",
+          "Makes motion smoother by adding in-between frames (a frame-interpolation model, offered as a download "
+          "with your approval).", accepts=("video",), produces=("video",))
+def _video_smooth(ctx, params):
+    from .graphs import frame_smoothing
+    src = params.get("video") or next((f for f in reversed(ctx.earlier_files())
+                                       if Path(f).suffix.lower() in media.VIDEO_EXT), None)
+    clip = media.resolve_file(ctx.app, src, ("video",))
+    model = params.get("model") or ctx.app.settings.get("smoothing_model")
+    if not model:
+        raise PlainError("Smoother video needs a frame-interpolation model that isn't installed yet. "
+                         "Models and updates can fetch one after you approve it.", "model_missing",
+                         fix="models:frame_interpolation")
+    graph = frame_smoothing(model, int(params.get("multiplier", 2)))
+    name = ctx.app.comfy.upload_image(clip.read_bytes(), f"vyru_{clip.name}")
+    graph["1"]["inputs"]["file"] = name
+    got, recipe = run_comfy(ctx, graph, poll=params.get("poll", 2.0))
+    out = next(Path(f) for f in got if Path(f).suffix.lower() in media.VIDEO_EXT)
+    iid = ctx.app.library.add("result", "Smoother: " + clip.stem, recipe={**recipe, "source": str(clip)},
+                              files={"video": [str(out)]}, tags=["made", "video", "smooth"])
+    return {"files": [str(out)], "items": [iid]}

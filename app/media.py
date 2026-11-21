@@ -98,6 +98,41 @@ def paste_area(src: Path, patch: Path, info: dict, out: Path, feather: int = 24)
     return out
 
 
+def to_multiple(src: Path, out: Path, megapixels: float = 1.0, step: int = 16) -> tuple[Path, tuple[int, int]]:
+    """A copy about this many megapixels with both sides a multiple of step (what MOSS's latents need)."""
+    with Image.open(src) as im:
+        im = im.convert("RGB")
+        w, h = fit_size(im.width, im.height, megapixels, step)
+        im.resize((w, h), Image.LANCZOS).save(out)
+    return out, (w, h)
+
+
+def mask_picture(size: tuple[int, int], boxes: list[tuple[int, int, int, int]], out: Path, grow: int = 0) -> Path:
+    """White where the edit may change the picture, black elsewhere."""
+    mask = Image.new("RGB", size, (0, 0, 0))
+    from PIL import ImageDraw
+    d = ImageDraw.Draw(mask)
+    for x0, y0, x1, y1 in boxes:
+        d.rectangle((max(0, x0 - grow), max(0, y0 - grow), min(size[0], x1 + grow), min(size[1], y1 + grow)),
+                    fill=(255, 255, 255))
+    mask.save(out)
+    return out
+
+
+def edge_fill(src: Path, out: Path, left=0, top=0, right=0, bottom=0) -> Path:
+    """A bigger canvas whose new border carries the picture's edge colours on, blurred (a better start for
+    the model than a flat grey border)."""
+    import numpy as np
+    img = Image.open(src).convert("RGB")
+    a = np.asarray(img)
+    a = np.pad(a, ((int(top), int(bottom)), (int(left), int(right)), (0, 0)), mode="edge")
+    canvas = Image.fromarray(a)
+    blurred = canvas.filter(ImageFilter.GaussianBlur(24))
+    blurred.paste(img, (int(left), int(top)))
+    blurred.save(out)
+    return out
+
+
 def pad_canvas(src: Path, out: Path, left=0, top=0, right=0, bottom=0, fill=(128, 128, 128)) -> Path:
     """A bigger canvas with the picture in place; the new border is plain grey for the edit to fill."""
     img = Image.open(src).convert("RGB")
@@ -178,3 +213,62 @@ def sample_frames(app, video: Path, folder: Path, n: int = 5) -> list[Path]:
         if f.is_file():
             frames.append(f)
     return frames
+
+
+def poster(app, video: Path, out: Path, at: float = 0.0) -> Path:
+    """One frame of a clip as a picture (the library thumbnail)."""
+    run_ffmpeg(app, ["-ss", f"{at:.3f}", "-i", str(video), "-frames:v", "1", str(out)])
+    return out
+
+
+def normalise_clip(app, src: Path, out: Path, width: int, height: int, fps: int = 24) -> Path:
+    """Same size, frame rate and sound format for every clip, so clips join without glitches.
+    Clips without sound get silence; pictures are fitted inside the frame with black bars."""
+    info = probe(app, src)
+    vf = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+          f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},format=yuv420p")
+    args = ["-i", str(src)]
+    if not info["audio"]:
+        args += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
+    args += ["-vf", vf, "-map", "0:v:0", "-map", "0:a:0" if info["audio"] else "1:a:0",
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-c:a", "aac", "-ar", "48000", "-ac", "2",
+             "-shortest", str(out)]
+    run_ffmpeg(app, args)
+    return out
+
+
+def join_clips(app, clips: list[Path], out: Path, work: Path, width: int | None = None, height: int | None = None) -> Path:
+    """Clips one after another in one file (size taken from the first clip unless given)."""
+    if not clips:
+        raise PlainError("There are no clips to join.", "no_clips")
+    work.mkdir(parents=True, exist_ok=True)
+    if not (width and height):
+        first = probe(app, clips[0])
+        width, height = int(first.get("width") or 832) // 2 * 2, int(first.get("height") or 480) // 2 * 2
+    parts = [normalise_clip(app, c, work / f"part_{k:03d}.mp4", width, height) for k, c in enumerate(clips)]
+    listing = work / "clips.txt"
+    listing.write_text("".join(f"file '{p.as_posix()}'\n" for p in parts), encoding="utf-8")
+    run_ffmpeg(app, ["-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(out)])
+    return out
+
+
+_MAJOR: dict[str, int] = {}
+
+
+def ffmpeg_major(app=None) -> int:
+    """ffmpeg's major version (a long filter graph is passed from a file differently from 7 on)."""
+    import re
+    exe = ffmpeg_exe(app)
+    if exe not in _MAJOR:
+        try:
+            out = subprocess.run([exe, "-version"], capture_output=True, text=True, timeout=30,
+                                 creationflags=NO_WINDOW).stdout
+            m = re.search(r"ffmpeg version n?(\d+)", out)
+            _MAJOR[exe] = int(m.group(1)) if m else 7
+        except (OSError, subprocess.SubprocessError):
+            _MAJOR[exe] = 7
+    return _MAJOR[exe]
+
+
+def filter_script_args(app, path: Path) -> list[str]:
+    return ["-/filter_complex", str(path)] if ffmpeg_major(app) >= 7 else ["-filter_complex_script", str(path)]
