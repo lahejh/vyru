@@ -28,7 +28,7 @@ class BuildHelperTests(unittest.TestCase):
             p = self.root / "inbox" / "b.request"
             p.write_text(json.dumps(bad))
             self.assertIsNone(read_request(p))
-        self.assertEqual(set(ALLOWED), {"selfcheck", "realcheck", "check-installed", "setup"})
+        self.assertEqual(set(ALLOWED), {"selfcheck", "realcheck", "check-installed", "setup", "node-info", "heatcheck"})
 
     def test_runs_request_and_reports_done(self):
         """A request runs once, its output goes to a log, and a done file reports the result"""

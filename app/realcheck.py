@@ -208,6 +208,49 @@ def report_files(out: Path) -> list[str]:
     return sorted(p.name for p in out.glob("picture-*.png"))[:1]
 
 
+def node_info(app: VyruApp | None = None) -> int:
+    """Save ComfyUI's full node descriptions (inputs and outputs) for Claude to read. Read-only."""
+    app = app or VyruApp()
+    out = app.paths.logs / "comfy-object-info.json"
+    out.write_text(json.dumps(app.comfy.get("/object_info", timeout=300), indent=0), encoding="utf-8")
+    print(f"Saved {out}")
+    return 0
+
+
+def heat(n: int = 20, app: VyruApp | None = None, say=print) -> int:
+    """n made-up portrait pictures in a row, temperature every two seconds, to set the pause points."""
+    app = app or VyruApp()
+    app.runner.tick(force=True)
+    if "game" in app.runner.pause_reasons:
+        say("A game is running; the heat check waits for another time.")
+        return 2
+    out = app.paths.logs / time.strftime("heatcheck-%Y%m%d-%H%M")
+    out.mkdir(parents=True, exist_ok=True)
+    temps = TempLog(app, out / "temperature.csv")
+    temps.phase = "heat"
+    temps.start()
+    t0 = time.time()
+    try:
+        job = _job(app, "Heat check", [{"name": f"draw {i}", "block": "image.draw", "params": {
+            "prompt": MADE_UP[i % len(MADE_UP)], "style": "manhwa", "shape": "portrait"}} for i in range(n)], "heavy")
+    finally:
+        temps.stop_flag.set()
+        temps.join(10)
+        app.gpu.release_all()
+    t = [r[2] for r in temps.rows if r[2] is not None]
+    app.thermal.samples = [(0, c) for c in t]
+    summary = {"pictures": n, "state": job["state"], "seconds": round(time.time() - t0),
+               "peak_c": max(t) if t else None, "avg_c": round(sum(t) / len(t), 1) if t else None,
+               "suggested": app.thermal.suggest_from_session(), "heat_pauses": len(app.thermal.state.pauses)}
+    (out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    say(json.dumps(summary))
+    return 0 if job["state"] == "done" else 1
+
+
 if __name__ == "__main__":
     import sys
+    if "--node-info" in sys.argv:
+        raise SystemExit(node_info())
+    if "--heat" in sys.argv:
+        raise SystemExit(heat(int(sys.argv[sys.argv.index("--heat") + 1])))
     raise SystemExit(run(ask=(lambda _: "") if "--yes" in sys.argv else input))

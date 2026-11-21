@@ -7,7 +7,8 @@ NO_TEXT = ("No text, no letters, no speech bubbles, no captions, no sound effect
            "no signature, no watermark.")
 FRAME = "Full-bleed illustration filling the whole frame, no blank areas, no borders, no panels, no split screen."
 EXTRA_NEGATIVE = ("comic page layout, multiple panels, panel grid, split screen, collage, inset panels, "
-                  "duplicated person, clone")
+                  "duplicated person, clone, text, letters, words, writing on signs, watermark, signature, logo")
+# Added after the first real check (21 Nov 2026): MOSS wrote lettering on neon signs and lanterns despite NO_TEXT.
 YOUNG_NEGATIVE = "teenager, child, baby face"
 PEOPLE_NEGATIVE = "people, person, man, woman, human figure, character, crowd"
 

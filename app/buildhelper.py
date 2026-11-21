@@ -8,6 +8,8 @@ checks — nothing else:
   realcheck        the real check on the graphics card (made-up pictures only)
   check-installed  the read-only list of what's installed
   setup            installs what's still missing from the approved list
+  node-info        saves ComfyUI's description of every node (read-only)
+  heatcheck        20 made-up pictures in a row, logging the card temperature
 
 Each run is a fresh Vyru process, so the newest code is always used. Output goes
 live to logs\\helper-<id>.txt. Close this window to stop it.
@@ -29,6 +31,8 @@ ALLOWED = {
     "realcheck": ["-m", "app.realcheck", "--yes"],
     "check-installed": ["-m", "app.setup_pc", "--check-only"],
     "setup": ["-m", "app.setup_pc", "--yes"],
+    "node-info": ["-m", "app.realcheck", "--node-info"],
+    "heatcheck": ["-m", "app.realcheck", "--yes", "--heat", "20"],
 }
 
 
