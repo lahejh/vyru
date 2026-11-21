@@ -200,8 +200,13 @@ async function systemScreen(c) {
   const check = h("section", { class: "card" }, h("div", { class: "row between" }, h("h3", {}, "Self-check"),
     h("button", { class: "btn", onclick: async () => { await api("selfcheck", {}); toast("Self-check started — the log appears here when it's done."); setTimeout(loadLog, 4000); } }, "Run self-check")),
     h("pre", { class: "log", id: "selfcheck-log" }, "No self-check yet."));
+  const installed = h("section", { class: "card" }, h("div", { class: "row between" }, h("h3", {}, "What's already installed"),
+    h("button", { class: "btn", onclick: async (e) => { e.target.disabled = true; const r = await api("inventory").finally(() => (e.target.disabled = false));
+      installed.querySelector("pre").textContent = r.text; } }, "Check")),
+    h("p", { class: "muted small" }, "Looks at the Pythons, packages, ffmpeg and driver already on this PC. It only reads; nothing is installed or changed."),
+    h("pre", { class: "log" }, "Not checked yet."));
   const settings = h("section", { class: "card" }, h("h3", {}, "Settings"));
-  c.append(services, check, settings);
+  c.append(services, installed, check, settings);
   api("services").then((s) => services.replaceChildren(h("h3", {}, "Connections"), h("ul", { class: "list" },
     Object.entries(s).map(([k, up]) => h("li", {}, h("span", { class: "led " + (up ? "good" : "bad") }), h("span", { class: "grow" }, k === "comfyui" ? "ComfyUI (Comfy Desktop)" : "Ollama (Gemma)"), h("span", { class: up ? "ok" : "bad" }, up ? "answering" : "not answering"))))));
   const loadLog = async () => { const r = await api("selfcheck/latest"); if (r.log && $("selfcheck-log")) $("selfcheck-log").textContent = r.log; };

@@ -158,7 +158,6 @@ planned("video.extend", "Carry on a video", "Video", "heavy", "comfyui",
         "New shots start from a video's end and match its faces and style.", ("video",), ("video",))
 planned("video.smooth", "Smooth and upscale video", "Video", "heavy", "comfyui", "Frame smoothing and upscaling.", ("video",), ("video",))
 planned("audio.voice", "Character voice", "Audio", "standard", "audio", "Voice lines and narration.", ("text", "item"), ("audio",))
-planned("audio.music", "Music", "Audio", "standard", "comfyui", "Background music and songs.", ("text",), ("audio",))
 planned("audio.effects", "Sound effects", "Audio", "standard", "comfyui", "Sound effects from a description.", ("text",), ("audio",))
 planned("audio.transcribe", "Subtitles from voice", "Audio", "light", "audio", "Speech to subtitles.", ("audio",), ("text",))
 planned("timeline.render", "Timeline render", "Timeline", "heavy", None, "Final render of the timeline with ffmpeg.", ("timeline",), ("video",))

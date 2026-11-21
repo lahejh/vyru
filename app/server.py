@@ -199,6 +199,9 @@ def route(app, method: str, path: str, query: dict, body: dict):
         if parts == ["selfcheck", "latest"]:
             logs = sorted(app.paths.logs.glob("selfcheck-*.txt"))
             return {"log": logs[-1].read_text(encoding="utf-8") if logs else None}
+        if parts == ["inventory"]:
+            from .inventory import check, plain
+            return {"text": plain(check())}
         if parts == ["summary"]:
             return app.runner.morning_summary()
         raise ApiError(404, "Unknown address.")
