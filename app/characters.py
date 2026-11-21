@@ -73,6 +73,8 @@ def resolve_characters(app, refs) -> list[dict]:
     (a text-only person in a scene is fine); a character without a finished sheet has no references."""
     out = []
     for r in refs or []:
+        if not r or (isinstance(r, str) and not r.strip()):
+            continue
         if isinstance(r, dict) and r.get("references"):
             out.append({"id": r.get("id"), "name": r.get("name", "?"), "card": r.get("card") or {},
                         "references": list(r["references"]), "loras": r.get("loras") or {}})

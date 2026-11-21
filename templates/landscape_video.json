@@ -1,0 +1,33 @@
+{
+  "id": "landscape_video",
+  "name": "Landscape video",
+  "group": "Export",
+  "weight": "standard",
+  "description": "Fits a video to landscape 1920×1080.",
+  "keywords": [
+    "landscape",
+    "youtube",
+    "widescreen",
+    "16:9"
+  ],
+  "needs": [
+    {
+      "key": "video",
+      "label": "Video",
+      "kind": "item",
+      "question": "Which video?",
+      "item_kind": "result"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Fit to landscape",
+      "block": "export.video_preset",
+      "params": {
+        "video": "{video}",
+        "preset": "landscape"
+      }
+    }
+  ],
+  "checks": []
+}

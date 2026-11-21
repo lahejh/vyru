@@ -1,0 +1,31 @@
+{
+  "id": "episode_script",
+  "name": "Episode script",
+  "group": "Writing",
+  "weight": "light",
+  "description": "Gemma drafts an episode as a script (scene headings, action, dialogue), true to the open project's story memory.",
+  "keywords": [
+    "script",
+    "episode",
+    "screenplay",
+    "teleplay"
+  ],
+  "needs": [
+    {
+      "key": "what",
+      "label": "The episode",
+      "kind": "text",
+      "question": "What happens in the episode?"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Draft the script",
+      "block": "writing.scene",
+      "params": {
+        "scene": "{what} — written as a script: scene headings, short action lines, and each character's name before their lines"
+      }
+    }
+  ],
+  "checks": []
+}

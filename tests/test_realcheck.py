@@ -176,9 +176,19 @@ class PartsRehearsal(AppTestCase):
     def test_characters_and_edits_rehearsal(self):
         """Every step of the characters and edits real check runs and is recorded"""
         from app import realcheck2
+        import io
         import random
-        from tests.test_characters import png
-        self.comfy.image_bytes = lambda: png(1024, 1024, (random.randint(0, 255), random.randint(0, 255), 90))
+        from PIL import Image
+
+        def varied():   # every picture, and every part of it, different (so sheet views aren't duplicates)
+            im = Image.new("RGB", (1216, 832), (random.randint(0, 255), 120, 90))
+            for _ in range(40):
+                x, y = random.randint(0, 1150), random.randint(0, 780)
+                im.paste((random.randint(0, 255), random.randint(0, 255), random.randint(0, 255)), (x, y, x + 60, y + 50))
+            buf = io.BytesIO()
+            im.save(buf, "PNG")
+            return buf.getvalue()
+        self.comfy.image_bytes = varied
         out = []
         code = realcheck2.run(("characters", "edits"), app=self.app, say=out.append)
         text = " | ".join(line for line in out if line.startswith(("FAIL", "INFO")) and "card" not in line)
@@ -188,3 +198,17 @@ class PartsRehearsal(AppTestCase):
         for want in ("Character card and four sheet options", "Scene drawn from the reference sheet", "Fix a spot",
                      "Extend wider", "Style kit saved from frames"):
             self.assertIn(want, names)
+
+
+class MediaPartsRehearsal(AppTestCase):
+    def test_video_audio_timeline_rehearsal(self):
+        """Every step of the video, audio and timeline real check runs and is recorded"""
+        import sys
+        from pathlib import Path
+        from app import realcheck2
+        from tests.test_characters import png
+        self.comfy.image_bytes = png(832, 480)
+        self.app.audio_command = [sys.executable, str(Path(realcheck2.__file__).with_name("standins") / "audio_worker.py")]
+        out = []
+        code = realcheck2.run(("video", "audio", "timeline"), app=self.app, say=out.append)
+        self.assertEqual(code, 0, " | ".join(x for x in out if x.startswith(("FAIL", "INFO")))[:1500])

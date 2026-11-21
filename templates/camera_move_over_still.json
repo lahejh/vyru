@@ -1,0 +1,78 @@
+{
+  "id": "camera_move_over_still",
+  "name": "Camera move over a still",
+  "group": "Video",
+  "weight": "heavy",
+  "description": "A slow camera move over a picture: push in, pull back, pan or orbit.",
+  "keywords": [
+    "camera move",
+    "ken burns",
+    "zoom",
+    "pan",
+    "orbit"
+  ],
+  "needs": [
+    {
+      "key": "picture",
+      "label": "Picture",
+      "kind": "image",
+      "question": "Which picture?"
+    },
+    {
+      "key": "camera",
+      "label": "Camera",
+      "kind": "choice",
+      "question": "Which camera move?",
+      "choices": [
+        {
+          "value": "zoom_in",
+          "label": "Push in"
+        },
+        {
+          "value": "zoom_out",
+          "label": "Pull back"
+        },
+        {
+          "value": "pan_left",
+          "label": "Pan left"
+        },
+        {
+          "value": "pan_right",
+          "label": "Pan right"
+        },
+        {
+          "value": "orbit",
+          "label": "Orbit"
+        }
+      ]
+    },
+    {
+      "key": "seconds",
+      "label": "Seconds",
+      "kind": "number",
+      "question": "How many seconds (up to 10)?",
+      "default": 5
+    }
+  ],
+  "steps": [
+    {
+      "name": "Move the camera",
+      "block": "video.animate",
+      "params": {
+        "image": "{picture}",
+        "motion": "subtle natural movement",
+        "camera": "{camera}",
+        "seconds": "{seconds}"
+      }
+    }
+  ],
+  "checks": [
+    "blur"
+  ],
+  "models": [
+    {
+      "family": "MiniMax H3",
+      "fallbacks": []
+    }
+  ]
+}

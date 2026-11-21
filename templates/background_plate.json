@@ -1,0 +1,100 @@
+{
+  "id": "background_plate",
+  "name": "Background plate",
+  "group": "Images",
+  "weight": "standard",
+  "description": "An empty place (no people) to use behind characters or as a scene.",
+  "keywords": [
+    "background",
+    "backdrop",
+    "location",
+    "empty scene",
+    "plate"
+  ],
+  "needs": [
+    {
+      "key": "place",
+      "label": "Place",
+      "kind": "text",
+      "question": "Which place?"
+    },
+    {
+      "key": "style",
+      "label": "Style",
+      "kind": "choice",
+      "question": "Which style should it be drawn in?",
+      "choices": [
+        {
+          "value": "manhwa",
+          "label": "Manhwa",
+          "picture": "styles/manhwa.webp"
+        },
+        {
+          "value": "anime",
+          "label": "Anime",
+          "picture": "styles/anime.webp"
+        },
+        {
+          "value": "realistic",
+          "label": "Realistic",
+          "picture": "styles/realistic.webp"
+        },
+        {
+          "value": "cartoon",
+          "label": "Cartoon",
+          "picture": "styles/cartoon.webp"
+        },
+        {
+          "value": "painted",
+          "label": "Painted",
+          "picture": "styles/painted.webp"
+        }
+      ]
+    },
+    {
+      "key": "shape",
+      "label": "Shape",
+      "kind": "choice",
+      "question": "Which shape?",
+      "choices": [
+        {
+          "value": "landscape",
+          "label": "Wide"
+        },
+        {
+          "value": "portrait",
+          "label": "Tall"
+        },
+        {
+          "value": "square",
+          "label": "Square"
+        }
+      ],
+      "default": "landscape"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Draw the place",
+      "block": "image.draw",
+      "params": {
+        "prompt": "{place}, empty, no people",
+        "style": "{style}",
+        "shape": "{shape}",
+        "people": 0
+      }
+    }
+  ],
+  "checks": [
+    "blur",
+    "stray_text",
+    "count",
+    "prompt_match"
+  ],
+  "models": [
+    {
+      "family": "MOSS",
+      "fallbacks": []
+    }
+  ]
+}

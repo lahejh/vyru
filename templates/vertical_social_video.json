@@ -1,0 +1,35 @@
+{
+  "id": "vertical_social_video",
+  "name": "Vertical social video",
+  "group": "Export",
+  "weight": "standard",
+  "description": "Fits a video to vertical 1080×1920 for phones.",
+  "keywords": [
+    "vertical",
+    "tiktok",
+    "reels",
+    "shorts",
+    "social video",
+    "phone video"
+  ],
+  "needs": [
+    {
+      "key": "video",
+      "label": "Video",
+      "kind": "item",
+      "question": "Which video?",
+      "item_kind": "result"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Fit to vertical",
+      "block": "export.video_preset",
+      "params": {
+        "video": "{video}",
+        "preset": "vertical"
+      }
+    }
+  ],
+  "checks": []
+}

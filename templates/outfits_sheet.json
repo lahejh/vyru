@@ -1,0 +1,47 @@
+{
+  "id": "outfits_sheet",
+  "name": "Outfit set",
+  "group": "Characters",
+  "weight": "standard",
+  "description": "The same character in other outfits, drawn from its reference sheet.",
+  "keywords": [
+    "outfits",
+    "outfit set",
+    "wardrobe",
+    "costumes"
+  ],
+  "needs": [
+    {
+      "key": "character",
+      "label": "Character",
+      "kind": "item",
+      "question": "Which character from the library?",
+      "item_kind": "character"
+    },
+    {
+      "key": "extra",
+      "label": "Which ones",
+      "kind": "text",
+      "question": "Which expressions or outfits (optional)?",
+      "required": false
+    }
+  ],
+  "steps": [
+    {
+      "name": "Outfit set",
+      "block": "character.variant",
+      "params": {
+        "character": "{character}",
+        "kind": "outfits",
+        "extra": "{extra}"
+      }
+    }
+  ],
+  "checks": [],
+  "models": [
+    {
+      "family": "MOSS",
+      "fallbacks": []
+    }
+  ]
+}

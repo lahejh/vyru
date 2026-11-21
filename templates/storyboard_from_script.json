@@ -1,0 +1,45 @@
+{
+  "id": "storyboard_from_script",
+  "name": "Storyboard from a script",
+  "group": "Writing",
+  "weight": "light",
+  "description": "Adds your script to the open project as a chapter and storyboards it into panels.",
+  "keywords": [
+    "storyboard",
+    "script to storyboard",
+    "panels from script"
+  ],
+  "needs": [
+    {
+      "key": "script",
+      "label": "Script",
+      "kind": "text",
+      "question": "Paste the script."
+    },
+    {
+      "key": "title",
+      "label": "Title",
+      "kind": "text",
+      "question": "A title (optional)?",
+      "required": false
+    }
+  ],
+  "steps": [
+    {
+      "name": "Add the script",
+      "block": "writing.add_script",
+      "params": {
+        "script": "{script}",
+        "title": "{title}"
+      }
+    },
+    {
+      "name": "Storyboard it",
+      "block": "writing.storyboard",
+      "params": {
+        "chapter": "latest"
+      }
+    }
+  ],
+  "checks": []
+}

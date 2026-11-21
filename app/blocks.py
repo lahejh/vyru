@@ -397,3 +397,4 @@ from . import character_blocks as _character_blocks  # noqa: E402,F401 — chara
 from . import edit_blocks as _edit_blocks  # noqa: E402,F401 — fix a spot, extend, restyle, outfit swap
 from . import video_blocks as _video_blocks  # noqa: E402,F401 — animate, carry on, long video, smoothing
 from . import audio_blocks as _audio_blocks  # noqa: E402,F401 — voices, effects, subtitles, timeline, export
+from . import more_blocks as _more_blocks  # noqa: E402,F401 — strips, titles, character variants, variations

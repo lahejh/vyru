@@ -1,0 +1,81 @@
+{
+  "id": "trailer_from_chapter",
+  "name": "Trailer from a chapter",
+  "group": "Video",
+  "weight": "heavy",
+  "description": "A short trailer from a chapter of the open project, from its summary in the story memory.",
+  "keywords": [
+    "trailer",
+    "teaser",
+    "promo",
+    "chapter trailer"
+  ],
+  "needs": [
+    {
+      "key": "chapter",
+      "label": "Chapter",
+      "kind": "number",
+      "question": "Which chapter (its number)?"
+    },
+    {
+      "key": "seconds",
+      "label": "Length",
+      "kind": "number",
+      "question": "How long, in seconds?",
+      "default": 30
+    },
+    {
+      "key": "style",
+      "label": "Style",
+      "kind": "choice",
+      "question": "Which style should it be drawn in?",
+      "choices": [
+        {
+          "value": "manhwa",
+          "label": "Manhwa",
+          "picture": "styles/manhwa.webp"
+        },
+        {
+          "value": "anime",
+          "label": "Anime",
+          "picture": "styles/anime.webp"
+        },
+        {
+          "value": "realistic",
+          "label": "Realistic",
+          "picture": "styles/realistic.webp"
+        },
+        {
+          "value": "cartoon",
+          "label": "Cartoon",
+          "picture": "styles/cartoon.webp"
+        },
+        {
+          "value": "painted",
+          "label": "Painted",
+          "picture": "styles/painted.webp"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "name": "Make the trailer",
+      "block": "video.long",
+      "params": {
+        "chapter": "{chapter}",
+        "seconds": "{seconds}",
+        "style": "{style}"
+      }
+    }
+  ],
+  "checks": [
+    "blur"
+  ],
+  "models": [
+    {
+      "family": "MiniMax H3",
+      "fallbacks": []
+    }
+  ]
+}

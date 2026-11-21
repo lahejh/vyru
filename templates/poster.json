@@ -1,0 +1,97 @@
+{
+  "id": "poster",
+  "name": "Poster",
+  "group": "Images",
+  "weight": "standard",
+  "description": "A tall picture with a title lettered on it.",
+  "keywords": [
+    "poster",
+    "flyer",
+    "announcement"
+  ],
+  "needs": [
+    {
+      "key": "scene",
+      "label": "The picture",
+      "kind": "text",
+      "question": "What should the poster show?"
+    },
+    {
+      "key": "title",
+      "label": "Title",
+      "kind": "text",
+      "question": "What does the poster say?"
+    },
+    {
+      "key": "subtitle",
+      "label": "Smaller line",
+      "kind": "text",
+      "question": "A smaller line (date, place) — optional?",
+      "required": false
+    },
+    {
+      "key": "style",
+      "label": "Style",
+      "kind": "choice",
+      "question": "Which style should it be drawn in?",
+      "choices": [
+        {
+          "value": "manhwa",
+          "label": "Manhwa",
+          "picture": "styles/manhwa.webp"
+        },
+        {
+          "value": "anime",
+          "label": "Anime",
+          "picture": "styles/anime.webp"
+        },
+        {
+          "value": "realistic",
+          "label": "Realistic",
+          "picture": "styles/realistic.webp"
+        },
+        {
+          "value": "cartoon",
+          "label": "Cartoon",
+          "picture": "styles/cartoon.webp"
+        },
+        {
+          "value": "painted",
+          "label": "Painted",
+          "picture": "styles/painted.webp"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "name": "Draw the picture",
+      "block": "image.draw",
+      "params": {
+        "prompt": "{scene}",
+        "style": "{style}",
+        "shape": "portrait"
+      }
+    },
+    {
+      "name": "Letter the title",
+      "block": "image.add_title",
+      "params": {
+        "title": "{title}",
+        "subtitle": "{subtitle}",
+        "position": "bottom"
+      }
+    }
+  ],
+  "checks": [
+    "blur",
+    "stray_text",
+    "prompt_match"
+  ],
+  "models": [
+    {
+      "family": "MOSS",
+      "fallbacks": []
+    }
+  ]
+}

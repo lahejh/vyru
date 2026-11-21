@@ -43,7 +43,11 @@ def writer_for(ctx, store):
     return Writer(store, Gemma(ctx), ctx.app.log, progress_for(ctx), prompts.style_words(style))
 
 
-def _chapter(params: dict) -> int:
+def _chapter(params: dict, store=None) -> int:
+    if str(params.get("chapter") or "").strip().lower() in ("latest", "last") and store is not None:
+        numbers = store.chapter_numbers()
+        if numbers:
+            return numbers[-1]
     try:
         return int(str(params.get("chapter")).strip().split()[-1])
     except (TypeError, ValueError, IndexError):
@@ -140,7 +144,7 @@ def _story_memory(ctx, params):
 def _storyboard(ctx, params):
     from .storyboard import add_missing_characters, make_storyboard
     store = story_for(ctx, params)
-    n = _chapter(params)
+    n = _chapter(params, store)
     if params.get("panels"):
         store.update_story({"lengths": {"panels": params["panels"]}})  # applies until you change it
     if params.get("style"):

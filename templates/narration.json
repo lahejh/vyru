@@ -1,0 +1,41 @@
+{
+  "id": "narration",
+  "name": "Narration",
+  "group": "Audio",
+  "weight": "standard",
+  "description": "Reads a text aloud in a voice from the library, as one sound file.",
+  "keywords": [
+    "narration",
+    "narrate",
+    "read aloud",
+    "voice over",
+    "voiceover"
+  ],
+  "needs": [
+    {
+      "key": "voice",
+      "label": "Voice",
+      "kind": "item",
+      "question": "Which voice?",
+      "item_kind": "voice"
+    },
+    {
+      "key": "text",
+      "label": "Text",
+      "kind": "text",
+      "question": "What should be read?"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Read it",
+      "block": "audio.voice",
+      "params": {
+        "voice": "{voice}",
+        "text": "{text}",
+        "per_line": false
+      }
+    }
+  ],
+  "checks": []
+}

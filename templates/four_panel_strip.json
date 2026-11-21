@@ -1,0 +1,88 @@
+{
+  "id": "four_panel_strip",
+  "name": "Four-panel strip",
+  "group": "Comics",
+  "weight": "standard",
+  "description": "Gemma writes a four-panel strip from your idea; the panels are drawn and lettered.",
+  "keywords": [
+    "strip",
+    "four panel",
+    "4 panel",
+    "gag",
+    "comic strip",
+    "yonkoma"
+  ],
+  "needs": [
+    {
+      "key": "idea",
+      "label": "The idea",
+      "kind": "text",
+      "question": "What happens in the strip?"
+    },
+    {
+      "key": "style",
+      "label": "Style",
+      "kind": "choice",
+      "question": "Which style should it be drawn in?",
+      "choices": [
+        {
+          "value": "manhwa",
+          "label": "Manhwa",
+          "picture": "styles/manhwa.webp"
+        },
+        {
+          "value": "anime",
+          "label": "Anime",
+          "picture": "styles/anime.webp"
+        },
+        {
+          "value": "realistic",
+          "label": "Realistic",
+          "picture": "styles/realistic.webp"
+        },
+        {
+          "value": "cartoon",
+          "label": "Cartoon",
+          "picture": "styles/cartoon.webp"
+        },
+        {
+          "value": "painted",
+          "label": "Painted",
+          "picture": "styles/painted.webp"
+        }
+      ]
+    },
+    {
+      "key": "character",
+      "label": "Character",
+      "kind": "item",
+      "question": "Which character from the library?",
+      "required": false,
+      "item_kind": "character"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Write and draw the strip",
+      "block": "comic.strip",
+      "params": {
+        "idea": "{idea}",
+        "style": "{style}",
+        "panels": 4,
+        "characters": [
+          "{character}"
+        ]
+      }
+    }
+  ],
+  "checks": [
+    "blur",
+    "stray_text"
+  ],
+  "models": [
+    {
+      "family": "MOSS",
+      "fallbacks": []
+    }
+  ]
+}

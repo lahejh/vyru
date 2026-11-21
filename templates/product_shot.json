@@ -1,0 +1,63 @@
+{
+  "id": "product_shot",
+  "name": "Product shot",
+  "group": "Images",
+  "weight": "standard",
+  "description": "A clean studio photo of a product you describe.",
+  "keywords": [
+    "product",
+    "product shot",
+    "packshot",
+    "studio photo"
+  ],
+  "needs": [
+    {
+      "key": "product",
+      "label": "Product",
+      "kind": "text",
+      "question": "What is the product?"
+    },
+    {
+      "key": "background",
+      "label": "Background",
+      "kind": "choice",
+      "question": "Which background?",
+      "choices": [
+        {
+          "value": "plain white studio background",
+          "label": "White"
+        },
+        {
+          "value": "soft grey studio background",
+          "label": "Grey"
+        },
+        {
+          "value": "a styled lifestyle scene",
+          "label": "Lifestyle"
+        }
+      ]
+    }
+  ],
+  "steps": [
+    {
+      "name": "Photograph it",
+      "block": "image.draw",
+      "params": {
+        "prompt": "studio product photograph of {product}, on {background}, soft even light, sharp focus",
+        "style": "realistic",
+        "people": 0
+      }
+    }
+  ],
+  "checks": [
+    "blur",
+    "stray_text",
+    "prompt_match"
+  ],
+  "models": [
+    {
+      "family": "MOSS",
+      "fallbacks": []
+    }
+  ]
+}

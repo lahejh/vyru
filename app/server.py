@@ -152,7 +152,24 @@ def make_handler(app):
                 self._send(404, b"Not found", "text/plain")
                 return
             ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-            self._send(200, path.read_bytes(), ctype)
+            size = path.stat().st_size
+            rng = self.headers.get("Range", "")
+            if rng.startswith("bytes=") and "," not in rng:   # video and sound seek with byte ranges
+                a, _, b = rng[6:].partition("-")
+                try:
+                    start = int(a) if a else max(0, size - int(b))
+                    end = min(size - 1, int(b)) if (a and b) else size - 1
+                except ValueError:
+                    start, end = 0, size - 1
+                if start > end or start >= size:
+                    self._send(416, b"", ctype, {"Content-Range": f"bytes */{size}"})
+                    return
+                with open(path, "rb") as f:
+                    f.seek(start)
+                    body = f.read(end - start + 1)
+                self._send(206, body, ctype, {"Content-Range": f"bytes {start}-{end}/{size}", "Accept-Ranges": "bytes"})
+                return
+            self._send(200, path.read_bytes(), ctype, {"Accept-Ranges": "bytes"})
 
         def _events(self):
             q = app.events.subscribe()
@@ -221,6 +238,11 @@ def route(app, method: str, path: str, query: dict, body: dict):
             if not 0 <= n < len(files) or not Path(files[n]).is_file():
                 raise ApiError(404, "That file isn't there any more.")
             return FileReply(Path(files[n]))
+        if parts == ["timelines"]:
+            from .timeline import Timeline
+            return Timeline.all(app)
+        if len(parts) >= 2 and parts[0] == "timelines":
+            return _timeline_get(app, parts[1], parts[2:])
         if parts == ["characters", "waiting"]:
             return [{"id": i["id"], "name": i["name"], "options": len(i["files"].get("option", []))}
                     for i in app.library.search(kind="character") if i["data"].get("state") == "choose_sheet"]
@@ -298,6 +320,20 @@ def route(app, method: str, path: str, query: dict, body: dict):
         return {"job": jid}
     if len(parts) == 3 and parts[0] == "library" and parts[2] in LIBRARY_ACTIONS:
         return _library_action(app, parts[1], parts[2], body)
+    if parts == ["timelines"]:
+        from .timeline import Timeline
+        t = Timeline.new(app, str(body.get("name") or "New timeline"), body.get("shape") or "landscape", body.get("project"))
+        return t.to_dict()
+    if len(parts) == 3 and parts[0] == "timelines":
+        return _timeline_post(app, parts[1], parts[2], body)
+    if parts == ["library", "voice"]:
+        from .media import resolve_file
+        resolve_file(app, body.get("sample"), ("audio", "file"))
+        jid = app.jobs.create("New voice", [{"name": "Save the voice", "block": "voice.from_sample", "params": {
+            "sample": body.get("sample"), "name": body.get("name", "New voice"), "language": body.get("language", ""),
+            "character": body.get("character")}}], "light", start_now=True)
+        app.runner.publish_job(jid)
+        return {"job": jid}
     if parts == ["library", "style_kit"]:
         frames = [str(f) for f in (body.get("frames") or []) if f][:12]
         if not frames:
@@ -418,8 +454,100 @@ def _project_job(app, pid, title, steps, weight, body):
     return {"job": jid}
 
 
+def _timeline_get(app, tid, rest):
+    from .timeline import Timeline
+    t = Timeline.load(app, tid)
+    if not rest:
+        d = t.to_dict()
+        pv = Timeline.folder(app) / f"{t.data['id']}_preview.mp4"
+        d["preview_at"] = pv.stat().st_mtime if pv.is_file() else None
+        for tr in d["tracks"]:
+            for c in tr["clips"]:
+                c["name"] = c.get("text") or Path(c.get("src", "")).stem
+                c.pop("src", None)   # paths stay on the server; media is asked for by clip id
+        return d
+    if rest == ["preview"]:
+        f = Timeline.folder(app) / f"{t.data['id']}_preview.mp4"
+        if not f.is_file():
+            raise ApiError(404, "No preview yet. Press Preview.")
+        return FileReply(f)
+    if len(rest) == 2 and rest[0] == "media":
+        _, c = t.find(rest[1])
+        if not c.get("src"):
+            raise ApiError(404, "That clip is text.")
+        return FileReply(Path(c["src"]))
+    raise ApiError(404, "Unknown address.")
+
+
+def _timeline_post(app, tid, op, body):
+    from .timeline import Timeline
+    t = Timeline.load(app, tid)
+    num = lambda k, d=None: float(body[k]) if body.get(k) not in (None, "") else d  # noqa: E731
+    if op == "add":
+        src = body.get("path")
+        item = app.library.get(str(body.get("item") or "")) if body.get("item") else None
+        if item:
+            for role in ("video", "image", "audio"):
+                if item["files"].get(role):
+                    src = item["files"][role][0]
+                    break
+        if not src:
+            raise ApiError(400, "Pick something to add.")
+        track = body.get("track")
+        if not track:
+            suffix = Path(src).suffix.lower()
+            track = "video" if suffix in (".mp4", ".mov", ".webm", ".mkv", ".png", ".jpg", ".jpeg", ".webp") else (
+                "voice" if item and "voice" in item["tags"] else "effects" if item and "effects" in item["tags"] else "music")
+        t.add_clip(track, src, num("start"), num("seconds"), item=item["id"] if item else None)
+    elif op == "text":
+        t.add_text(body.get("track", "titles"), str(body.get("text", "")), num("start", 0.0), num("end", 3.0),
+                   body.get("position", "bottom"))
+    elif op == "move":
+        t.move(body["clip"], num("start", 0.0), body.get("track"))
+    elif op == "trim":
+        t.trim(body["clip"], num("in"), num("out"))
+    elif op == "split":
+        t.split(body["clip"], num("at", 0.0))
+    elif op == "remove":
+        t.remove(body["clip"])
+    elif op == "set":
+        t.set(body["clip"], **(body.get("fields") or {}))
+    elif op == "shape":
+        t.set_shape(body.get("shape", "landscape"))
+    elif op == "rename":
+        t.data["name"] = str(body.get("name", "")).strip()[:80] or t.data["name"]
+        t.save()
+    elif op == "undo":
+        if not t.undo():
+            raise ApiError(409, "Nothing to undo.")
+    elif op == "subtitles":
+        t.subtitles_from_text(str(body.get("text", "")), num("start", 0.0))
+    elif op in ("preview", "render", "transcribe"):
+        if op == "transcribe":
+            _, c = t.find(body["clip"])
+            steps = [{"name": "Subtitles from the voice", "block": "audio.transcribe",
+                      "params": {"audio": c["src"], "timeline": tid, "offset": c["start"] - c["in"]}}]
+            weight = "light"
+        elif op == "preview":
+            steps = [{"name": "Quick preview", "block": "timeline.preview", "params": {"timeline": tid}}]
+            weight = "light"
+        else:
+            steps = [{"name": "Render", "block": "timeline.render", "params": {
+                "timeline": tid, "preset": body.get("preset") or t.data.get("shape"),
+                "burn_subtitles": body.get("burn_subtitles", True)}}]
+            weight = "heavy"
+        jid = app.jobs.create({"preview": "Timeline preview", "render": "Timeline render",
+                               "transcribe": "Subtitles from voice"}[op], steps, weight,
+                              project_id=t.data.get("project_id"), start_now=True)
+        app.runner.publish_job(jid)
+        return {"job": jid}
+    else:
+        raise ApiError(400, "Unknown timeline change.")
+    return _timeline_get(app, tid, [])
+
+
 LIBRARY_ACTIONS = ("pick", "lock", "unlock", "favourite", "export", "again", "variations", "rename",
-                   "lora_package", "test_grid", "try_again", "remove", "fix", "extend", "restyle", "outfit")
+                   "lora_package", "test_grid", "try_again", "remove", "fix", "extend", "restyle", "outfit", "voice")
 
 
 def _library_action(app, iid, action, body):
@@ -481,6 +609,11 @@ def _library_action(app, iid, action, body):
                                    if body.get(k) not in (None, "")}}
         return job({"fix": "Fix a spot", "extend": "Extend", "restyle": "Restyle", "outfit": "Swap outfit"}[action],
                    block, params)
+    if action == "voice":
+        voice = app.library.get(str(body.get("voice") or ""))
+        if not voice or voice["kind"] != "voice":
+            raise ApiError(404, "That voice isn't in the library any more.")
+        return {"id": app.library.update(iid, data={"voice": voice["id"]})}
     if action == "lora_package":
         return job(f"LoRA package for {name}", "lora.package", {"subject": iid}, "light")
     if action == "test_grid":

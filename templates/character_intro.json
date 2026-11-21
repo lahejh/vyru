@@ -1,0 +1,98 @@
+{
+  "id": "character_intro",
+  "name": "Character intro",
+  "group": "Video",
+  "weight": "heavy",
+  "description": "A short clip introducing a library character: a portrait drawn from the sheet, then animated.",
+  "keywords": [
+    "character intro",
+    "introduce",
+    "intro clip",
+    "reveal"
+  ],
+  "needs": [
+    {
+      "key": "character",
+      "label": "Character",
+      "kind": "item",
+      "question": "Which character from the library?",
+      "item_kind": "character"
+    },
+    {
+      "key": "style",
+      "label": "Style",
+      "kind": "choice",
+      "question": "Which style should it be drawn in?",
+      "choices": [
+        {
+          "value": "manhwa",
+          "label": "Manhwa",
+          "picture": "styles/manhwa.webp"
+        },
+        {
+          "value": "anime",
+          "label": "Anime",
+          "picture": "styles/anime.webp"
+        },
+        {
+          "value": "realistic",
+          "label": "Realistic",
+          "picture": "styles/realistic.webp"
+        },
+        {
+          "value": "cartoon",
+          "label": "Cartoon",
+          "picture": "styles/cartoon.webp"
+        },
+        {
+          "value": "painted",
+          "label": "Painted",
+          "picture": "styles/painted.webp"
+        }
+      ]
+    },
+    {
+      "key": "motion",
+      "label": "What they do",
+      "kind": "text",
+      "question": "What should they do in the clip (optional)?",
+      "required": false
+    }
+  ],
+  "steps": [
+    {
+      "name": "Draw the portrait",
+      "block": "image.draw",
+      "params": {
+        "prompt": "portrait of the character, three-quarter view, natural light",
+        "style": "{style}",
+        "shape": "landscape",
+        "characters": [
+          "{character}"
+        ],
+        "people": 1
+      }
+    },
+    {
+      "name": "Animate",
+      "block": "video.animate",
+      "params": {
+        "motion": "turns to the camera and smiles {motion}",
+        "seconds": 5,
+        "characters": [
+          "{character}"
+        ]
+      }
+    }
+  ],
+  "checks": [
+    "character_match",
+    "blur"
+  ],
+  "models": [
+    {
+      "family": "MiniMax H3",
+      "fallbacks": []
+    }
+  ]
+}

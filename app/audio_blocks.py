@@ -110,18 +110,24 @@ def _audio_voice(ctx, params):
           "A sound effect from a description (Stable Audio 3 small, through ComfyUI).", accepts=("text",),
           produces=("audio",))
 def _audio_effects(ctx, params):
-    what = str(params.get("description") or params.get("prompt") or "").strip()
-    if not what:
+    text = str(params.get("description") or params.get("prompt") or "").strip()
+    sounds = [ln.strip(" -•") for ln in text.splitlines() if ln.strip(" -•")]   # one sound per line
+    if not sounds:
         raise PlainError("Describe the sound.", "no_text")
     seconds = max(1.0, min(float(params.get("seconds") or 4), 30.0))
-    got, recipe = run_comfy(ctx, sound_effect(seconds), prompt=what, negative=params.get("negative", "music, speech, voice"),
-                            poll=params.get("poll", 1.0))
-    sound = next((Path(f) for f in got if Path(f).suffix.lower() in media.AUDIO_EXT), None)
-    if not sound:
-        raise PlainError("ComfyUI finished without a sound file.", "no_audio")
-    iid = _keep_audio(ctx, sound, "Sound: " + what[:60], {**recipe, "asked": {"description": what, "seconds": seconds}},
-                      ["effects"])
-    return {"files": [str(sound)], "items": [iid]}
+    files, items = [], []
+    for k, what in enumerate(sounds[:20]):
+        ctx.safe_point()
+        got, recipe = run_comfy(ctx, sound_effect(seconds), prompt=what, negative=params.get("negative", "music, speech, voice"),
+                                poll=params.get("poll", 1.0))
+        sound = next((Path(f) for f in got if Path(f).suffix.lower() in media.AUDIO_EXT), None)
+        if not sound:
+            raise PlainError("ComfyUI finished without a sound file.", "no_audio")
+        items.append(_keep_audio(ctx, sound, "Sound: " + what[:60], {**recipe, "asked": {"description": what, "seconds": seconds}},
+                                 ["effects"]))
+        files.append(str(sound))
+        ctx.progress((k + 1) / len(sounds))
+    return {"files": files, "items": items}
 
 
 @register("audio.transcribe", "Subtitles from voice", "Audio", "light", "audio",
@@ -195,6 +201,17 @@ def _timeline_render(ctx, params):
     return {"files": files, "items": [iid]}
 
 
+@register("timeline.preview", "Timeline preview", "Timeline", "light", None,
+          "A quick low-resolution render of the timeline to watch while editing.", accepts=("timeline",),
+          produces=("video",))
+def _timeline_preview(ctx, params):
+    from .timeline import Timeline
+    t = Timeline.load(ctx.app, params.get("timeline"))
+    out = Timeline.folder(ctx.app) / f"{t.data['id']}_preview.mp4"
+    t.render(out, preview=True)
+    return {"files": [str(out)], "timeline": t.data["id"]}
+
+
 @register("export.video_preset", "Platform video", "Export", "standard", None,
           "Fits a video to a platform size: vertical 1080×1920 or landscape 1920×1080 (or square), with black "
           "bars rather than cropping.", accepts=("video",), produces=("file",))
@@ -213,8 +230,23 @@ def _export_video_preset(ctx, params):
     return {"files": [str(out)], "items": [iid]}
 
 
+def chapter_pictures(ctx, params) -> list[str]:
+    """The chosen picture of every panel of a chapter of the open project, in order."""
+    from .story.blocks import _chapter, project_folder, story_for
+    store, folder = story_for(ctx, params), project_folder(ctx, params)
+    sb = store.storyboard(_chapter(params)) or {}
+    out = []
+    for p in sb.get("panels", []):
+        if p.get("versions"):
+            out.append(str(folder / p["versions"][p.get("chosen", 0)]["file"]))
+    if not out:
+        raise PlainError("That chapter has no drawn panels yet.", "no_panels")
+    return out
+
+
 def _pictures(ctx, params) -> list[Path]:
-    srcs = params.get("images") or params.get("pictures") or ctx.earlier_files()
+    srcs = params.get("images") or params.get("pictures") or (
+        chapter_pictures(ctx, params) if params.get("chapter") else None) or ctx.earlier_files()
     if isinstance(srcs, str):
         srcs = [s for s in srcs.split("|") if s]
     out = []

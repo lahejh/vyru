@@ -1,0 +1,94 @@
+{
+  "id": "short_scene_from_storyboard",
+  "name": "Short scene",
+  "group": "Video",
+  "weight": "heavy",
+  "description": "Gemma splits what you describe into short shots; they are made, joined and put on a timeline.",
+  "keywords": [
+    "short scene",
+    "short film",
+    "video scene",
+    "storyboard to video",
+    "longer video"
+  ],
+  "needs": [
+    {
+      "key": "description",
+      "label": "What happens",
+      "kind": "text",
+      "question": "What happens in the scene?"
+    },
+    {
+      "key": "seconds",
+      "label": "Length",
+      "kind": "number",
+      "question": "How long, in seconds?",
+      "costly": true
+    },
+    {
+      "key": "style",
+      "label": "Style",
+      "kind": "choice",
+      "question": "Which style should it be drawn in?",
+      "choices": [
+        {
+          "value": "manhwa",
+          "label": "Manhwa",
+          "picture": "styles/manhwa.webp"
+        },
+        {
+          "value": "anime",
+          "label": "Anime",
+          "picture": "styles/anime.webp"
+        },
+        {
+          "value": "realistic",
+          "label": "Realistic",
+          "picture": "styles/realistic.webp"
+        },
+        {
+          "value": "cartoon",
+          "label": "Cartoon",
+          "picture": "styles/cartoon.webp"
+        },
+        {
+          "value": "painted",
+          "label": "Painted",
+          "picture": "styles/painted.webp"
+        }
+      ]
+    },
+    {
+      "key": "character",
+      "label": "Character",
+      "kind": "item",
+      "question": "Which character from the library?",
+      "required": false,
+      "item_kind": "character"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Make the shots",
+      "block": "video.long",
+      "params": {
+        "description": "{description}",
+        "seconds": "{seconds}",
+        "style": "{style}",
+        "characters": [
+          "{character}"
+        ]
+      }
+    }
+  ],
+  "checks": [
+    "character_match",
+    "blur"
+  ],
+  "models": [
+    {
+      "family": "MiniMax H3",
+      "fallbacks": []
+    }
+  ]
+}

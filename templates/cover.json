@@ -1,0 +1,108 @@
+{
+  "id": "cover",
+  "name": "Cover",
+  "group": "Comics",
+  "weight": "standard",
+  "description": "A tall cover picture with the title lettered on it (always spelled right).",
+  "keywords": [
+    "cover",
+    "book cover",
+    "comic cover",
+    "title page"
+  ],
+  "needs": [
+    {
+      "key": "scene",
+      "label": "The picture",
+      "kind": "text",
+      "question": "What should the cover show?"
+    },
+    {
+      "key": "title",
+      "label": "Title",
+      "kind": "text",
+      "question": "What is the title?"
+    },
+    {
+      "key": "subtitle",
+      "label": "Line under the title",
+      "kind": "text",
+      "question": "A line under the title (optional)?",
+      "required": false
+    },
+    {
+      "key": "style",
+      "label": "Style",
+      "kind": "choice",
+      "question": "Which style should it be drawn in?",
+      "choices": [
+        {
+          "value": "manhwa",
+          "label": "Manhwa",
+          "picture": "styles/manhwa.webp"
+        },
+        {
+          "value": "anime",
+          "label": "Anime",
+          "picture": "styles/anime.webp"
+        },
+        {
+          "value": "realistic",
+          "label": "Realistic",
+          "picture": "styles/realistic.webp"
+        },
+        {
+          "value": "cartoon",
+          "label": "Cartoon",
+          "picture": "styles/cartoon.webp"
+        },
+        {
+          "value": "painted",
+          "label": "Painted",
+          "picture": "styles/painted.webp"
+        }
+      ]
+    },
+    {
+      "key": "character",
+      "label": "Character",
+      "kind": "item",
+      "question": "Which character from the library?",
+      "required": false,
+      "item_kind": "character"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Draw the cover",
+      "block": "image.draw",
+      "params": {
+        "prompt": "{scene}",
+        "style": "{style}",
+        "shape": "portrait",
+        "characters": [
+          "{character}"
+        ]
+      }
+    },
+    {
+      "name": "Letter the title",
+      "block": "image.add_title",
+      "params": {
+        "title": "{title}",
+        "subtitle": "{subtitle}",
+        "position": "top"
+      }
+    }
+  ],
+  "checks": [
+    "blur",
+    "stray_text"
+  ],
+  "models": [
+    {
+      "family": "MOSS",
+      "fallbacks": []
+    }
+  ]
+}

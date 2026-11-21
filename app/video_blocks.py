@@ -218,6 +218,15 @@ def _video_long(ctx, params):
     from .story.writer import Gemma
     total = max(4.0, min(float(params.get("seconds") or 30), 1200))
     description = str(params.get("description") or params.get("script") or "").strip()
+    if not description and params.get("chapter"):   # a trailer: the chapter's summary from the story memory
+        from .story.blocks import _chapter, story_for
+        store = story_for(ctx, params)
+        n = _chapter(params)
+        mem = store.memory()
+        summary = (mem.get("summaries") or {}).get(str(n), "")
+        if not summary:
+            raise PlainError("That chapter has no summary in the story memory yet.", "no_summary")
+        description = f"A trailer for this chapter: {summary}"
     if not description:
         raise PlainError("Describe what happens in the video.", "no_description")
     raw = Gemma(ctx).json([

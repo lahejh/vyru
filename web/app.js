@@ -377,6 +377,15 @@ async function itemPage(c, id) {
           fileThumb(id, "option", n, `Sheet option ${n + 1}`),
           h("button", { class: "btn primary", onclick: () => act("pick", { option: n + 1 }) }, `Use option ${n + 1}`))))));
     }
+    const voices = h("select", { "aria-label": "Voice" }, h("option", { value: "" }, "No voice yet"));
+    api("library?kind=voice").then((vs) => vs.forEach((v) => voices.append(h("option", { value: v.id, selected: v.id === it.data.voice }, v.name))));
+    voices.addEventListener("change", () => voices.value && api(`library/${id}/voice`, { voice: voices.value }).then(() => toast("Voice linked.")));
+    const sample = h("input", { type: "file", accept: "audio/*", class: "hidden", "aria-label": "Voice sample" });
+    sample.addEventListener("change", async () => { if (!sample.files[0]) return; const up = await upload(sample.files[0]);
+      await api("library/voice", { sample: up.path, name: `${card.name || it.name}'s voice`, character: id }); toast("Saving the voice — it is linked when ready."); });
+    parts.push(h("section", { class: "card" }, h("h3", {}, "Voice"),
+      h("p", { class: "muted small" }, "Voice lines for this character are spoken in this voice. A new voice needs 10–30 seconds of clear speech."),
+      h("div", { class: "row" }, voices, h("button", { class: "btn", onclick: () => sample.click() }, "New voice from a sample…"), sample)));
     parts.push(h("section", { class: "card" }, h("h3", {}, "Make a LoRA"),
       h("p", { class: "muted small" }, "For a character you use a lot. Vyru packs a training set for HBL (you carry it over); after training, bring the LoRA back and check the test grid."),
       h("div", { class: "row" },
@@ -584,8 +593,119 @@ function laterScreen(c) {
     h("p", { class: "muted" }, "This screen is built and signed off in its own part of the build, following the approved mockup.")));
 }
 
+// ------------------------------------------------------------------ Timeline
+const TRACK_NAMES = { video: "Video and pictures", voice: "Voices", music: "Music", effects: "Sound effects", subtitles: "Subtitles", titles: "Titles" };
+
+async function timelineScreen(c) {
+  const all = await api("timelines");
+  if (!state.timeline || !all.some((t) => t.id === state.timeline)) state.timeline = all.length ? all[0].id : null;
+  const pick = h("select", { "aria-label": "Timeline" }, h("option", { value: "" }, all.length ? "Choose a timeline…" : "No timelines yet"),
+    all.map((t) => h("option", { value: t.id, selected: t.id === state.timeline }, `${t.name} (${t.duration.toFixed(1)} s)`)));
+  pick.addEventListener("change", () => { state.timeline = pick.value || null; show("timeline"); });
+  const name = h("input", { "aria-label": "New timeline name", placeholder: "New timeline name" });
+  const shape = h("select", { "aria-label": "Shape" }, [["landscape", "Landscape 16:9"], ["vertical", "Vertical 9:16"], ["square", "Square"]].map(([v, l]) => h("option", { value: v }, l)));
+  const make = async () => { const t = await api("timelines", { name: name.value.trim() || "New timeline", shape: shape.value, project: state.project }); state.timeline = t.id; show("timeline"); };
+  c.append(h("section", { class: "card" }, h("div", { class: "row" }, pick, name, shape, h("button", { class: "btn", onclick: make }, "New timeline"))));
+  if (!state.timeline) { c.append(h("p", { class: "muted" }, "Make a timeline, then add clips, pictures, voices and music from the Library.")); return; }
+  const box = h("div");
+  c.append(box);
+  renderTimeline(box, await api(`timelines/${state.timeline}`));
+}
+
+function renderTimeline(box, t) {
+  const pps = state.pps || Math.max(20, Math.min(120, 1000 / Math.max(t.duration, 5)));   // pixels per second
+  const sel = state.clip;
+  const op = async (verb, body = {}) => {
+    try { const res = await api(`timelines/${t.id}/${verb}`, body);
+      if (res.job) { toast(verb === "render" ? "Rendering — follow it in the Queue." : verb === "preview" ? "Making the preview…" : "Started."); watchJob(res.job, () => show("timeline")); return; }
+      renderTimeline(box, res);
+    } catch (e) { toast(e.message || String(e)); }
+  };
+  const playhead = h("input", { type: "range", min: 0, max: Math.max(1, t.duration), step: 0.1, value: state.playhead || 0, "aria-label": "Playhead", class: "wide" });
+  const at = h("span", { class: "muted small" }, `${(+playhead.value).toFixed(1)} s`);
+  const preview = t.preview_at ? h("video", { controls: true, class: "tlpreview", src: `/api/timelines/${t.id}/preview?v=${t.preview_at}`, preload: "metadata" })
+    : h("p", { class: "muted small" }, "No preview yet. Press Preview to make a quick one.");
+  const preset = h("select", { "aria-label": "Render size" }, [["landscape", "Landscape 1920×1080"], ["vertical", "Vertical 1080×1920"], ["square", "Square 1080×1080"]].map(([v, l]) => h("option", { value: v, selected: v === t.shape }, l)));
+  const tracks = h("div", { class: "tracks" });
+  const width = Math.max(600, (t.duration + 10) * pps);
+  for (const tr of t.tracks) {
+    const lane = h("div", { class: "lane", "data-track": tr.id });
+    lane.style.width = width + "px";
+    for (const cl of tr.clips) {
+      const el = h("div", { class: "clip " + tr.kind + (sel === cl.id ? " on" : ""), title: cl.name, tabindex: 0 },
+        h("span", { class: "grip l" }), h("span", { class: "cname" }, cl.name), h("span", { class: "grip r" }));
+      el.style.left = (cl.start * pps) + "px"; el.style.width = Math.max(8, (cl.out - cl.in) * pps) + "px";
+      let drag = null;
+      el.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, mode: e.target.classList.contains("l") ? "l" : e.target.classList.contains("r") ? "r" : "m", left: cl.start * pps, w: (cl.out - cl.in) * pps };
+        el.setPointerCapture(e.pointerId); state.clip = cl.id; });
+      el.addEventListener("pointermove", (e) => { if (!drag) return; const dx = e.clientX - drag.x;
+        if (drag.mode === "m") el.style.left = Math.max(0, drag.left + dx) + "px";
+        else if (drag.mode === "r") el.style.width = Math.max(8, drag.w + dx) + "px";
+        else { el.style.left = Math.max(0, drag.left + dx) + "px"; el.style.width = Math.max(8, drag.w - dx) + "px"; } });
+      el.addEventListener("pointerup", (e) => { if (!drag) return; const dx = (e.clientX - drag.x) / pps; const mode = drag.mode; drag = null;
+        if (Math.abs(dx) < 0.05) { renderTimeline(box, t); return; }
+        if (mode === "m") op("move", { clip: cl.id, start: Math.max(0, cl.start + dx).toFixed(2) });
+        else if (mode === "r") op("trim", { clip: cl.id, out: (cl.out + dx).toFixed(2) });
+        else op("trim", { clip: cl.id, in: Math.max(0, cl.in + dx).toFixed(2) }); });
+      lane.append(el);
+    }
+    tracks.append(h("div", { class: "trackrow" }, h("div", { class: "tlabel small" }, TRACK_NAMES[tr.kind] || tr.kind), h("div", { class: "lanewrap" }, lane)));
+  }
+  const line = h("div", { class: "playline" });
+  const moveLine = () => { line.style.left = (+playhead.value * pps) + "px"; at.textContent = `${(+playhead.value).toFixed(1)} s`; state.playhead = +playhead.value; };
+  playhead.addEventListener("input", moveLine);
+  tracks.append(line); moveLine();
+  // the selected clip
+  let inspector = h("p", { class: "muted small" }, "Click a clip to change it. Drag a clip to move it; drag its edges to trim.");
+  const found = t.tracks.flatMap((tr) => tr.clips.map((cl) => ({ tr, cl }))).find((x) => x.cl.id === sel);
+  if (found) {
+    const { tr, cl } = found;
+    const num = (label, key, v, step = 0.1) => { const i = h("input", { type: "number", step, value: v, class: "num", "aria-label": label });
+      i.addEventListener("change", () => op("set", { clip: cl.id, fields: { [key]: i.value } })); return h("label", { class: "row small" }, label, i); };
+    inspector = h("div", { class: "row" }, h("strong", {}, cl.name),
+      cl.kind === "text" ? (() => { const tx = h("input", { value: cl.text, "aria-label": "Text", class: "wide" });
+        tx.addEventListener("change", () => op("set", { clip: cl.id, fields: { text: tx.value } })); return tx; })() : null,
+      cl.kind !== "text" ? num("Fade in (s)", "fade_in", cl.fade_in || 0) : null, cl.kind !== "text" ? num("Fade out (s)", "fade_out", cl.fade_out || 0) : null,
+      cl.kind === "audio" || cl.kind === "video" ? num("Volume (dB)", "volume_db", cl.volume_db || 0, 1) : null,
+      h("button", { class: "btn", onclick: () => op("split", { clip: cl.id, at: playhead.value }) }, "Split at the playhead"),
+      tr.kind === "voice" ? h("button", { class: "btn", onclick: () => op("transcribe", { clip: cl.id }) }, "Subtitles from this voice") : null,
+      h("button", { class: "btn ghost", onclick: () => { state.clip = null; op("remove", { clip: cl.id }); } }, "Remove"));
+  }
+  // adding
+  const libPick = h("select", { "aria-label": "Add from the library" }, h("option", { value: "" }, "Add from the library…"));
+  api("library?kind=result").then((items) => items.filter((i) => i.files.video || i.files.image || i.files.audio).slice(0, 60)
+    .forEach((i) => libPick.append(h("option", { value: i.id }, (i.files.video ? "▶ " : i.files.audio ? "♪ " : "▣ ") + i.name))));
+  libPick.addEventListener("change", () => libPick.value && op("add", { item: libPick.value, start: null }));
+  const music = h("input", { type: "file", accept: "audio/*,video/*,image/*", class: "hidden", "aria-label": "Add your own file" });
+  music.addEventListener("change", async () => { if (!music.files[0]) return; const up = await upload(music.files[0]);
+    const isAudio = music.files[0].type.startsWith("audio"); op("add", { path: up.path, track: isAudio ? "music" : "video" }); });
+  const title = h("input", { "aria-label": "Title text", placeholder: "Title text" });
+  const script = h("textarea", { "aria-label": "Script for subtitles", placeholder: "Paste the script to make subtitles from it", rows: 2, class: "wide" });
+  box.replaceChildren(
+    h("section", { class: "card" }, h("div", { class: "row between" }, h("h3", {}, t.name), h("span", { class: "muted small" }, `${t.duration.toFixed(1)} s · ${t.shape}`)),
+      preview,
+      h("div", { class: "row" },
+        h("button", { class: "btn", disabled: !t.can_undo, onclick: () => op("undo") }, "Undo"),
+        h("button", { class: "btn", onclick: () => op("preview") }, "Preview"),
+        preset, h("button", { class: "btn primary", onclick: () => op("render", { preset: preset.value }) }, "Render"),
+        h("button", { class: "btn ghost", onclick: () => { state.pps = Math.min(200, pps * 1.5); renderTimeline(box, t); } }, "Zoom in"),
+        h("button", { class: "btn ghost", onclick: () => { state.pps = Math.max(8, pps / 1.5); renderTimeline(box, t); } }, "Zoom out"))),
+    h("section", { class: "card" }, h("div", { class: "row" }, playhead, at), h("div", { class: "tlscroll" }, tracks), inspector),
+    h("section", { class: "card" }, h("h3", {}, "Add"),
+      h("div", { class: "row" }, libPick, h("button", { class: "btn", onclick: () => music.click() }, "Add your own music or clip…"), music),
+      h("div", { class: "row" }, title, h("button", { class: "btn", onclick: () => title.value.trim() && op("text", { track: "titles", text: title.value.trim(), start: playhead.value, end: (+playhead.value + 3).toFixed(1), position: "middle" }) }, "Add a title at the playhead")),
+      h("div", { class: "row" }, script, h("button", { class: "btn", onclick: () => script.value.trim() && op("subtitles", { text: script.value, start: playhead.value }) }, "Subtitles from the script"))));
+}
+
+function watchJob(jid, done) {
+  const tick = async () => { const j = await api(`jobs/${jid}`);
+    if (["done", "failed", "stopped"].includes(j.state)) { if (j.state !== "done") toast(j.error_plain || "It stopped."); done(j); return; }
+    setTimeout(tick, 1500); };
+  setTimeout(tick, 1200);
+}
+
 const SCREENS = { home: homeScreen, project: projectScreen, queue: queueScreen, templates: templatesScreen, library: libraryScreen,
-  help: helpScreen, system: systemScreen, later: laterScreen };
+  timeline: timelineScreen, help: helpScreen, system: systemScreen, later: laterScreen };
 
 // ------------------------------------------------------------------ top bar and live updates
 function applyLook(theme, mode) {

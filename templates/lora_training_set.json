@@ -1,0 +1,32 @@
+{
+  "id": "lora_training_set",
+  "name": "LoRA training set",
+  "group": "Characters",
+  "weight": "light",
+  "description": "Packs a training set for a character or style kit to train on HBL (captions without the never-changing traits).",
+  "keywords": [
+    "lora",
+    "training set",
+    "train",
+    "lora package"
+  ],
+  "needs": [
+    {
+      "key": "subject",
+      "label": "Character or style kit",
+      "kind": "item",
+      "question": "Which character or style kit?",
+      "item_kind": "character"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Pack the training set",
+      "block": "lora.package",
+      "params": {
+        "subject": "{subject}"
+      }
+    }
+  ],
+  "checks": []
+}

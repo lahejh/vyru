@@ -1,0 +1,40 @@
+{
+  "id": "variations",
+  "name": "Variations",
+  "group": "Images",
+  "weight": "standard",
+  "description": "Three new versions of a picture: from its recipe with new seeds, or small changes by MOSS edit.",
+  "keywords": [
+    "variations",
+    "more like this",
+    "alternatives",
+    "versions"
+  ],
+  "needs": [
+    {
+      "key": "picture",
+      "label": "Picture",
+      "kind": "image",
+      "question": "Which picture?"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Make variations",
+      "block": "image.variations",
+      "params": {
+        "image": "{picture}",
+        "count": 3
+      }
+    }
+  ],
+  "checks": [
+    "blur"
+  ],
+  "models": [
+    {
+      "family": "MOSS",
+      "fallbacks": []
+    }
+  ]
+}

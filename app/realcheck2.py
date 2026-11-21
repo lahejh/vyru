@@ -142,7 +142,115 @@ def check_edits(c: Check) -> None:
     c.keep("edit-source", c.app.library.get(base)["files"].get("image", []))
 
 
-CHECKS = {"characters": check_characters, "edits": check_edits}
+def check_video(c: Check) -> None:
+    from . import media
+    job, res, _ = c.job("Real check: still for video", "image.draw",
+                        {"prompt": "a made-up paper kite with a long red tail tied to a fence post on a windy hill, "
+                                   "grass and clouds", "style": "cartoon", "shape": "landscape", "people": 0})
+    still = (res.get("files") or [None])[0]
+    if not still:
+        c.record("A still to animate", False)
+        return
+    c.keep("video-still", [still])
+    job, res, secs = c.job("Real check: animate a still", "video.animate",
+                           {"image": still, "motion": "the kite flutters and tugs at its string in the wind",
+                            "seconds": 4, "quality": "normal"}, "heavy")
+    clip = (res.get("files") or [None])[0]
+    info = media.probe(c.app, Path(clip)) if clip else {}
+    c.record("A still animated (MiniMax H3, with sound)", job["state"] == "done" and info.get("video"),
+             f"{secs} s for 4 s of video; {info.get('width')}×{info.get('height')}, {info.get('duration')} s, "
+             f"sound: {info.get('audio')}; face check {json.dumps((res.get('checks') or [{}])[0])[:200]}")
+    if not clip:
+        return
+    c.keep("video-clip", [clip])
+    c.made["clip"] = clip
+    c.keep("video-frames", media.sample_frames(c.app, Path(clip), c.out / "frames-clip", 4))
+    job, res, secs = c.job("Real check: carry on the clip", "video.extend",
+                           {"video": clip, "motion": "the string snaps and the kite lifts away over the hill",
+                            "seconds": 4, "anchor": still}, "heavy")
+    files = res.get("files") or []
+    c.record("Clip carried on from its last frame (re-anchored to the still) and joined", job["state"] == "done" and len(files) == 2,
+             f"{secs} s; joined length {media.probe(c.app, Path(files[1]))['duration'] if len(files) == 2 else '-'} s")
+    c.keep("video-carried-on", files)
+
+
+def check_audio(c: Check) -> None:
+    from . import media
+    job, res, secs = c.job("Real check: default voice", "audio.voice",
+                           {"text": "Welcome to the made-up harbour. The lanterns are lit, the boats are in, and "
+                                    "tonight the gulls are unusually quiet. Nobody knows why, but everybody has a guess.",
+                            "per_line": False})
+    first = (res.get("files") or [None])[0]
+    info = media.probe(c.app, Path(first)) if first else {}
+    c.record("Chatterbox speaks a made-up line (default voice)", job["state"] == "done" and info.get("audio"),
+             f"{secs} s; {round(info.get('duration', 0), 1)} s of speech")
+    if not first:
+        return
+    c.keep("voice-default", [first])
+    job, res, _ = c.job("Real check: voice from a sample", "voice.from_sample",
+                        {"sample": first, "name": "Real check narrator", "language": "en"}, "light")
+    vid = res.get("voice")
+    c.record("A voice saved from a sample", bool(vid), "; ".join(res.get("notes") or []))
+    if vid:
+        c.app.library.retag(vid, add=["realcheck"])
+        job, res, secs = c.job("Real check: lines in that voice", "audio.voice",
+                               {"voice": vid, "text": "Two made-up lines.\nSpoken one after the other."})
+        c.record("Voice lines in the saved voice, one file per line", job["state"] == "done" and len(res.get("files", [])) == 2,
+                 f"{secs} s")
+        c.keep("voice-lines", res.get("files"))
+        c.made["voice_line"] = (res.get("files") or [None])[0]
+    job, res, secs = c.job("Real check: subtitles from speech", "audio.transcribe", {"audio": first}, "light")
+    srt = (res.get("files") or [None])[0]
+    text = Path(srt).read_text(encoding="utf-8") if srt else ""
+    c.record("faster-whisper writes subtitles from the speech", job["state"] == "done" and (res.get("segments") or 0) > 0,
+             f"{secs} s; {res.get('segments')} lines; language {res.get('language')}; "
+             f"heard 'harbour': {'harbour' in text.lower()}")
+    c.keep("subtitles", [srt] if srt else [])
+    job, res, secs = c.job("Real check: sound effect", "audio.effects",
+                           {"description": "a made-up wooden door creaking open slowly", "seconds": 3})
+    c.record("Stable Audio 3 small makes a sound effect", job["state"] == "done", f"{secs} s")
+    c.keep("sound-effect", res.get("files"))
+    c.made["effect"] = (res.get("files") or [None])[0]
+    c.made["speech"] = first
+
+
+def check_timeline(c: Check) -> None:
+    from . import media
+    from .timeline import Timeline
+    t = Timeline.new(c.app, "Real check timeline", "landscape")
+    clip = c.made.get("clip")
+    if clip:
+        t.add_clip("video", clip)
+    still = c.out / "video-still-0.png"
+    if still.is_file():
+        added = t.add_clip("video", str(still), seconds=3)
+        t.set(added["id"], fade_in=0.5, fade_out=0.5)
+    if c.made.get("speech"):
+        t.add_clip("voice", c.made["speech"], start=0.5)
+    if c.made.get("effect"):
+        t.add_clip("effects", c.made["effect"], start=1.0)
+    music = c.out / "made-up-music.wav"
+    from .standins import sample_wav
+    music.write_bytes(sample_wav(8.0, 48000, 220.0))
+    t.add_clip("music", str(music), start=0)
+    t.add_text("titles", "A made-up harbour", 0.0, 2.0, "middle")
+    t.subtitles_from_text("Welcome to the made-up harbour. The lanterns are lit.", 0.5)
+    job, res, secs = c.job("Real check: timeline preview", "timeline.preview", {"timeline": t.data["id"]}, "light")
+    c.record("Timeline preview rendered", job["state"] == "done", f"{secs} s for {t.duration()} s")
+    job, res, secs = c.job("Real check: timeline final (vertical)", "timeline.render",
+                           {"timeline": t.data["id"], "preset": "vertical"}, "heavy")
+    out = (res.get("files") or [None])[0]
+    info = media.probe(c.app, Path(out)) if out else {}
+    c.record("Timeline final render (vertical 1080×1920, sound, titles, subtitles, music under voice)",
+             job["state"] == "done" and (info.get("width"), info.get("height")) == (1080, 1920),
+             f"{secs} s; {info.get('duration')} s; sound {info.get('audio')}")
+    if out:
+        c.keep("timeline-final", res.get("files"))
+        c.keep("timeline-frames", media.sample_frames(c.app, Path(out), c.out / "frames-timeline", 4))
+
+
+CHECKS = {"characters": check_characters, "edits": check_edits, "video": check_video, "audio": check_audio,
+          "timeline": check_timeline}
 
 
 def run(parts=ALL_PARTS, app: VyruApp | None = None, say=print) -> int:

@@ -1,0 +1,93 @@
+{
+  "id": "illustration_with_dialogue",
+  "name": "Single illustration with dialogue",
+  "group": "Comics",
+  "weight": "standard",
+  "description": "One picture with its words lettered underneath.",
+  "keywords": [
+    "illustration with dialogue",
+    "single panel",
+    "one panel",
+    "quote picture"
+  ],
+  "needs": [
+    {
+      "key": "scene",
+      "label": "The scene",
+      "kind": "text",
+      "question": "What should the picture show?"
+    },
+    {
+      "key": "dialogue",
+      "label": "The words",
+      "kind": "text",
+      "question": "What is said (Name: line)?"
+    },
+    {
+      "key": "style",
+      "label": "Style",
+      "kind": "choice",
+      "question": "Which style should it be drawn in?",
+      "choices": [
+        {
+          "value": "manhwa",
+          "label": "Manhwa",
+          "picture": "styles/manhwa.webp"
+        },
+        {
+          "value": "anime",
+          "label": "Anime",
+          "picture": "styles/anime.webp"
+        },
+        {
+          "value": "realistic",
+          "label": "Realistic",
+          "picture": "styles/realistic.webp"
+        },
+        {
+          "value": "cartoon",
+          "label": "Cartoon",
+          "picture": "styles/cartoon.webp"
+        },
+        {
+          "value": "painted",
+          "label": "Painted",
+          "picture": "styles/painted.webp"
+        }
+      ]
+    },
+    {
+      "key": "character",
+      "label": "Character",
+      "kind": "item",
+      "question": "Which character from the library?",
+      "required": false,
+      "item_kind": "character"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Draw and letter",
+      "block": "comic.strip",
+      "params": {
+        "idea": "{scene}",
+        "dialogue": "{dialogue}",
+        "style": "{style}",
+        "panels": 1,
+        "characters": [
+          "{character}"
+        ]
+      }
+    }
+  ],
+  "checks": [
+    "blur",
+    "stray_text"
+  ],
+  "models": [
+    {
+      "family": "MOSS",
+      "fallbacks": []
+    }
+  ]
+}

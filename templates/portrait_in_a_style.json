@@ -1,0 +1,88 @@
+{
+  "id": "portrait_in_a_style",
+  "name": "Portrait in a style",
+  "group": "Images",
+  "weight": "standard",
+  "description": "A head-and-shoulders portrait of someone you describe, or of a library character, in the style you pick.",
+  "keywords": [
+    "portrait",
+    "headshot",
+    "profile picture",
+    "avatar"
+  ],
+  "needs": [
+    {
+      "key": "who",
+      "label": "Who",
+      "kind": "text",
+      "question": "Who is it (or describe them)?"
+    },
+    {
+      "key": "style",
+      "label": "Style",
+      "kind": "choice",
+      "question": "Which style should it be drawn in?",
+      "choices": [
+        {
+          "value": "manhwa",
+          "label": "Manhwa",
+          "picture": "styles/manhwa.webp"
+        },
+        {
+          "value": "anime",
+          "label": "Anime",
+          "picture": "styles/anime.webp"
+        },
+        {
+          "value": "realistic",
+          "label": "Realistic",
+          "picture": "styles/realistic.webp"
+        },
+        {
+          "value": "cartoon",
+          "label": "Cartoon",
+          "picture": "styles/cartoon.webp"
+        },
+        {
+          "value": "painted",
+          "label": "Painted",
+          "picture": "styles/painted.webp"
+        }
+      ]
+    },
+    {
+      "key": "character",
+      "label": "Character",
+      "kind": "item",
+      "question": "Which character from the library?",
+      "required": false,
+      "item_kind": "character"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Draw the portrait",
+      "block": "image.draw",
+      "params": {
+        "prompt": "head-and-shoulders portrait of {who}, looking at the viewer",
+        "style": "{style}",
+        "shape": "portrait",
+        "people": 1,
+        "characters": [
+          "{character}"
+        ]
+      }
+    }
+  ],
+  "checks": [
+    "blur",
+    "prompt_match",
+    "character_match"
+  ],
+  "models": [
+    {
+      "family": "MOSS",
+      "fallbacks": []
+    }
+  ]
+}

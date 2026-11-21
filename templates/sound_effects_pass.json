@@ -1,0 +1,40 @@
+{
+  "id": "sound_effects_pass",
+  "name": "Sound effects pass",
+  "group": "Audio",
+  "weight": "standard",
+  "description": "One sound effect per line you write, ready for the timeline.",
+  "keywords": [
+    "sound effects",
+    "sfx",
+    "sounds",
+    "foley"
+  ],
+  "needs": [
+    {
+      "key": "sounds",
+      "label": "Sounds",
+      "kind": "text",
+      "question": "Which sounds (one per line)?"
+    },
+    {
+      "key": "seconds",
+      "label": "Length",
+      "kind": "number",
+      "question": "How long each (seconds)?",
+      "required": false,
+      "default": 4
+    }
+  ],
+  "steps": [
+    {
+      "name": "Make the sounds",
+      "block": "audio.effects",
+      "params": {
+        "description": "{sounds}",
+        "seconds": "{seconds}"
+      }
+    }
+  ],
+  "checks": []
+}

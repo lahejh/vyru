@@ -1,0 +1,30 @@
+{
+  "id": "print_pdf",
+  "name": "Print PDF",
+  "group": "Export",
+  "weight": "light",
+  "description": "A chapter's panels or pages as one print-ready PDF.",
+  "keywords": [
+    "pdf",
+    "print",
+    "printable"
+  ],
+  "needs": [
+    {
+      "key": "chapter",
+      "label": "Chapter",
+      "kind": "number",
+      "question": "Which chapter (its number)?"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Make the PDF",
+      "block": "export.pdf",
+      "params": {
+        "chapter": "{chapter}"
+      }
+    }
+  ],
+  "checks": []
+}

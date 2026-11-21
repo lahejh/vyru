@@ -1,0 +1,53 @@
+{
+  "id": "comic_page",
+  "name": "Comic page",
+  "group": "Comics",
+  "weight": "light",
+  "description": "Puts a chapter's panels together on print-size pages (2×3 grid, white gutters).",
+  "keywords": [
+    "comic page",
+    "page layout",
+    "panels on a page",
+    "print page"
+  ],
+  "needs": [
+    {
+      "key": "chapter",
+      "label": "Chapter",
+      "kind": "number",
+      "question": "Which chapter (its number)?"
+    },
+    {
+      "key": "layout",
+      "label": "Layout",
+      "kind": "choice",
+      "question": "Which layout?",
+      "choices": [
+        {
+          "value": "grid6",
+          "label": "2×3 grid"
+        },
+        {
+          "value": "grid4",
+          "label": "2×2 grid"
+        },
+        {
+          "value": "strip4",
+          "label": "Four in a column"
+        }
+      ],
+      "default": "grid6"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Lay out the page",
+      "block": "comic.page",
+      "params": {
+        "chapter": "{chapter}",
+        "layout": "{layout}"
+      }
+    }
+  ],
+  "checks": []
+}
