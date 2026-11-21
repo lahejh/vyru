@@ -91,8 +91,13 @@ def _comfy_workflow(ctx, params):
     ctx.acquire_gpu("comfyui", need_mb=params.get("need_mb", 0))
     comfy = ctx.app.comfy
     prompt_id = comfy.queue(filled)
-    history = comfy.wait(prompt_id, timeout=params.get("timeout", 3600),
-                         on_progress=lambda running: ctx.progress(None), safe_point=ctx.safe_point)
+    from .engine.jobs import InterruptForPause, JobStopped
+    try:
+        history = comfy.wait(prompt_id, timeout=params.get("timeout", 3600), poll=params.get("poll", 1.0),
+                             on_progress=lambda running: ctx.progress(None), safe_point=ctx.poll_point)
+    except (InterruptForPause, JobStopped):
+        comfy.interrupt()  # frees the card now; this piece is redone after the pause
+        raise
     saved = []
     for f in comfy.outputs(history):
         data = comfy.view(f["filename"], f.get("subfolder", ""), f.get("type", "output"))

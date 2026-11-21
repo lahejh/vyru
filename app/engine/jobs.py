@@ -29,6 +29,11 @@ class StepStalled(TimeoutError):
     pass
 
 
+class InterruptForPause(Exception):
+    """A game started (or Pause everything) while an outside program was working: that
+    piece of work is interrupted and redone after the pause, so the card is free at once."""
+
+
 @dataclass
 class StepSpec:
     name: str
@@ -110,6 +115,11 @@ class StepContext:
     def safe_point(self) -> None:
         self.runner.safe_point(self.job["id"], self.key)
 
+    def poll_point(self) -> None:
+        """Called while ComfyUI or another program works. Stop and games interrupt;
+        heat waits for the current piece to finish (no work wasted)."""
+        self.runner.poll_point(self.job["id"], self.key)
+
     def acquire_gpu(self, holder: str, need_mb: int = 0) -> None:
         self.runner.gpu.acquire(holder, need_mb)
 
@@ -144,10 +154,11 @@ class Runner:
         self.store.recover()
 
     # ------------------------------------------------------------ monitoring
-    def tick(self, force: bool = False) -> None:
-        """One look at the card: temperature and games. Rate-limited."""
+    def tick(self, force: bool = False, interval: float = 1.0) -> None:
+        """One look at the card: temperature and games. Rate-limited (every second while
+        working, every few seconds while idle)."""
         now = time.monotonic()
-        if not force and now - self._last_tick < 1.0:
+        if not force and now - self._last_tick < interval:
             return
         self._last_tick = now
         reading = self.monitor.read()
@@ -238,6 +249,15 @@ class Runner:
         if released:
             self.events.publish("resumed", {})
 
+    def poll_point(self, jid: str, key: str | None = None) -> None:
+        self.tick()
+        if key:
+            self.watchdog.progress(key)
+        if jid in self._stop_requests or jid in self._pause_requests:
+            raise JobStopped("pause" if jid in self._pause_requests and jid not in self._stop_requests else "")
+        if self.pause_reasons & {"game", "user"}:
+            raise InterruptForPause()
+
     def _window_open(self) -> bool:
         return in_window(self.clock(), self.settings.get("overnight_start"), self.settings.get("overnight_end"))
 
@@ -256,7 +276,7 @@ class Runner:
 
     def run_next(self) -> str | None:
         """Run one job to its end (or until it stops). Returns its id, or None if nothing to run."""
-        self.tick()
+        self.tick(interval=1.0 if self.current_job else 5.0)
         if self.pause_reasons:
             return None
         job = self.next_job()
@@ -317,6 +337,12 @@ class Runner:
             except JobStopped:
                 self.store.set_step(jid, idx, state="queued")
                 raise
+            except InterruptForPause:
+                self.log.write("step_interrupted", job=jid, step=idx)
+                self.store.set_step(jid, idx, state="queued")
+                attempts -= 1          # not a failure: redo it after the pause
+                self.safe_point(jid)   # waits here, card freed, until the pause ends
+                continue
             except Exception as e:  # noqa: BLE001
                 problem: Problem = explain(e)
                 self.store.set_step(jid, idx, state="failed", finished=time.time())

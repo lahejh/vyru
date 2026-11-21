@@ -171,6 +171,7 @@ class FakeComfy(_Server):
         self.fail_next: list[str] = []      # error messages for the next prompts
         self.models_loaded = False
         self.free_calls = 0
+        self.interrupts = 0
         self.uploads: dict[str, bytes] = {}
         self.node_types = node_types or ["KSampler", "CLIPTextEncode", "EmptyLatentImage", "SaveImage",
                                          "LoadImage", "CheckpointLoaderSimple", "VAEDecode"]
@@ -229,6 +230,7 @@ class _ComfyHandler(_Handler):
             return self._json({})
         if url.path == "/interrupt":
             self._body()
+            c.interrupts += 1
             return self._json({})
         if url.path == "/upload/image":
             raw = self._body()

@@ -26,6 +26,7 @@ FIXES = {
     "open_sketchup": "Open SketchUp",
     "lighter_settings": "Try lighter settings",
     "free_space": "Open Cleanup",
+    "open_models": "Open Models",
 }
 
 
@@ -50,6 +51,9 @@ def explain(error: BaseException) -> Problem:
                        retry_lighter=True)
     if isinstance(error, ServiceError):
         return Problem("service_error", f"{error.service} reported an error while working on this step.")
+    if isinstance(error, FileNotFoundError):
+        return Problem("missing_file", "A file this step needs isn't installed yet, such as a workflow or a model. "
+                       "System → Models can fetch it after your approval.", "open_models")
     if isinstance(error, OSError) and getattr(error, "errno", None) == 28:
         return Problem("disk_full", "The drive is full. Free some space, then press Retry.", "free_space")
     return Problem("unexpected", "Something unexpected went wrong in this step. The technical log has the details.")

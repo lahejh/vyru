@@ -131,6 +131,28 @@ class PauseTests(AppTestCase):
         self.assertEqual(self.app.jobs.get(jid)["state"], "done")
         self.assertTrue(self.app.log.find("paused_game"))
 
+    def test_game_interrupts_comfy_and_redoes_the_piece(self):
+        """A game starting while ComfyUI draws interrupts that picture and redoes it after the game"""
+        self.comfy.run_seconds = 1.5
+        jid = self.app.jobs.create("made-up picture", [{"name": "draw", "block": "comfy.workflow", "params": {
+            "workflow": "test_txt2img", "prompt": "fox", "poll": 0.05}}], "standard")
+        game = (5150, "C+G", r"C:\XboxGames\MadeUp\Content\madeup.exe", 4000)
+        t = threading.Thread(target=self.app.runner.run_next)
+        t.start()
+        time.sleep(0.3)
+        self.smi.processes.append(game)
+        self.app.runner._last_tick = 0
+        time.sleep(0.6)
+        self.assertGreaterEqual(self.comfy.interrupts, 1)
+        self.assertIsNone(self.app.gpu.holder)
+        self.smi.processes.clear()
+        self.app.runner._last_tick = 0
+        t.join(15)
+        job = self.app.jobs.get(jid)
+        self.assertEqual(job["state"], "done")
+        self.assertEqual(len(self.comfy.prompts), 2)  # the interrupted picture was drawn again
+        self.assertEqual(job["steps"][0]["attempts"], 1)
+
     def test_game_closed_waits_for_resume_when_set_to_ask(self):
         """With 'ask first', Vyru waits for Resume after the game closes"""
         self.app.settings.set("game_resume", "ask")
@@ -215,6 +237,11 @@ class WatchdogTests(unittest.TestCase):
         self.assertIn("Comfy Desktop", p.plain)
         self.assertEqual(p.fix, "open_comfy")
         self.assertEqual(explain(ServiceDown("Ollama", "x")).fix, "start_ollama")
+
+    def test_missing_workflow_or_model_explained(self):
+        """A missing workflow or model is explained, pointing to Models"""
+        p = explain(FileNotFoundError(2, "No such file", "moss_txt2img.json"))
+        self.assertEqual((p.code, p.fix), ("missing_file", "open_models"))
 
     def test_out_of_memory_recognised(self):
         """Out-of-memory errors are recognised and retried lighter"""
