@@ -67,8 +67,10 @@ class Paths:
 
     def ensure(self) -> "Paths":
         """Create every folder that should exist. Safe to call often."""
-        for name in IN_GIT + NOT_IN_GIT:
+        for name in IN_GIT:
             (self.root / name).mkdir(parents=True, exist_ok=True)
+        for name in NOT_IN_GIT:
+            getattr(self, name).mkdir(parents=True, exist_ok=True)
         for sub in ("characters", "style_kits", "materials", "places", "voices", "poses", "results"):
             (self.library / sub).mkdir(exist_ok=True)
         (self.models / "checks").mkdir(exist_ok=True)
@@ -81,3 +83,23 @@ class Paths:
             return True
         except ValueError:
             return False
+
+
+class SandboxPaths(Paths):
+    """Vyru's real code, models and tools with a made-up sandbox for everything you make and keep
+    (data, library, projects, cache, backups, logs). Used when Claude tests the real page, so your
+    own projects and pictures are never shown or touched."""
+
+    def __init__(self, sandbox: str | os.PathLike, root: str | os.PathLike | None = None):
+        super().__init__(root)
+        self.sandbox = Path(sandbox).resolve()
+
+    def __repr__(self) -> str:
+        return f"SandboxPaths({str(self.sandbox)!r}, {str(self.root)!r})"
+
+    data = property(lambda self: self.sandbox / "data")
+    library = property(lambda self: self.sandbox / "library")
+    projects = property(lambda self: self.sandbox / "projects")
+    cache = property(lambda self: self.sandbox / "cache")
+    backups = property(lambda self: self.sandbox / "backups")
+    logs = property(lambda self: self.sandbox / "logs")

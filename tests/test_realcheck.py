@@ -1,5 +1,6 @@
 """Real check — the GPU session script, rehearsed against the stand-ins."""
 import json
+import unittest
 
 from app import realcheck
 from tests.helpers import AppTestCase
@@ -100,3 +101,43 @@ class ServeRehearsal(AppTestCase):
             super().tearDown()
         except Exception:  # noqa: BLE001 — serve_for already closed the app
             pass
+
+
+class SandboxTests(unittest.TestCase):
+    def test_sandbox_keeps_real_code_and_settings_but_its_own_projects(self):
+        """The live-page test runs on a made-up sandbox: real code and settings, your own work never shown"""
+        import shutil
+        from app.core import VyruApp
+        from app.paths import Paths, SandboxPaths
+        from app.standins import FakeComfy, FakeOllama, FakeSmi
+        from tests.helpers import temp_root
+        root = temp_root()
+        real = Paths(root).ensure()
+        real.settings_file.write_text('{"temp_pause_c": 77}', encoding="utf-8")
+        (real.projects / "your-own-project").mkdir()
+        ollama, comfy = FakeOllama(), FakeComfy()
+        try:
+            import os
+            os.environ["VYRU_ROOT"] = str(root)
+            try:
+                app = realcheck.sandbox_app("unittest")
+            finally:
+                del os.environ["VYRU_ROOT"]
+            app.close()
+            box = app.paths.sandbox
+            self.assertIsInstance(app.paths, SandboxPaths)
+            self.assertEqual(app.paths.templates, real.templates)
+            self.assertTrue(str(box).startswith(str(real.logs)))
+            self.assertEqual(app.settings.get("temp_pause_c"), 77)
+            self.assertEqual(app.paths.database.parent, box / "data")
+            self.assertFalse((box / "projects" / "your-own-project").exists())
+            self.assertFalse(real.database.exists())
+            app2 = VyruApp(SandboxPaths(box, root), smi_runner=FakeSmi(), ollama_url=ollama.url, comfy_url=comfy.url)
+            folder = app2.project_folder(app2.create_project("Made-up harbour story"))
+            app2.close()
+            self.assertTrue(str(folder).startswith(str(box)))
+            self.assertEqual([p.name for p in real.projects.iterdir()], ["your-own-project"])
+        finally:
+            ollama.close()
+            comfy.close()
+            shutil.rmtree(root, ignore_errors=True)

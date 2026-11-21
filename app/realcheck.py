@@ -240,8 +240,8 @@ def cutout_looks_right(path: Path) -> tuple[bool, str]:
             w, h = a.size
             mid = a.crop((w // 3, h // 3, 2 * w // 3, 2 * h // 3))
             edge = a.crop((0, 0, w, max(h // 12, 1)))
-            m = sum(mid.getdata()) / (mid.width * mid.height)
-            e = sum(edge.getdata()) / (edge.width * edge.height)
+            import numpy as np
+            m, e = float(np.asarray(mid).mean()), float(np.asarray(edge).mean())
         return m > e + 60, f"alpha middle {m:.0f}, top edge {e:.0f}"
     except Exception as ex:  # noqa: BLE001
         return False, f"couldn't read the cut-out: {ex}"
@@ -757,11 +757,25 @@ def compare_guides(app: VyruApp | None = None, say=print, max_models: int = 4) -
     return 0 if results else 1
 
 
-def serve_for(minutes: float = 20, app: VyruApp | None = None, say=print) -> int:
+def sandbox_app(name: str = "servecheck") -> VyruApp:
+    """Vyru with its real code, models, settings and connections, but a made-up sandbox (in logs\\) for
+    projects, library and history, so a test of the real page never shows or touches your own work."""
+    import shutil
+    from .paths import Paths, SandboxPaths
+    real = Paths()
+    box = real.logs / f"{name}-{time.strftime('%Y%m%d-%H%M')}"
+    paths = SandboxPaths(box, real.root)
+    paths.data.mkdir(parents=True, exist_ok=True)
+    if real.settings_file.exists() and not paths.settings_file.exists():
+        shutil.copyfile(real.settings_file, paths.settings_file)
+    return VyruApp(paths)
+
+
+def serve_for(minutes: float = 20, app: VyruApp | None = None, say=print, sandbox: bool = True) -> int:
     """Vyru's real page on this PC for a while (no window), so Claude can click through it; stops early
-    when inbox\\stop-serve exists."""
+    when inbox\\stop-serve exists. Unless told otherwise it runs on a made-up sandbox."""
     from .server import serve
-    app = app or VyruApp()
+    app = app or (sandbox_app() if sandbox else VyruApp())
     try:
         httpd = serve(app)
     except OSError:
@@ -769,7 +783,8 @@ def serve_for(minutes: float = 20, app: VyruApp | None = None, say=print) -> int
     app.runner.start()
     stop = app.paths.root / "inbox" / "stop-serve"
     stop.unlink(missing_ok=True)
-    say(f"Vyru's page is up at http://127.0.0.1:{httpd.server_address[1]}/ for {minutes} minutes.")
+    say(f"Vyru's page is up at http://127.0.0.1:{httpd.server_address[1]}/ for {minutes} minutes"
+        + (f" (sandbox: {app.paths.sandbox})." if hasattr(app.paths, "sandbox") else "."))
     end = time.monotonic() + minutes * 60
     try:
         while time.monotonic() < end and not stop.exists():
@@ -806,7 +821,7 @@ if __name__ == "__main__":
     if mode and mode["mode"] == "guides":
         raise SystemExit(compare_guides())
     if mode and mode["mode"] == "serve":
-        raise SystemExit(serve_for(float(mode.get("minutes", 20))))
+        raise SystemExit(serve_for(float(mode.get("minutes", 20)), sandbox=mode.get("sandbox", True) is not False))
     if mode and mode["mode"] == "writing":
         raise SystemExit(writing(parts=tuple(mode.get("parts") or ("write", "webtoon", "import"))))
     if "--writing" in sys.argv:

@@ -31,7 +31,7 @@ from .paths import Paths
 class VyruApp:
     def __init__(self, root=None, *, smi_runner=None, ollama_url: str | None = None, comfy_url: str | None = None,
                  clock=dt.datetime.now, runner_poll: float = 0.5, confirm_timeout: float = 30):
-        self.paths = Paths(root).ensure()
+        self.paths = (root if isinstance(root, Paths) else Paths(root)).ensure()
         self.settings = Settings(self.paths.settings_file)
         self.log = TechLog(self.paths.logs)
         self.events = EventBus()
