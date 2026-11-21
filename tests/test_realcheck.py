@@ -181,8 +181,8 @@ class PartsRehearsal(AppTestCase):
         self.comfy.image_bytes = lambda: png(1024, 1024, (random.randint(0, 255), random.randint(0, 255), 90))
         out = []
         code = realcheck2.run(("characters", "edits"), app=self.app, say=out.append)
-        text = "\n".join(out)
-        self.assertEqual(code, 0, text)
+        text = " | ".join(line for line in out if line.startswith(("FAIL", "INFO")) and "card" not in line)
+        self.assertEqual(code, 0, text[:1500])
         report = sorted(self.app.paths.logs.glob("partscheck-*/report.json"))[-1]
         names = [c["name"] for c in json.loads(report.read_text())["checks"]]
         for want in ("Character card and four sheet options", "Scene drawn from the reference sheet", "Fix a spot",
