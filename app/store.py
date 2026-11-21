@@ -45,15 +45,37 @@ DEFAULT_RULES = """- Third person, past tense. Show, don't tell.
 - End every chapter with a hook."""
 
 STYLE_PRESETS = {
-    "Modern action webtoon": "Korean webtoon manhwa style, clean thin digital line art, cel shading with soft gradients, "
-    "vivid but controlled colours, dramatic lighting on key moments, detailed characters, selective background detail",
-    "Classic inked murim": "Korean martial arts manhwa style, confident black ink contours with varied line weight, "
-    "selective hatching in shadows, muted natural colours, atmospheric environments, strong graphic composition",
-    "Romance fantasy": "Korean romance fantasy webtoon style, delicate clean line art, soft cel shading, pastel and jewel tones, "
-    "detailed clothing and hair, decorative backgrounds, glowing atmosphere",
-    "Dark fantasy": "dark fantasy manhwa style, sharp line art, heavy shadows, desaturated palette with one accent colour, "
-    "gritty textures, cinematic lighting, detailed armour and weapons",
+    "Calm manhwa (modern)": "Modern Korean webtoon (manhwa) digital illustration in flat colour: clean even-weight black "
+    "lineart, simple clean shapes with few details, flat colour fills with a single hard-edged shadow tone, minimal "
+    "texture, no surface texture, no grunge, armour and metal drawn as flat colour with one small simple highlight shape, "
+    "no glossy highlights, no glow, a small muted palette of a few soft colours with low saturation, sharp adult faces "
+    "with clear readable expressions",
+    "Calm manhwa (murim)": "Modern Korean webtoon (manhwa) digital illustration in flat colour: clean even-weight black "
+    "lineart and flat colour fills with a single hard-edged shadow tone on the characters, simple clean shapes with few "
+    "details, minimal texture, soft traditional ink-wash painting for distant mountains, skies and mist, a small muted "
+    "earthy palette with one technique colour and low saturation, no glossy highlights, no glow except the technique, "
+    "sharp adult faces with clear readable expressions",
+    "Romance fantasy": "Korean romance fantasy webtoon illustration: delicate clean line art, soft cel shading with gentle "
+    "gradients, pastel and jewel tones, warm glowing light, sparkling highlights in eyes and hair, detailed elegant "
+    "clothing with clear folds, slender elongated proportions, decorative but restrained backgrounds",
+    "Dark fantasy": "dark fantasy manhwa illustration, sharp clean line art, hard-edged shadows, desaturated palette with "
+    "cold blue-grey shadows and one accent colour, strong backlight, high contrast values, detailed armour and weapons, "
+    "cinematic composition with a clear focal point",
 }
+
+CALM_NEGATIVE = ("teenager, child, kid, young boy, baby face, school uniform, text, letters, watermark, signature, "
+                 "oversaturated, vivid neon colours, glossy, shiny skin, plastic skin, airbrushed, bloom, lens flare, "
+                 "glowing rim light, highly detailed, intricate details, surface texture, grunge, scratches, metallic "
+                 "reflections, specular highlights, digital painting, painterly rendering, gradient shading")
+STYLE_NEGATIVES = {
+    "Calm manhwa (modern)": CALM_NEGATIVE,
+    "Calm manhwa (murim)": CALM_NEGATIVE.replace(", gradient shading", ""),  # ink-wash needs soft gradients
+    "Romance fantasy": "nsfw, worst quality, low quality, bad anatomy, text, letters, watermark, signature, "
+    "oversaturated, plastic skin, grunge, harsh shadows",
+    "Dark fantasy": "nsfw, worst quality, low quality, bad anatomy, text, letters, watermark, signature, oversaturated, "
+    "vivid neon colours, plastic skin",
+}
+DEFAULT_PRESET = "Calm manhwa (modern)"
 
 
 # ---------------------------------------------------------------- basics
@@ -248,8 +270,8 @@ def create_project(fields):
         "chapter_words": 2500,
         "panels_per_chapter": 12,
         "batch_size": 10,
-        "art_style": STYLE_PRESETS["Modern action webtoon"],
-        "negative": "text, letters, words, captions, speech bubble, watermark, signature, logo, blurry, extra fingers, deformed hands",
+        "art_style": STYLE_PRESETS[DEFAULT_PRESET],
+        "negative": STYLE_NEGATIVES[DEFAULT_PRESET],
         "style_locked": False,
         "workflow": s.get("workflow", ""),
         "guide": {"world": "", "power_system": "", "tone": "", "rules": ""},
@@ -319,13 +341,13 @@ def upsert_character(pid, fields):
         c = next((x for x in chars if x["id"] == cid), None) if cid else None
         if c is None:
             c = {"id": "c" + secrets.token_hex(4), "name": "", "aliases": "", "role": "", "description": "",
-                 "personality": "", "appearance": "", "state": "", "ref": "", "candidates": [],
+                 "personality": "", "appearance": "", "face": "", "state": "", "ref": "", "candidates": [],
                  "locked": False, "origin": "user", "first_chapter": 0, "last_seen": 0}
             chars.append(c)
         if c.get("locked") and "appearance" in fields and fields["appearance"] != c.get("appearance") \
                 and fields.get("locked") is not False:
             raise PermissionError("This character's look is locked. Unlock it first.")
-        for k in ("name", "aliases", "role", "description", "personality", "appearance", "state", "ref", "locked"):
+        for k in ("name", "aliases", "role", "description", "personality", "appearance", "face", "state", "ref", "locked"):
             if k in fields:
                 c[k] = fields[k]
         fields["id"] = c["id"]
@@ -341,19 +363,29 @@ def delete_character(pid, cid):
     shutil.rmtree(pdir(pid, "characters", cid), ignore_errors=True)
 
 
+def _norm(s):
+    return re.sub(r"[\s\-_'.]+", "", (s or "").lower())
+
+
 def find_character(chars, name):
-    if not name:
+    """Match a name Gemma wrote to a character: full name, alias, or one part of the name
+    ("Tae-hyun" or "Kang" for "Kang Tae-hyun", "Captain Han" for "Han"). Ambiguous parts match nobody."""
+    key = _norm(name)
+    if not key or key in ("unnamed", "unknown", "none"):
         return None
-    key = name.strip().lower()
+    def names(c):
+        return [c["name"]] + [a.strip() for a in (c.get("aliases") or "").split(",") if a.strip()]
     for c in chars:
-        names = [c["name"]] + [a.strip() for a in (c.get("aliases") or "").split(",") if a.strip()]
-        if any(key == n.lower() for n in names):
+        if any(key == _norm(n) for n in names(c)):
             return c
-    for c in chars:  # "Kael" vs "Kael Draven"
-        first = c["name"].lower().split()
-        if first and (key == first[0] or key.split()[0] == first[0]):
-            return c
-    return None
+    def parts(c):
+        return {_norm(w) for n in names(c) for w in n.split() if len(_norm(w)) >= 2}
+    hits = [c for c in chars if key in parts(c)]
+    if len(hits) == 1:
+        return hits[0]
+    words = {_norm(w) for w in (name or "").split() if len(_norm(w)) >= 2}
+    hits = [c for c in chars if words & parts(c)]
+    return hits[0] if len(hits) == 1 else None
 
 
 # ---------------------------------------------------------------- memory + snapshots
@@ -405,6 +437,19 @@ def get_chapter(pid, n):
 
 def save_chapter(pid, n, ch):
     write_json(chdir_(pid, n, "chapter.json"), ch)
+
+
+def reset_panels(pid, n):
+    """Forget a chapter's panel script and pictures so Make manhwa redoes them. The text and memory stay."""
+    with LOCK:
+        for name in ("script.json", "script.json.bak", "layout.json", "layout.json.bak"):
+            try:
+                os.remove(chdir_(pid, n, name))
+            except FileNotFoundError:
+                pass
+        for d in ("panels", "export"):
+            shutil.rmtree(chdir_(pid, n, d), ignore_errors=True)
+    log("panels_reset", n=int(n))
 
 
 def get_script(pid, n):

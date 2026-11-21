@@ -48,6 +48,10 @@ class Ollama:
         self.url = url.rstrip("/")
         self.model = model
         self.num_ctx = int(num_ctx or 16384)
+        self._caps = None
+        self.last = {}
+        self.send_think = True   # ask Ollama to turn thinking off; dropped if this Ollama rejects it
+        self.extra = 0           # extra token room, raised when the model thinks anyway
 
     def tags(self):
         return [m["name"] for m in http(self.url + "/api/tags", timeout=10).get("models", [])]
@@ -58,7 +62,16 @@ class Ollama:
     def version(self):
         return http(self.url + "/api/version", timeout=10).get("version", "")
 
-    def chat(self, messages, schema=None, temperature=0.8, num_predict=2048, images=None, timeout=1200):
+    def capabilities(self):
+        """What the model can do (e.g. 'vision', 'thinking'), asked once per job."""
+        if self._caps is None:
+            try:
+                self._caps = http(self.url + "/api/show", {"model": self.model}, timeout=30).get("capabilities") or []
+            except ServiceError:
+                self._caps = []
+        return self._caps
+
+    def _raw(self, messages, schema, temperature, num_predict, images, timeout):
         if not self.model:
             raise ServiceError("No Gemma model chosen. Pick one in Settings.", "no_model")
         msgs = copy.deepcopy(messages)
@@ -70,18 +83,43 @@ class Ollama:
         }
         if schema:
             payload["format"] = schema
-        r = http(self.url + "/api/chat", payload, timeout=timeout)
-        return (r.get("message") or {}).get("content", "") or ""
+        payload["options"]["num_predict"] = int(num_predict) + self.extra
+        if self.send_think:
+            payload["think"] = False  # thinking would eat the answer's token budget
+        try:
+            r = http(self.url + "/api/chat", payload, timeout=timeout)
+        except ServiceError as e:
+            if not (self.send_think and e.code == "http_400" and "think" in str(e).lower()):
+                raise
+            self.send_think = False
+            payload.pop("think", None)
+            r = http(self.url + "/api/chat", payload, timeout=timeout)
+        msg = r.get("message") or {}
+        if msg.get("thinking") and not self.extra:
+            self.extra = 6000  # it thinks even when asked not to: leave room for thinking plus the answer
+        self.last = {"done": r.get("done_reason") or "", "tokens": int(r.get("eval_count") or 0),
+                     "content_chars": len(msg.get("content") or ""), "thinking_chars": len(msg.get("thinking") or "")}
+        return msg
+
+    def chat(self, messages, schema=None, temperature=0.8, num_predict=2048, images=None, timeout=1200):
+        return self._raw(messages, schema, temperature, num_predict, images, timeout).get("content") or ""
 
     def chat_json(self, messages, schema, temperature=0.4, num_predict=4096, images=None):
-        text = self.chat(messages, schema, temperature, num_predict, images)
-        data = parse_json(text)
-        if data is None:  # one retry with a firm reminder
-            retry = messages + [{"role": "assistant", "content": text[:4000]},
-                                {"role": "user", "content": "That was not valid JSON. Reply again with only the JSON object."}]
-            data = parse_json(self.chat(retry, schema, 0.2, num_predict, images))
+        budget = max(int(num_predict), 4096)
+        msg = self._raw(messages, schema, temperature, budget, images, 1200)
+        text = msg.get("content") or ""
+        data = parse_json(text) or parse_json(msg.get("thinking") or "")
+        if data is None:  # one retry with a bigger budget and a firm reminder
+            retry = list(messages)
+            if text.strip():
+                retry.append({"role": "assistant", "content": text[:4000]})
+            retry.append({"role": "user", "content": "Reply with only the JSON object, complete, and nothing else."})
+            msg = self._raw(retry, schema, 0.2, min(budget * 2, 12000), images, 1200)
+            data = parse_json(msg.get("content") or "") or parse_json(msg.get("thinking") or "")
         if data is None:
-            raise ServiceError("Gemma did not return valid JSON twice in a row.", "bad_json")
+            why = {"length": "it ran out of room before finishing"}.get(self.last.get("done"), "its answer was not JSON")
+            raise ServiceError(f"Gemma did not return valid JSON twice in a row ({why}, "
+                               f"{self.last.get('tokens', 0)} tokens).", "bad_json")
         return data
 
     def unload_all(self, wait=60):
@@ -136,8 +174,14 @@ class Comfy:
         """Where ComfyUI keeps output and temp images, so the program can delete its copies.
         Taken from Settings, or worked out from the arguments ComfyUI was started with."""
         out = temp = None
-        if self.base_dir:
+        if self.base_dir:  # the ComfyUI folder that contains main.py
             out, temp = os.path.join(self.base_dir, "output"), os.path.join(self.base_dir, "temp")
+            try:
+                argv = self.stats().get("system", {}).get("argv", []) or []
+                if "--output-directory" in argv:
+                    out = argv[argv.index("--output-directory") + 1]
+            except (ServiceError, IndexError):
+                pass
         else:
             try:
                 argv = self.stats().get("system", {}).get("argv", []) or []
@@ -158,9 +202,14 @@ class Comfy:
             if arg("--temp-directory"):
                 temp = os.path.join(arg("--temp-directory"), "temp")
             if not base and argv and argv[0].endswith("main.py"):
-                root = os.path.dirname(os.path.abspath(argv[0]))
-                out = out or os.path.join(root, "output")
-                temp = temp or os.path.join(root, "temp")
+                if os.path.isabs(argv[0]):
+                    root = os.path.dirname(argv[0])
+                else:  # Comfy Desktop starts ComfyUI with a relative path; try where it installs ComfyUI
+                    root = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Comfy-Desktop", "ComfyUI-Installs",
+                                        "ComfyUI", "ComfyUI")
+                if os.path.isdir(root):
+                    out = out or os.path.join(root, "output")
+                    temp = temp or os.path.join(root, "temp")
         return {"output": out, "temp": temp}
 
     def free(self):

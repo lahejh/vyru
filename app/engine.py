@@ -184,8 +184,12 @@ class Engine:
         self.check()
         self.use_gemma()
         t = time.time()
-        out = self.ollama.chat_json(msgs, schema, temperature, num_predict, images)
-        store.log("gemma_call", kind="json", secs=round(time.time() - t, 1))
+        try:
+            out = self.ollama.chat_json(msgs, schema, temperature, num_predict, images)
+        except ServiceError:
+            store.log("gemma_json_failed", **self.ollama.last)
+            raise
+        store.log("gemma_call", kind="json", secs=round(time.time() - t, 1), **self.ollama.last)
         return out
 
     def gemma_text(self, msgs, temperature=0.85, num_predict=2048):
@@ -193,7 +197,7 @@ class Engine:
         self.use_gemma()
         t = time.time()
         out = self.ollama.chat(msgs, None, temperature, num_predict)
-        store.log("gemma_call", kind="text", secs=round(time.time() - t, 1), words=words(out))
+        store.log("gemma_call", kind="text", secs=round(time.time() - t, 1), words=words(out), **self.ollama.last)
         return out
 
     def workflow(self, p):
@@ -215,7 +219,9 @@ class Engine:
         w, h = sizes.get(shape) or sizes["square"]
         seed = new_seed()
         t = time.time()
-        graph = build_workflow(wf, info, prompt, negative if negative is not None else p.get("negative", ""), seed, w, h)
+        neg = negative if negative is not None else p.get("negative", "")
+        neg = ", ".join(x for x in (neg.strip().rstrip(","), P.EXTRA_NEGATIVE) if x)
+        graph = build_workflow(wf, info, prompt, neg, seed, w, h)
         png = self.comfy.run(graph, should_stop=lambda: self.stop_flag)[0]
         store.log("comfy_image", shape=shape, secs=round(time.time() - t, 1))
         return png, seed
@@ -232,24 +238,32 @@ class Engine:
     def job_character(self, job):
         pid = job.pid
         ids = job.params.get("ids")
+        look_only = bool(job.params.get("look_only"))
         chars = store.get_characters(pid)
-        todo = [c for c in chars if (c["id"] in ids if ids else not (c.get("personality") and c.get("appearance")))]
+        if job.params.get("all"):
+            todo = [c for c in chars if not c.get("locked")]
+        else:
+            todo = [c for c in chars if (c["id"] in ids if ids else not (c.get("personality") and c.get("appearance")))]
         job.total = len(todo)
         for i, c in enumerate(todo):
-            job.stage, job.done = "Character cards", i
-            self.draft_character(pid, c, overwrite=bool(ids))
+            job.stage, job.done = "Character looks" if look_only else "Character cards", i
+            self.draft_character(pid, c, overwrite=bool(ids) and not look_only, look_only=look_only)
         job.done = len(todo)
 
-    def draft_character(self, pid, c, overwrite=False):
+    def draft_character(self, pid, c, overwrite=False, look_only=False):
         p = store.get_project(pid)
         data = self.gemma_json(P.character_messages(p, c), P.CHARACTER_SCHEMA, 0.7, 1500)
         upd = {"id": c["id"]}
-        if overwrite or not c.get("role"):
-            upd["role"] = data.get("role", "").strip()
-        if overwrite or not c.get("personality"):
-            upd["personality"] = data.get("personality", "").strip()
-        if (overwrite or not c.get("appearance")) and not c.get("locked"):
-            upd["appearance"] = data.get("appearance", "").strip()
+        if not look_only:
+            if overwrite or not c.get("role"):
+                upd["role"] = data.get("role", "").strip()
+            if overwrite or not c.get("personality"):
+                upd["personality"] = data.get("personality", "").strip()
+        if not c.get("locked"):
+            if overwrite or look_only or not c.get("appearance"):
+                upd["appearance"] = data.get("appearance", "").strip()
+            if overwrite or look_only or not c.get("face"):
+                upd["face"] = data.get("face", "").strip()
         store.upsert_character(pid, upd)
 
     def job_sheet(self, job):
@@ -441,9 +455,15 @@ class Engine:
         open_threads = [t for t in mem["threads"] if not t.get("resolved")]
         draft = self.gemma_json(P.memory_messages(pack, n, text, open_threads), P.MEMORY_SCHEMA, 0.3, 3000)
         job.detail = "checking story memory"
-        checked = self.gemma_json(P.memory_check_messages(n, text, json.dumps(draft, ensure_ascii=False, indent=1),
-                                                          [c["name"] for c in chars], open_threads),
-                                  P.MEMORY_SCHEMA, 0.2, 3000)
+        try:
+            checked = self.gemma_json(P.memory_check_messages(n, text, json.dumps(draft, ensure_ascii=False, indent=1),
+                                                              [c["name"] for c in chars], open_threads),
+                                      P.MEMORY_SCHEMA, 0.2, 3000)
+        except ServiceError as e:  # the double-check is a bonus: keep the first draft rather than stop the batch
+            if e.code != "bad_json":
+                raise
+            store.log("memory_check_skipped", n=n)
+            checked = draft
         if not (checked.get("summary") or "").strip():
             checked = draft
         self.apply_memory(pid, n, checked)
@@ -508,7 +528,8 @@ class Engine:
                 continue
             if wanted and n not in wanted:
                 continue
-            if not st["scripted"] or st["drawn"] < st["panels"] or (wanted and n in wanted):
+            unchecked = bool(store.get_settings().get("vision_check")) and st["drawn"] > st["checked"]
+            if not st["scripted"] or st["drawn"] < st["panels"] or unchecked or (wanted and n in wanted):
                 nums.append(n)
         if not nums:
             raise ServiceError("No written chapters are waiting to be drawn.", "nothing_to_do")
@@ -516,20 +537,31 @@ class Engine:
         self.workflow(p)  # fail early if the workflow is missing
         vision = bool(store.get_settings().get("vision_check"))
 
-        # 1. Gemma: missing character cards, then panel scripts
-        missing = [c for c in store.get_characters(pid) if not c.get("appearance")]
-        for i, c in enumerate(missing):
-            job.stage, job.detail = "Character cards", f"{i + 1}/{len(missing)}"
-            self.draft_character(pid, c)
+        # 1. Gemma: panel scripts, then cards for anyone who will be drawn without one
         todo = [n for n in nums if store.get_script(pid, n) is None]
         job.total = len(todo)
         for i, n in enumerate(todo):
             job.stage, job.done, job.detail = "Panel scripts", i, f"chapter {n}"
             self.make_script(pid, n)
         job.done = len(todo)
+        new_names = self.add_missing_characters(pid, [k for k in store.chapter_numbers(pid) if store.get_script(pid, k)])
+        missing = [c for c in store.get_characters(pid) if not c.get("appearance") or not c.get("face") or (
+            not c.get("locked") and c.get("origin") == "story" and len(c["appearance"].split()) < 35)]
+        for i, c in enumerate(missing):
+            job.stage, job.detail = "Character cards", f"{i + 1}/{len(missing)}"
+            if c.get("appearance"):  # too thin to keep a face and outfit steady: draft a full one
+                store.upsert_character(pid, {"id": c["id"], "appearance": ""})
+                c = dict(c, appearance="")
+            self.draft_character(pid, c)
 
-        # 2. ComfyUI: draw every panel that has no picture yet
-        work = [(n, i) for n in nums for i, pn in enumerate(store.get_script(pid, n)["panels"]) if not pn.get("versions")]
+        # 2. ComfyUI: draw every panel that has no picture yet, and redraw ones whose people only now got a card
+        work = []
+        for n in [k for k in store.chapter_numbers(pid) if store.get_script(pid, k)]:
+            for i, pn in enumerate(store.get_script(pid, n)["panels"]):
+                if (n in nums and not pn.get("versions")) or (pn.get("versions") and set(pn.get("characters", [])) & set(new_names)):
+                    work.append((n, i))
+                    if n not in nums:
+                        nums.append(n)
         job.total = len(work)
         for k, (n, i) in enumerate(work):
             job.stage, job.done, job.detail = "Drawing panels", k, f"chapter {n}, panel {i + 1}"
@@ -562,10 +594,44 @@ class Engine:
         for k, (n, i, chk) in enumerate(work):
             job.stage, job.done, job.detail = "Redrawing flagged panels", k, f"chapter {n}, panel {i + 1}"
             fix = (chk.get("problem") or "").strip()
+            if chk.get("single_image") is False:
+                fix = ("One single full-frame illustration: no comic page, no panels, no split screen. " + fix).strip()
+            if chk.get("duplicate"):
+                fix = ("Each character appears only once in the picture. " + fix).strip()
+            if chk.get("facing_ok") is False:
+                fix = ("Every character must face exactly the direction the action says. " + fix).strip()
             if chk.get("has_text"):
                 fix = ("Absolutely no writing, letters or speech bubbles anywhere in the image. " + fix).strip()
             self.draw_panel(pid, n, i, fix, auto=True)
         job.done = len(work)
+
+    def add_missing_characters(self, pid, nums):
+        """Named people who appear in 2+ panels but have no card (e.g. "Captain Han") get one,
+        so they look the same every time. Groups and extras ("Unnamed", "guards") are left alone."""
+        chars = store.get_characters(pid)
+        seen = {}
+        for n in nums:
+            for pn in (store.get_script(pid, n) or {}).get("panels", []):
+                for name in pn.get("characters", []):
+                    name = (name or "").strip()
+                    if not name or store.find_character(chars, name):
+                        continue
+                    if "(" in name or not name[0].isupper() or any(g in name.lower() for g in P.GENERIC):
+                        continue
+                    seen[name] = seen.get(name, 0) + 1
+        added = []
+        for name, count in seen.items():
+            if count >= 2:
+                added.append(name)
+                store.upsert_character(pid, {"name": name, "description": "Appears in the story; give them a distinct look."})
+                def fn(cs):
+                    for c in cs:
+                        if c["name"] == name and not c.get("first_chapter"):
+                            c["origin"], c["first_chapter"], c["last_seen"] = "story", min(nums), max(nums)
+                    return cs
+                store.update_json(store.pdir(pid, "characters.json"), fn, [])
+                store.log("character_added_from_panels", panels=count)
+        return added
 
     def make_script(self, pid, n):
         p, chars = store.get_project(pid), store.get_characters(pid)
@@ -582,27 +648,33 @@ class Engine:
 
     def cast_for(self, chars, panel):
         cast = []
+        placement = panel.get("placement") or {}
         for name in panel.get("characters", []):
             c = store.find_character(chars, name)
+            pl = placement.get(name) or {}
+            place = P.place_words(pl.get("position"), pl.get("facing"))
             if c and c.get("appearance"):
                 look = re.sub(r"^\s*" + re.escape(c["name"]) + r"\s*[:\-–]\s*", "", c["appearance"])
-                cast.append((c["name"], look))
+                age = P.age_of(c["appearance"]) or P.age_of(c.get("face")) or P.age_of(c.get("description"))
+                cast.append((c["name"], look, place, age, (c.get("face") or "").strip()))
             elif name:
-                cast.append(("Unnamed person", "a background character in plain clothes that fit the setting"))
+                cast.append(("Unnamed person" if store._norm(name) in ("unnamed", "unknown", "extra") else name,
+                             "a background character in plain clothes drawn as simple flat shapes", place, None, ""))
         return cast
 
     def draw_panel(self, pid, n, i, change="", auto=False):
         p, chars = store.get_project(pid), store.get_characters(pid)
         panel = store.get_script(pid, n)["panels"][i]
-        prompt = P.panel_prompt(p["art_style"], panel, self.cast_for(chars, panel), change)
-        png, seed = self.draw(p, prompt, panel.get("shape", "square"))
+        cast = self.cast_for(chars, panel)
+        prompt = P.panel_prompt(p["art_style"], panel, cast, change)
+        png, seed = self.draw(p, prompt, panel.get("shape", "square"), negative=P.panel_negative(p.get("negative", ""), cast))
         def fn(sc):
             pn = sc["panels"][i]
             pn.setdefault("versions", [])
             rel = f"panels/p{i + 1:02d}_v{len(pn['versions']) + 1}_{seed % 100000}.png"
             store.write_bytes(store.chdir_(pid, n, rel), png)
             pn["versions"].append({"file": rel, "seed": seed, "note": change, "auto": auto, "check": None,
-                                   "made": time.time()})
+                                   "made": time.time(), "prompt": prompt})
             pn["chosen"] = len(pn["versions"]) - 1
             return sc
         store.update_script(pid, n, fn)
@@ -613,9 +685,22 @@ class Engine:
         v = panel["versions"][panel.get("chosen", 0)]
         with open(store.chdir_(pid, n, v["file"]), "rb") as f:
             b64 = base64.b64encode(f.read()).decode()
-        res = self.gemma_json(P.check_messages(panel, self.cast_for(chars, panel)), P.CHECK_SCHEMA, 0.1, 400, [b64])
-        chk = {"ok": (not res.get("has_text")) and bool(res.get("matches", True)), "has_text": bool(res.get("has_text")),
-               "matches": bool(res.get("matches", True)), "problem": (res.get("problem") or "").strip()[:300]}
+        try:
+            res = self.gemma_json(P.check_messages(panel, self.cast_for(chars, panel)), P.CHECK_SCHEMA, 0.1, 400, [b64])
+        except ServiceError as e:  # an unreadable answer leaves the panel as it is
+            if e.code != "bad_json":
+                raise
+            res = {"has_text": False, "matches": True, "problem": ""}
+            store.log("panel_check_skipped", n=n)
+        facing = bool(res.get("facing_ok", True))
+        single = bool(res.get("single_image", True))
+        dup = bool(res.get("duplicate", False))
+        chk = {"ok": (not res.get("has_text")) and bool(res.get("matches", True)) and facing and single and not dup,
+               "has_text": bool(res.get("has_text")), "matches": bool(res.get("matches", True)), "facing_ok": facing,
+               "single_image": single, "duplicate": dup,
+               "problem": (res.get("problem") or "").strip()[:300],
+               "speaker_side": res.get("speaker_side") if res.get("speaker_side") in ("left", "center", "right") else "",
+               "free_corner": res.get("free_corner") if res.get("free_corner") in ("top-left", "top-right") else ""}
         def fn(sc):
             sc["panels"][i]["versions"][sc["panels"][i].get("chosen", 0)]["check"] = chk
             return sc
@@ -633,8 +718,25 @@ class Engine:
 TYPES = {"speech", "thought", "shout", "narration", "sfx"}
 
 
+def _split_long(text, limit=18):
+    """Bubbles stay short: split a long line at sentence ends into pieces of about `limit` words."""
+    if len(text.split()) <= limit + 4:
+        return [text]
+    sentences = re.split(r"(?<=[.!?…])\s+", text)
+    out, cur = [], ""
+    for snt in sentences:
+        if cur and len((cur + " " + snt).split()) > limit:
+            out.append(cur)
+            cur = snt
+        else:
+            cur = (cur + " " + snt).strip()
+    if cur:
+        out.append(cur)
+    return out
+
+
 def normalise_panels(raw, chars):
-    out, setting = [], ""
+    out, setting, lighting, wash = [], "", "", ""
     for pn in raw:
         action = (pn.get("action") or "").strip()
         dialogue = []
@@ -645,27 +747,36 @@ def normalise_panels(raw, chars):
             kind = d.get("type") if d.get("type") in TYPES else "speech"
             spk = (d.get("speaker") or "").strip()
             c = store.find_character(chars, spk)
-            dialogue.append({"speaker": c["name"] if c else ("" if kind in ("narration", "sfx") else spk),
-                             "type": kind, "text": text[:240]})
+            for piece in _split_long(text):
+                dialogue.append({"speaker": c["name"] if c else ("" if kind in ("narration", "sfx") else spk),
+                                 "type": kind, "text": piece[:240]})
         if not action and not dialogue:
             continue
-        names = []
-        for name in pn.get("characters", []) or []:
+        names, placement = [], {}
+        for entry in pn.get("characters", []) or []:
+            if isinstance(entry, dict):
+                name, pos, face = entry.get("name") or "", entry.get("position") or "", entry.get("facing") or ""
+            else:
+                name, pos, face = entry or "", "", ""
             c = store.find_character(chars, name)
-            nm = c["name"] if c else ("Unnamed" if name and name.strip() else "")
+            nm = c["name"] if c else (name or "").strip()  # keep unknown names, so a later fix can still match them
             if nm and nm not in names:
                 names.append(nm)
+                placement[nm] = {"position": pos, "facing": face}
         scene_change = bool(pn.get("scene_change")) or not out
         if (pn.get("setting") or "").strip():
             setting = pn["setting"].strip()
-        elif scene_change:
-            setting = setting  # keep the last known place if Gemma forgot it
+        if (pn.get("lighting") or "").strip() and (scene_change or not lighting):
+            lighting = pn["lighting"].strip()  # one colour plan per scene
+        if (pn.get("wash") or "").strip() and (scene_change or not wash):
+            wash = pn["wash"].strip()
         shot = (pn.get("shot") or "medium").strip().lower()
         shape = pn.get("shape") if pn.get("shape") in ("tall", "wide", "square") else \
             ("wide" if "wide" in shot or "bird" in shot else "tall" if "full" in shot or "low" in shot else "square")
-        base = {"scene_change": scene_change, "shape": shape, "shot": shot, "setting": setting,
-                "characters": names, "action": action or "A reaction moment.", "mood": (pn.get("mood") or "").strip(),
-                "versions": [], "chosen": 0}
+        base = {"scene_change": scene_change, "shape": shape, "shot": shot, "setting": setting, "lighting": lighting, "wash": wash,
+                "characters": names, "placement": placement, "technique": bool(pn.get("technique")),
+                "action": action or "A reaction moment.",
+                "mood": (pn.get("mood") or "").strip(), "versions": [], "chosen": 0}
         chunks = [dialogue[k:k + 3] for k in range(0, len(dialogue), 3)] or [[]]
         for j, chunk in enumerate(chunks):  # at most 3 bubbles per panel: overflow becomes a follow-up close-up
             panel = dict(base, dialogue=chunk, versions=[])

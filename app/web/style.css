@@ -119,6 +119,7 @@ summary { cursor: pointer; }
 .stripwrap { display: flex; justify-content: center; overflow-x: auto; }
 .strip { position: relative; background: #fff; flex: 0 0 auto; user-select: none; }
 .strip img.panel { position: absolute; left: 0; display: block; }
+.strip img.panel.inset { box-shadow: 0 0 0 3px #111 inset; outline: 3px solid #111; outline-offset: -3px; }
 .strip .placeholder { position: absolute; left: 0; background: #e9e7e2; color: #888; display: flex; align-items: center;
   justify-content: center; font-size: 18px; }
 .bubble { position: absolute; z-index: 3; }

@@ -46,6 +46,7 @@ def project_view(pid):
                   "size_mb": round(store.dir_size(store.pdir(pid)) / 1e6, 1)},
         "busy": ENGINE.busy_with(pid),
         "presets": store.STYLE_PRESETS,
+        "preset_negatives": store.STYLE_NEGATIVES,
         "workflows": store.list_workflows(),
         "vision_check": bool(store.get_settings().get("vision_check")),
     }
@@ -315,6 +316,18 @@ def r_choose(h, b, pid, n):
     return {"ok": True}
 
 
+def r_flip(h, b, pid, n):
+    """Mirror the chosen picture of a panel (left-right). Shown and saved mirrored; the file itself is untouched."""
+    i = int(b["panel"])
+    def fn(sc):
+        pn = sc["panels"][i]
+        v = pn["versions"][pn.get("chosen", 0)]
+        v["flip"] = not v.get("flip")
+        return sc
+    store.update_script(pid, int(n), fn)
+    return {"ok": True}
+
+
 def r_edit_panel(h, b, pid, n):
     """Let the user fix a bubble's words in the reader."""
     i = int(b["panel"])
@@ -326,6 +339,13 @@ def r_edit_panel(h, b, pid, n):
         return sc
     store.update_script(pid, int(n), fn)
     return {"ok": True}
+
+
+def r_reset_panels(h, b, pid, n):
+    if ENGINE.busy_with(pid):
+        raise ApiError("Wait until the running job for this project finishes, or stop it.", 409)
+    store.reset_panels(pid, int(n))
+    return project_view(pid)
 
 
 def r_export(h, b, pid, n):
@@ -394,7 +414,9 @@ ROUTES = [
     ("POST", rf"/api/projects/{P}/chapter/(\d+)/layout", r_layout),
     ("POST", rf"/api/projects/{P}/chapter/(\d+)/choose", r_choose),
     ("POST", rf"/api/projects/{P}/chapter/(\d+)/edit", r_edit_panel),
+    ("POST", rf"/api/projects/{P}/chapter/(\d+)/flip", r_flip),
     ("POST", rf"/api/projects/{P}/chapter/(\d+)/export", r_export),
+    ("POST", rf"/api/projects/{P}/chapter/(\d+)/reset", r_reset_panels),
     ("GET", rf"/api/projects/{P}/spoilers", r_spoilers),
     ("GET", rf"/api/projects/{P}/text/(\d+)", r_text),
     ("POST", rf"/api/projects/{P}/rewind", r_rewind),

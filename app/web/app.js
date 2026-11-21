@@ -296,7 +296,12 @@ function setupTab(data) {
   const negative = area(p.negative, 2, { readonly: locked });
   const wf = select([["", "(use the one from Settings)"], ...data.workflows], p.workflow, { disabled: locked });
   const preset = select([["", "Fill from a preset…"], ...Object.keys(data.presets)], "", { disabled: locked });
-  preset.onchange = () => { if (preset.value) { style.value = data.presets[preset.value]; S.dirty = true; } };
+  preset.onchange = () => {
+    if (!preset.value) return;
+    style.value = data.presets[preset.value];
+    if (data.preset_negatives && data.preset_negatives[preset.value]) negative.value = data.preset_negatives[preset.value];
+    S.dirty = true;
+  };
   const styleCard = h("div", { class: "card" }, h("h2", {}, "2. Art style ",
     locked ? h("span", { class: "pill warn" }, "locked") : h("span", { class: "pill" }, "not locked")),
     h("div", { class: "grid2" }, field("Preset", preset), field("ComfyUI workflow", wf)),
@@ -332,6 +337,13 @@ function setupTab(data) {
   const newNotes = area("", 2, { placeholder: "Your notes: who they are, their looks, anything you want" });
   const charCard = h("div", { class: "card" }, h("h2", {}, "4. Main characters"),
     h("p", { class: "muted small" }, "Describe each one, let Gemma draft the cards, then draw a few model sheets and click the one you like. Characters Gemma invents while writing are listed in the Story tab."),
+    h("div", { class: "row", style: { marginBottom: "12px" } },
+      h("button", { onclick: async () => {
+        const ok = await modal("Redraft every character's look?",
+          h("p", {}, "Gemma rewrites the appearance and face cards of every unlocked character (also the ones it invented) for the current art style. Personalities stay as they are."),
+          [["Redraft looks", () => true]]);
+        if (ok) queueJob(pid, "character", { all: true, look_only: true }, "Gemma is redrafting the looks…");
+      } }, "Redraft all looks for this style")),
     h("div", { class: "chars" }, own.map(c => characterCard(pid, c))),
     h("div", { class: "card tight", style: { marginTop: "14px", background: "var(--panel2)" } }, h("h3", {}, "Add a character"),
       newName, h("div", { style: { height: "8px" } }), newNotes,
@@ -354,7 +366,8 @@ function setupTab(data) {
 
 function characterCard(pid, c) {
   const f = { name: input(c.name), aliases: input(c.aliases, { placeholder: "Other names, comma separated" }), role: input(c.role),
-    description: area(c.description, 2), personality: area(c.personality, 5), appearance: area(c.appearance, 4, { readonly: c.locked }) };
+    description: area(c.description, 2), personality: area(c.personality, 5), appearance: area(c.appearance, 4, { readonly: c.locked }),
+    face: area(c.face, 2, { readonly: c.locked }) };
   const lock = h("input", { type: "checkbox", checked: c.locked });
   const save = async () => {
     const body = Object.fromEntries(Object.entries(f).map(([k, el]) => [k, el.value]));
@@ -370,6 +383,7 @@ function characterCard(pid, c) {
         field("Other names", f.aliases), field("Your notes", f.description),
         field("Personality card (for Gemma)", f.personality),
         field("Appearance card (added to every picture they're in)", f.appearance),
+        field("Face only (used for close-ups)", f.face),
         h("div", { class: "row", style: { marginTop: "10px" } },
           h("button", { class: "primary", onclick: save }, "Save"),
           h("button", { onclick: () => queueJob(pid, "character", { ids: [c.id] }, "Gemma is drafting the cards…") }, "Draft cards with Gemma"),
@@ -426,14 +440,20 @@ function writeTab(data) {
           h("span", { class: "muted small" }, "You can press this while writing is still running: it waits its turn.")))),
     h("div", { class: "card" }, h("h2", {}, "Chapters"),
       chs.length ? h("table", { class: "status" },
-        h("tr", {}, ["Chapter", "Text", "Memory", "Panels", "Check", ""].map(t => h("th", {}, t))),
+        h("tr", {}, ["Chapter", "Text", "Memory", "Panels", "Check", "", ""].map(t => h("th", {}, t))),
         chs.map(c => h("tr", {},
           h("td", {}, c.number),
           h("td", {}, c.written ? `${c.words.toLocaleString()} words` : c.scenes_total ? `scene ${c.scenes_done}/${c.scenes_total}` : "…"),
           h("td", {}, c.memory ? h("span", { class: "pill good" }, "saved") : h("span", { class: "pill" }, "—")),
           h("td", {}, c.scripted ? `${c.drawn}/${c.panels}` : "—"),
           h("td", {}, c.checked ? (c.flagged ? h("span", { class: "pill warn" }, `${c.flagged} flagged`) : h("span", { class: "pill good" }, "ok")) : "—"),
-          h("td", {}, c.drawn ? h("a", { href: `#/p/${pid}/read/${c.number}` }, "Read") : "")))) : h("p", { class: "muted" }, "Nothing written yet.")),
+          h("td", {}, c.drawn ? h("a", { href: `#/p/${pid}/read/${c.number}` }, "Read") : ""),
+          h("td", {}, c.scripted ? h("button", { class: "mini", onclick: async () => {
+            const ok = await modal(`Redo chapter ${c.number}'s panels?`,
+              h("p", {}, "Deletes this chapter's panel script and pictures. The story text and memory stay. Then press Make manhwa to draw it again."),
+              [["Redo panels", () => true, "danger"]]);
+            if (ok) { await act(() => api(`/api/projects/${pid}/chapter/${c.number}/reset`, {}), `Chapter ${c.number} will be redrawn`); route(true); }
+          } }, "Redo panels") : "")))) : h("p", { class: "muted" }, "Nothing written yet.")),
     h("div", { class: "muted small" }, `Project size: ${data.stats.size_mb} MB`));
 }
 
@@ -520,28 +540,50 @@ const strokeFor = t => t === "shout" ? 3 : t === "narration" ? 2 : 2.5;
 
 function stripModel(ch) {
   const st = ch.settings, W = st.strip_width;
-  let y = 80;
+  let y = 80, insets = 0;
   const panels = ch.panels.map((p, i) => {
     if (i > 0) y += p.scene_change ? st.scene_gap : st.panel_gap;
     const [sw, sh] = st.sizes[p.shape] || st.sizes.square;
-    const m = { i, p, top: y, h: Math.round(W * sh / sw), v: (p.versions || [])[p.chosen || 0] };
+    // close-ups are smaller inset panels, alternating sides, like real webtoons vary panel width
+    const inset = /close-up/.test(p.shot || "") && p.shape !== "wide";
+    const w = inset ? Math.round(W * 0.68) : W;
+    const x = inset ? (insets++ % 2 ? W - w - 34 : 34) : 0;
+    const m = { i, p, top: y, h: Math.round(w * sh / sw), w, x, inset, v: (p.versions || [])[p.chosen || 0] };
     y += m.h;
     return m;
   });
   const bubbles = [];
   const saved = (ch.layout && ch.layout.bubbles) || {};
   for (const m of panels) {
-    const above = m.i === 0 ? 80 : (m.p.scene_change ? st.scene_gap : st.panel_gap);
-    let left = true, cursor = null;
-    (m.p.dialogue || []).forEach((d, j) => {
+    const raw = (m.v && m.v.check) || {};
+    const swap = x => x === "left" ? "right" : x === "right" ? "left" : x === "top-left" ? "top-right" : x === "top-right" ? "top-left" : x;
+    const hint = m.v && m.v.flip ? { speaker_side: swap(raw.speaker_side), free_corner: swap(raw.free_corner) } : raw;
+    const dl = m.p.dialogue || [];
+    const firstSpeaker = (dl.find(d => ["speech", "shout", "thought"].includes(d.type) && d.speaker) || {}).speaker;
+    // the side the first speaker is on (from Gemma's look at the picture), else the empty top corner, else left
+    let mainSide = hint.speaker_side === "left" || hint.speaker_side === "right" ? hint.speaker_side
+      : hint.free_corner === "top-right" ? "right" : "left";
+    const cursor = { left: null, right: null };
+    const minY = 10 - m.top;  // never above the top of the strip
+    dl.forEach((d, j) => {
       const key = `p${m.i + 1}_b${j + 1}`;
       const b = layoutBubble(d, st.font_size);
       let pos = saved[key], auto = !pos;
-      if (!pos) {  // automatic placement: captions top-left, speech alternating sides, overlapping the gutter above
-        if (d.type === "sfx") pos = { x: W * 0.5 - b.w / 2 + (j % 2 ? 90 : -70), y: m.h * 0.42 };
-        else if (d.type === "narration") pos = { x: 18, y: cursor ?? -Math.min(above * 0.5, b.h * 0.6) };
-        else { pos = { x: left ? 26 : W - b.w - 26, y: cursor ?? -Math.min(above * 0.45, b.h * 0.55) }; left = !left; }
-        if (d.type !== "sfx") cursor = pos.y + b.h * 0.82 + 8;
+      if (!pos) {
+        if (d.type === "sfx") pos = { x: m.x + m.w * 0.5 - b.w / 2 + (j % 2 ? 90 : -70), y: m.h * 0.42 };
+        else {
+          let side = d.type === "narration" ? "left" : (d.speaker && firstSpeaker && d.speaker !== firstSpeaker
+            ? (mainSide === "left" ? "right" : "left") : mainSide);
+          if (d.type === "narration" && hint.speaker_side === "left") side = "right";
+          const pad = d.type === "narration" ? 18 : 30;
+          let x = side === "left" ? m.x + pad : m.x + m.w - b.w - pad;
+          if (m.inset) x = side === "left" ? Math.min(x, m.x - b.w * 0.25) : Math.max(x, m.x + m.w - b.w * 0.75);
+          x = Math.max(8, Math.min(W - b.w - 8, x));
+          // first bubble on a side sits mostly in the white space above the panel; later ones stack below it
+          const y = cursor[side] ?? Math.max(minY, -b.h * 0.8);
+          pos = { x, y };
+          cursor[side] = y + b.h * 0.85 + 8;
+        }
       }
       bubbles.push({ key, b, m, d, j, pos: { x: pos.x, y: pos.y }, auto });
     });
@@ -609,8 +651,9 @@ async function readTab(data, rest) {
   const strip = h("div", { class: "strip" + (S.edit ? " edit" : ""), style: { width: W + "px", height: model.total + "px" } });
 
   for (const m of model.panels) {
-    if (m.v) strip.append(h("img", { class: "panel", src: panelUrl(pid, n, m.v), style: { top: m.top + "px", width: W + "px", height: m.h + "px" }, draggable: "false" }));
-    else strip.append(h("div", { class: "placeholder", style: { top: m.top + "px", width: W + "px", height: m.h + "px" } }, "Not drawn yet"));
+    if (m.v) strip.append(h("img", { class: "panel" + (m.inset ? " inset" : ""), src: panelUrl(pid, n, m.v), draggable: "false",
+      style: { top: m.top + "px", left: m.x + "px", width: m.w + "px", height: m.h + "px", transform: m.v.flip ? "scaleX(-1)" : "" } }));
+    else strip.append(h("div", { class: "placeholder", style: { top: m.top + "px", left: m.x + "px", width: m.w + "px", height: m.h + "px" } }, "Not drawn yet"));
     if (S.edit) strip.append(panelTools(pid, n, ch, m));
   }
   const saveLayout = () => {
@@ -678,8 +721,12 @@ async function readTab(data, rest) {
 function panelTools(pid, n, ch, m) {
   const p = m.p, vs = p.versions || [], cur = p.chosen || 0, chk = m.v && m.v.check;
   const choose = v => act(() => api(`/api/projects/${pid}/chapter/${n}/choose`, { panel: m.i, version: v })).then(() => route(true));
-  return h("div", { class: "ptools", style: { top: (m.top + 8) + "px" } },
-    chk && chk.ok === false ? h("span", { class: "flag", title: chk.problem || "" }, chk.has_text ? "⚠ text in picture" : "⚠ may not match") : null,
+  return h("div", { class: "ptools", style: { top: (m.top + 8) + "px", right: (ch.settings.strip_width - m.x - m.w + 10) + "px" } },
+    chk && chk.ok === false ? h("span", { class: "flag", title: chk.problem || "" },
+      chk.has_text ? "⚠ text in picture" : chk.facing_ok === false ? "⚠ facing the wrong way?" : "⚠ may not match") : null,
+    m.v ? h("button", { title: "Mirror the picture left-right. Also mirrors scars, hands and writing on clothes.",
+      onclick: () => act(() => api(`/api/projects/${pid}/chapter/${n}/flip`, { panel: m.i })).then(() => route(true)) },
+      m.v.flip ? "Unflip" : "Flip") : null,
     vs.length > 1 ? h("button", { disabled: cur === 0, onclick: () => choose(cur - 1) }, "◀") : null,
     vs.length > 1 ? h("span", { class: "small" }, `${cur + 1}/${vs.length}`) : null,
     vs.length > 1 ? h("button", { disabled: cur === vs.length - 1, onclick: () => choose(cur + 1) }, "▶") : null,
@@ -729,8 +776,10 @@ async function exportStrip(pid, n, model) {
     ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
     ctx.translate(0, -k * SLICE);
     model.panels.forEach((m, i) => {
-      if (imgs[i]) ctx.drawImage(imgs[i], 0, m.top, model.W, m.h);
-      else { ctx.fillStyle = "#e9e7e2"; ctx.fillRect(0, m.top, model.W, m.h); }
+      if (imgs[i] && m.v.flip) { ctx.save(); ctx.translate(m.x + m.w, 0); ctx.scale(-1, 1); ctx.drawImage(imgs[i], 0, m.top, m.w, m.h); ctx.restore(); }
+      else if (imgs[i]) ctx.drawImage(imgs[i], m.x, m.top, m.w, m.h);
+      else { ctx.fillStyle = "#e9e7e2"; ctx.fillRect(m.x, m.top, m.w, m.h); }
+      if (m.inset) { ctx.lineWidth = 3; ctx.strokeStyle = "#111"; ctx.strokeRect(m.x + 1.5, m.top + 1.5, m.w - 3, m.h - 3); }
     });
     model.bubbles.forEach(bb => drawBubble(ctx, bb, model.W));
     const r = await api(`/api/projects/${pid}/chapter/${n}/export`, { index: k, total: parts, data: c.toDataURL("image/png") });
