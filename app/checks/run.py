@@ -163,7 +163,7 @@ def check_prompt_match(img, req, store, mark) -> dict:
     sim = float(store.cache[key] @ m.image_vector(img, store))
     ok = sim >= mark["min_similarity"]
     return _result("prompt_match", ok, "" if ok else
-                   f"Doesn't look enough like what was asked (match {sim:.2f}, needs {mark['min_similarity']:.2f})",
+                   f"Doesn't look enough like what was asked (match {sim:.3f}, needs {mark['min_similarity']:.2f})",
                    score=round(sim, 3), mark=mark["min_similarity"])
 
 

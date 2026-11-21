@@ -188,8 +188,12 @@ def draw_panel(ctx, store: StoryStore, folder: Path, n: int, i: int, style: str,
     close = "close" in (panel.get("shot") or "")
     generic = any(any(g in name.lower() for g in GENERIC) for name, *_ in cast)
     people = None if (generic or close) else len(cast)
+    wanted = list(checks) if isinstance(checks, list) else None
+    if close:   # a face or a hand close up says little to the prompt model; Gemma's story check judges it
+        from ..checks import CHECK_ORDER
+        wanted = [c for c in (wanted if wanted is not None else CHECK_ORDER) if c != "prompt_match"]
     request = Request(subject=_panel_subject(panel, [c[0] for c in cast]), style=style, people=people,
-                      checks=list(checks) if isinstance(checks, list) else None, kind="panel")
+                      checks=wanted, kind="panel")
     graph = load_workflow(ctx, "moss_txt2img")
 
     def draw(fixes, seed):

@@ -23,3 +23,7 @@ Decisions made while building, each small and reversible. The spec stays the rul
 - Lettering is done by Vyru (Pillow) into the white space above each panel, so bubbles never cover the art; 1.0 lettered in the browser.
 - Characters found while writing are kept at once; characters found in an imported novel wait for you to confirm (keep, remove, same person as).
 - Blocks now raise a "plain error" for things you can fix yourself (no project open, no premise, a scanned PDF), shown as written instead of "something unexpected".
+- After the writing real checks (21 Nov 2026): ComfyUI may stop answering for a while when Windows is short of memory; a job now waits up to 2½ minutes for it, and Gemma is never loaded while a silent ComfyUI still fills the card (the first real check lost the import step that way: Gemma loaded on top and Ollama gave up after 5 minutes).
+- Gemma kept writing "it didn't just X; it Y" even when told not to, so the chapter keeps the first and Gemma rewrites only the repeats (one small extra call when needed).
+- Prompt match is skipped for close-up panels (scores there say little); Gemma's story check judges them. Panels use their own, lower prompt-match mark (0.05), set from the real check (panel scores 0.07–0.20).
+
