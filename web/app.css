@@ -112,3 +112,5 @@ textarea:focus,input:focus,select:focus{outline:2px solid var(--accent);outline-
 .dcard{display:flex;flex-direction:column;gap:6px;align-items:center;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:8px;cursor:pointer;color:inherit;font:inherit;width:180px}
 .dcard img{width:160px;height:120px;object-fit:cover;border-radius:8px}.dcard.on{outline:2px solid var(--accent)}
 table.parts{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}table.parts th,table.parts td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+.tourbox{position:fixed;right:24px;bottom:24px;z-index:80;width:min(420px,92vw);background:var(--panel);border:1px solid var(--accent);border-radius:14px;padding:16px;box-shadow:0 10px 40px rgba(0,0,0,.4)}
+.ri.tourspot{outline:2px solid var(--accent);outline-offset:2px}

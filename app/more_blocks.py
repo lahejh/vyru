@@ -229,3 +229,20 @@ def _add_script(ctx, params):
     store.save_chapter(n, {"number": n, "title": str(params.get("title") or f"Script {n}"), "source": "imported",
                            "written": True, "words": len(text.split()), "made": time.time()})
     return {"chapter": n, "files": []}
+
+
+@register("models.download", "Download an approved model", "System", "light", None,
+          "Fetches a model you approved on the Models card into the right ComfyUI folder, checks it and switches "
+          "it on.", accepts=(), produces=("file",))
+def _models_download(ctx, params):
+    from .models_admin import SUGGESTED, download_suggested
+    sid = params.get("id")
+    if sid not in SUGGESTED:
+        raise PlainError("Vyru doesn't know that model.", "unknown_model")
+    if not params.get("approved"):
+        raise PlainError("A download only starts after you approve it on the Models card.", "not_approved")
+    try:
+        files = download_suggested(ctx.app, sid, progress=lambda done, total: ctx.progress(done / total if total else None))
+    except PermissionError as e:
+        raise PlainError(str(e), "internet_off") from None
+    return {"files": files}

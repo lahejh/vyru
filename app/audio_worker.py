@@ -60,7 +60,11 @@ def load_multilingual(ckpt_dir: str, device: str):
     t3.load_state_dict(t3_state)
     t3.to(device).eval()
     s3 = m.S3Gen()
-    s3.load_state_dict(state("s3gen.pt", "s3gen_v3.safetensors", "s3gen.safetensors"))
+    res = s3.load_state_dict(state("s3gen.pt", "s3gen_v3.safetensors", "s3gen.safetensors"), strict=False)
+    computed = {"tokenizer._mel_filters", "tokenizer.window"}   # buffers the model computes itself
+    if set(res.missing_keys) - computed or res.unexpected_keys:
+        raise RuntimeError(f"S3Gen weights don't fit: missing {list(set(res.missing_keys) - computed)[:5]}, "
+                           f"unexpected {list(res.unexpected_keys)[:5]}")
     s3.to(device).eval()
     tok = d / "grapheme_mtl_merged_expanded_v1.json"
     tokenizer = m.MTLTokenizer(str(tok))

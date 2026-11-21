@@ -265,6 +265,21 @@ async function projectScreen(c) {
     })),
     h("div", { class: "row" }, addName, addNote, h("button", { class: "btn", onclick: () => addName.value.trim() && castOp({ op: "add", name: addName.value.trim(), description: addNote.value }) }, "Add"))));
 
+  // archive or delete the project (delete only after a dry run)
+  const danger = h("section", { class: "card" }, h("h3", {}, "Archive or delete"),
+    h("p", { class: "muted small" }, "Archive packs the project into one zip and hides it. Delete removes its story, pictures, videos, drafts and exports after showing exactly what would go."),
+    h("div", { class: "row" },
+      h("button", { class: "btn", onclick: async () => { const r = await api(`projects/${state.project}/archive`, {}); toast("Archived to " + r.path); state.project = null; show("project"); } }, "Archive"),
+      h("button", { class: "btn ghost", onclick: async () => {
+        const plan = await api(`projects/${state.project}/delete-plan`);
+        const keep = plan.only_here.map((i) => { const cb = h("input", { type: "checkbox", value: i.id }); return h("label", { class: "row small" }, cb, `Also delete ${i.name} (only used here)`); });
+        danger.append(h("div", { class: "card accent" }, h("p", {}, `This would delete ${plan.files} files (${gb(plan.folder_bytes)}). Shared library items stay.`), ...keep,
+          h("button", { class: "btn", onclick: async () => {
+            const items = keep.map((l) => l.querySelector("input")).filter((x) => x.checked).map((x) => x.value);
+            await api(`projects/${state.project}/delete`, { confirm: "delete", items }); toast("Project deleted."); state.project = null; show("project"); } }, "Yes, delete it")));
+      } }, "Delete…")));
+  c.append(danger);
+
   // chapters
   const style = h("select", { "aria-label": "Webtoon style" }, ["manhwa", "anime", "realistic", "cartoon", "painted"].map((v) => h("option", { value: v, selected: v === (s.style || "manhwa") }, v)));
   const chapterRow = (ch) => {
@@ -546,7 +561,8 @@ function helpScreen(c) {
   q.addEventListener("keydown", async (e) => { if (e.key !== "Enter") return;
     const res = await api("help?q=" + encodeURIComponent(q.value));
     out.replaceChildren(...(res.sections.length ? res.sections.map((s) => h("pre", { class: "log" }, s)) : [h("p", { class: "muted" }, "Nothing found in the docs.")])); });
-  c.append(h("section", { class: "card" }, h("label", { class: "cmdbox" }, q)), out);
+  c.append(h("section", { class: "card" }, h("div", { class: "row between" }, h("h3", {}, "Help"),
+      h("button", { class: "btn", onclick: () => tour(0) }, "Show me around")), h("label", { class: "cmdbox" }, q)), out);
 }
 
 // ------------------------------------------------------------------ System: services, self-check, settings
@@ -719,6 +735,65 @@ function watchJob(jid, done) {
   setTimeout(tick, 1200);
 }
 
+// ------------------------------------------------------------------ models, cleanup, the tour
+function gb(bytes) { return bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.round(bytes / 1e6) + " MB"; }
+
+async function modelsCard(box) {
+  const m = await api("models");
+  const approve = async (s) => {
+    const res = await api("models/download", { id: s.id, approved: true });
+    toast(`Downloading ${s.name} — follow it in the Queue.`); watchJob(res.job, () => show("system"));
+  };
+  box.replaceChildren(h("h3", {}, "Models and updates"),
+    h("p", { class: "muted small" }, "Vyru checks each job's models before it starts. Nothing is downloaded without your approval; " +
+      (m.internet_allowed ? "approved downloads may use the internet." : "internet use is off in Settings, so nothing can be downloaded.")),
+    h("ul", { class: "list" }, m.installed.map((x) => h("li", {}, h("span", { class: "led " + (x.missing.length ? "warn" : "good") }),
+      h("div", { class: "grow" }, x.name, h("div", { class: "muted small" }, `${x.used_by}` + (x.missing.length ? ` · missing: ${x.missing.join(", ")}` : ""))))) ),
+    h("h4", {}, "Suggested, waiting for your approval"),
+    h("ul", { class: "list" }, m.suggested.map((s) => h("li", {}, h("span", { class: "led " + (s.installed ? "good" : "") }),
+      h("div", { class: "grow" }, s.name, h("div", { class: "muted small" }, `${s.purpose} ${s.size} · ${s.files.join(", ")} · ${s.source} · ${s.licence} · ${s.fits_12gb ? "fits 12 GB" : "too big for 12 GB"}`)),
+      s.installed ? h("span", { class: "muted small" }, "Installed") : h("button", { class: "btn", disabled: !m.internet_allowed, onclick: () => approve(s) }, `Approve and download (${s.size})`)))));
+}
+
+async function cleanupCard(box) {
+  const c = await api("cleanup");
+  const run = async (dry) => { const r = await api("cleanup/working", { dry_run: dry });
+    toast(dry ? `Would remove ${r.files} files (${gb(r.bytes)}).` : `Removed ${r.files} files (${gb(r.bytes)}).`); if (!dry) show("system"); };
+  box.replaceChildren(h("h3", {}, "Cleanup and storage"),
+    h("p", { class: c.advisor.low_space ? "warn" : "muted small" }, `${c.advisor.disk_free_gb} GB free on this drive · Vyru's own files: ${c.advisor.vyru_gb} GB` + (c.advisor.low_space ? " — space is running low." : "")),
+    h("div", { class: "row" }, h("span", { class: "grow small" }, `Working files older than a week: ${c.working.files} (${gb(c.working.bytes)})`),
+      h("button", { class: "btn ghost", onclick: () => run(true) }, "Dry run"), h("button", { class: "btn", disabled: !c.working.files, onclick: () => run(false) }, "Clean up")),
+    c.advisor.tips.length ? h("div", {}, h("h4", {}, "Suggestions (Vyru never deletes these itself)"),
+      h("ul", { class: "list" }, c.advisor.tips.map((t) => h("li", {}, h("div", { class: "grow" }, `${t.what} · ${gb(t.bytes)}`, h("div", { class: "muted small" }, t.why)))))) :
+      h("p", { class: "muted small" }, "No suggestions: nothing big or duplicated found."));
+}
+
+const TOUR = [
+  ["home", "Home", "Type what you want in your own words. Gemma picks a template, asks about anything you didn't say, and nothing starts until you press Start."],
+  ["project", "Project", "A story's premise, characters and chapters. Write chapters, import your own novel, and turn chapters into webtoons."],
+  ["library", "Library", "Everything you make, plus characters (with reference sheets), style kits, voices and materials. Click anything to open it; pictures can be fixed, extended and restyled there."],
+  ["templates", "Templates", "Every kind of job Vyru can do, grouped. Pick one to start it with Gemma."],
+  ["timeline", "Timeline", "Put clips, pictures, voices, music and subtitles together; preview, then render for any platform."],
+  ["design3d", "3D design", "Design anything in 3D from words, a sketch or a photo. Sizes are confirmed first; change one part at a time. The material maker is here too."],
+  ["queue", "Queue", "Every job and its progress. Heavy jobs can wait for the night; games and a hot card pause everything."],
+  ["system", "System", "Connections, models (with downloads you approve), cleanup, the SketchUp add-on and settings."],
+];
+
+function tour(step = 0) {
+  $("tourbox")?.remove();
+  if (step >= TOUR.length) { try { localStorage.setItem("vyru.tour", "seen"); } catch (e) { /* private mode */ } return; }
+  const [screen, title, text] = TOUR[step];
+  show(screen);
+  const box = h("div", { id: "tourbox", class: "tourbox", role: "dialog", "aria-label": "Tour" },
+    h("div", { class: "tag" }, `Tour ${step + 1} of ${TOUR.length}`), h("h3", {}, title), h("p", {}, text),
+    h("div", { class: "row" }, step ? h("button", { class: "btn ghost", onclick: () => tour(step - 1) }, "Back") : null,
+      h("button", { class: "btn primary", onclick: () => tour(step + 1) }, step === TOUR.length - 1 ? "Done" : "Next"),
+      h("button", { class: "btn ghost", onclick: () => tour(TOUR.length) }, "Skip the tour")));
+  document.body.append(box);
+  document.querySelector(`.ri[data-screen=${screen}]`)?.classList.add("tourspot");
+  setTimeout(() => document.querySelectorAll(".tourspot").forEach((b) => b.dataset.screen !== screen && b.classList.remove("tourspot")), 0);
+}
+
 // ------------------------------------------------------------------ 3D design and the material maker
 async function design3dScreen(c) {
   const input = h("input", { "aria-label": "What do you want to design?", id: "cmd", placeholder: "What do you want to design? Any object: a side table, a cup, a sign, a room…" });
@@ -848,4 +923,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   await Promise.all([refreshStatus().catch(() => {}), refreshJobs().catch(() => {})]);
   show("home");
   listen();
+  let seen = null;
+  try { seen = localStorage.getItem("vyru.tour"); } catch (e) { /* private mode */ }
+  if (!seen) tour(0);   // the first time Vyru opens: a short tour
 });

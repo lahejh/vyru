@@ -185,7 +185,8 @@ def render_still(scene, path):
 
 
 def passes(scene, cam, out_dir, stem):
-    """Depth and outline pictures from the camera, to guide drawing in a style."""
+    """Outline and depth pictures from the camera, to guide drawing in a style. Depth is drawn with a material
+    override (white near, black far), which works the same in every Blender version."""
     scene.render.engine = "BLENDER_WORKBENCH"
     shading = scene.display.shading
     shading.light = "FLAT"
@@ -195,19 +196,40 @@ def passes(scene, cam, out_dir, stem):
     shading.object_outline_color = (0, 0, 0)
     shading.show_cavity = True
     outline = render_still(scene, os.path.join(out_dir, f"{stem}_outline.png"))
-    scene.view_layers[0].use_pass_z = True
-    scene.use_nodes = True
-    tree = scene.node_tree
-    tree.nodes.clear()
-    rl = tree.nodes.new("CompositorNodeRLayers")
-    norm = tree.nodes.new("CompositorNodeNormalize")
-    inv = tree.nodes.new("CompositorNodeInvert")
-    comp = tree.nodes.new("CompositorNodeComposite")
-    tree.links.new(rl.outputs["Depth"], norm.inputs[0])
-    tree.links.new(norm.outputs[0], inv.inputs["Color"])
-    tree.links.new(inv.outputs[0], comp.inputs["Image"])
+    objs = [o for o in scene.objects if o.type == "MESH" and not o.hide_render]
+    (x0, y0, z0), (x1, y1, z1) = bounds(objs)
+    import mathutils
+    corners = [mathutils.Vector((x, y, z)) for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)]
+    dists = [(c - cam.matrix_world.translation).length for c in corners]
+    near, far = max(0.001, min(dists)), max(dists) + 0.001
+    m = bpy.data.materials.new("_depth")
+    m.use_nodes = True
+    nt = m.node_tree
+    nt.nodes.clear()
+    camdata = nt.nodes.new("ShaderNodeCameraData")
+    rng = nt.nodes.new("ShaderNodeMapRange")
+    rng.inputs["From Min"].default_value = near
+    rng.inputs["From Max"].default_value = far
+    rng.inputs["To Min"].default_value = 1.0
+    rng.inputs["To Max"].default_value = 0.0
+    emit = nt.nodes.new("ShaderNodeEmission")
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    nt.links.new(camdata.outputs["View Z Depth"], rng.inputs["Value"])
+    nt.links.new(rng.outputs["Result"], emit.inputs["Color"])
+    nt.links.new(emit.outputs["Emission"], out.inputs["Surface"])
+    layer = scene.view_layers[0]
+    old_world = scene.world
+    black = bpy.data.worlds.new("_black")
+    black.use_nodes = True
+    black.node_tree.nodes["Background"].inputs["Color"].default_value = (0, 0, 0, 1)
+    scene.world = black
+    layer.material_override = m
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = 1
+    scene.cycles.use_denoising = False
     depth = render_still(scene, os.path.join(out_dir, f"{stem}_depth.png"))
-    scene.use_nodes = False
+    layer.material_override = None
+    scene.world = old_world
     return outline, depth
 
 

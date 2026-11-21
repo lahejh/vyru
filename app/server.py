@@ -238,6 +238,15 @@ def route(app, method: str, path: str, query: dict, body: dict):
             if not 0 <= n < len(files) or not Path(files[n]).is_file():
                 raise ApiError(404, "That file isn't there any more.")
             return FileReply(Path(files[n]))
+        if parts == ["models"]:
+            from .models_admin import model_status
+            return model_status(app)
+        if parts == ["cleanup"]:
+            from .models_admin import advisor, clean_working_files
+            return {"working": clean_working_files(app, dry_run=True), "advisor": advisor(app)}
+        if len(parts) == 3 and parts[0] == "projects" and parts[2] == "delete-plan":
+            from .models_admin import project_plan
+            return project_plan(app, parts[1])
         if parts == ["sketchup"]:
             from .design_blocks import sketchup
             from .sketchup_install import plugin_folders
@@ -327,6 +336,26 @@ def route(app, method: str, path: str, query: dict, body: dict):
         return {"job": jid}
     if len(parts) == 3 and parts[0] == "library" and parts[2] in LIBRARY_ACTIONS:
         return _library_action(app, parts[1], parts[2], body)
+    if parts == ["models", "download"]:
+        from .models_admin import SUGGESTED
+        if body.get("id") not in SUGGESTED:
+            raise ApiError(404, "Vyru doesn't know that model.")
+        jid = app.jobs.create(f"Download {SUGGESTED[body['id']]['name']}", [{"name": "Download", "block": "models.download",
+                              "params": {"id": body["id"], "approved": bool(body.get("approved"))}}], "light", start_now=True)
+        app.runner.publish_job(jid)
+        return {"job": jid}
+    if parts == ["cleanup", "working"]:
+        from .models_admin import clean_working_files
+        return clean_working_files(app, dry_run=body.get("dry_run", True) is not False)
+    if len(parts) == 3 and parts[0] == "projects" and parts[2] in ("archive", "delete"):
+        from .models_admin import archive_project, delete_project
+        if not app.project_folder(parts[1]):
+            raise ApiError(404, "That project isn't there any more.")
+        if parts[2] == "archive":
+            return {"path": str(archive_project(app, parts[1]))}
+        if body.get("confirm") != "delete":
+            raise ApiError(400, "Deleting a project needs its dry run and your yes first.")
+        return delete_project(app, parts[1], list(body.get("items") or []))
     if parts == ["sketchup", "install"] or parts == ["sketchup", "remove"]:
         from .sketchup_install import install, plugin_folders, remove
         year = int(body.get("year") or 0)

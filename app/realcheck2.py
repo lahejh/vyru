@@ -295,8 +295,28 @@ def check_design3d(c: Check) -> None:
     c.keep("design-turntable", res.get("files"))
 
 
+def check_models(c: Check) -> None:
+    from .models_admin import advisor, clean_working_files, model_status
+    st = model_status(c.app)
+    missing = {m["name"]: m["missing"] for m in st["installed"] if m["missing"]}
+    c.record("Installed models found in ComfyUI's folder", not missing, json.dumps(missing)[:300] if missing else
+             f"{len(st['installed'])} sets complete")
+    c.note("Suggested, waiting for approval", "; ".join(f"{s['name']} ({s['size']}, installed: {s['installed']})"
+                                                       for s in st["suggested"]))
+    clip = c.made.get("clip") or next(iter(sorted(c.app.paths.logs.glob("partscheck-*/video-clip-0.mp4"))), None)
+    if clip and not c.app.settings.get("smoothing_model"):
+        job, res, _ = c.job("Real check: smoothing without its model", "video.smooth", {"video": str(clip)}, "heavy")
+        c.record("A missing model stops the job with a plain message pointing to Models and updates",
+                 job["state"] == "failed" and "Models and updates" in (job.get("error_plain") or ""), job.get("error_plain") or "")
+    dry = clean_working_files(c.app, dry_run=True)
+    adv = advisor(c.app)
+    c.record("Cleanup dry run and storage advisor", True, f"working files {dry['files']} ({dry['bytes']} bytes); "
+             f"{adv['disk_free_gb']} GB free; {len(adv['tips'])} suggestions")
+
+
 CHECKS = {"characters": check_characters, "edits": check_edits, "video": check_video, "audio": check_audio,
-          "timeline": check_timeline, "materials": check_materials, "design3d": check_design3d}
+          "timeline": check_timeline, "materials": check_materials, "design3d": check_design3d,
+          "models": check_models}
 
 
 def run(parts=ALL_PARTS, app: VyruApp | None = None, say=print) -> int:

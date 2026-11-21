@@ -86,9 +86,12 @@ def tiled_preview(albedo: np.ndarray, n: int = 3, side: int = 768) -> np.ndarray
 
 
 def seam_error(img: np.ndarray) -> float:
-    """How different opposite edges are (0 = tiles perfectly); used by the tests and the check."""
+    """How much opposite edges differ, compared with how much neighbouring rows and columns differ inside the
+    picture: about 1.0 means the seam is as invisible as any other line of the texture."""
     f = img.astype(np.float32)
-    return float((np.abs(f[0] - f[-1]).mean() + np.abs(f[:, 0] - f[:, -1]).mean()) / 2)
+    edge = (np.abs(f[0] - f[-1]).mean() + np.abs(f[:, 0] - f[:, -1]).mean()) / 2
+    inside = (np.abs(np.diff(f, axis=0)).mean() + np.abs(np.diff(f, axis=1)).mean()) / 2 + 1e-6
+    return float(edge / inside)
 
 
 def from_photo(src: Path, out_dir: Path, finish: str = "satin", corners=None, aspect: float = 1.0) -> dict:
