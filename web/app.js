@@ -292,7 +292,7 @@ function jobRow(j) {
   if (["running", "queued", "waiting", "paused"].includes(j.state)) buttons.push(h("button", { class: "btn ghost", onclick: act("stop") }, "Stop"));
   const led = { running: "good", failed: "bad", waiting: "warn", paused: "warn" }[j.state] || "";
   return h("li", {}, h("span", { class: "led " + led }), h("div", { class: "grow" }, h("div", {}, j.title),
-    h("div", { class: "muted small" }, `${j.state} · ${j.weight}`), j.error_plain ? h("div", { class: "bad small" }, j.error_plain) : null),
+    h("div", { class: "muted small" }, `${busy ? "working" : j.state} · ${j.weight}`), j.error_plain ? h("div", { class: "bad small" }, j.error_plain) : null),
     bar, ...buttons);
 }
 
@@ -443,7 +443,21 @@ async function refreshJobs() {
 
 function listen() {
   const es = new EventSource("/api/events");
-  let jobTimer;
+  let jobTimer, lost = false;
+  // when Vyru is closed the page says so (the browser keeps trying to reconnect by itself) and catches up on return
+  es.onerror = () => {
+    if (lost) return;
+    lost = true;
+    document.body.append(h("div", { id: "offline", class: "offline", role: "status" },
+      "Vyru isn't answering. It may have been closed: start it again with Vyru.bat. This page reconnects by itself."));
+  };
+  es.onopen = () => {
+    if (!lost) return;
+    lost = false;
+    $("offline")?.remove();
+    refreshStatus().catch(() => {}); refreshJobs().catch(() => {});
+    toast("Vyru is back.");
+  };
   es.onmessage = (m) => {
     const ev = JSON.parse(m.data);
     if (ev.type === "gpu") updateGpu(ev.data);
