@@ -733,8 +733,13 @@ def compare_guides(app: VyruApp | None = None, say=print, max_models: int = 4) -
                 vals = {k: v.value for k, v in plan.values.items() if v.confirmed} if got_t else {}
                 right = [k for k, v in want_vals.items() if str(vals.get(k)) == str(v)]
                 silent = [k for k, v in plan.values.items() if v.confirmed and v.source == "guess"] if got_t else []
+                missed = {k: {"got": plan.values[k].value if k in plan.values else None,
+                              "source": plan.values[k].source if k in plan.values else None}
+                          for k in want_vals if k not in right} if got_t else {}
                 row["tasks"].append({"request": text, "template_ok": got_t == want_t, "template": got_t,
-                                     "values_right": f"{len(right)}/{len(want_vals)}", "silent_guesses": silent,
+                                     "values_right": f"{len(right)}/{len(want_vals)}", "missed": missed,
+                                     "asked": [q.key for q in plan.questions] if got_t else [],
+                                     "silent_guesses": silent,
                                      "questions": len(plan.questions) if got_t else None,
                                      "seconds": round(time.time() - t0, 1)})
             except Exception as e:  # noqa: BLE001

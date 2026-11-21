@@ -30,6 +30,18 @@ _SIZE = re.compile(r"(-?\d+(?:[.,]\d+)?)\s*(mm|millimet(?:re|er)s?|cm|centimet(?
                    r"in(?:ch(?:es)?)?|\"|ft|foot|feet)?\b", re.I)
 
 
+NUMBER_WORDS = {w: i for i, w in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+    "seventeen eighteen nineteen twenty".split())}
+_THOUSANDS = re.compile(r"(?<=\d)[,.\u202f\u00a0 ](?=\d{3}\b)")
+_RANGE = re.compile(r"(\d+)\s*(?:-|–|—|to|and|until)\s*(\d+)", re.I)
+
+
+def _digits(text) -> str:
+    """'2,000 to 2 500' -> '2000 to 2500' (thousands separators gone; ranges and numbers read the same)."""
+    return _THOUSANDS.sub("", str(text))
+
+
 def norm(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^\w\s.,\-\"]", " ", str(text).lower())).strip()
 
@@ -162,14 +174,21 @@ def check_value(need: Need, value, quote: str, user_text: str):
         except ValueError:
             return value, "invalid"
         num = int(num) if num.is_integer() else num
-        ok = quote_found(quote, user_text) and re.search(rf"\b{re.escape(str(num))}\b", norm(quote))
+        said = re.search(rf"\b{re.escape(str(num))}\b", _digits(norm(quote))) or \
+            any(NUMBER_WORDS.get(w) == num for w in norm(quote).split())
+        ok = quote_found(quote, user_text) and said
         return num, (None if ok else "unsupported")
     if need.kind == "range":
-        m = re.match(r"\s*(\d+)\s*(?:-|to|–)\s*(\d+)\s*$", str(value))
+        if isinstance(value, (list, tuple)) and len(value) == 2:
+            value = f"{value[0]}-{value[1]}"
+        elif isinstance(value, dict) and {"min", "max"} <= set(value):
+            value = f"{value['min']}-{value['max']}"
+        m = _RANGE.search(_digits(value))  # "2000-2500", "2,000 to 2,500 words", "between 2000 and 2500"
         if not m:
             return value, "invalid"
         lo, hi = sorted((int(m.group(1)), int(m.group(2))))
-        ok = quote_found(quote, user_text) and str(lo) in quote and str(hi) in quote
+        q = _digits(quote)
+        ok = quote_found(quote, user_text) and str(lo) in q and str(hi) in q
         return f"{lo}-{hi}", (None if ok else "unsupported")
     if need.kind == "size":
         number, unit = parse_size(value)
@@ -262,6 +281,18 @@ def answer(plan: Plan, key: str, value) -> Plan:
             if number is None or unit is None:
                 raise ValueError("Give the size with its unit, for example 80 cm")
             value = f"{number:g} {unit}"
+        if need.kind == "range":
+            m = _RANGE.search(_digits(value))
+            if not m:
+                raise ValueError("Give a range, for example 2500-3500")
+            value = "-".join(str(n) for n in sorted((int(m.group(1)), int(m.group(2)))))
+        if need.kind == "number":
+            word = NUMBER_WORDS.get(str(value).strip().lower())
+            try:
+                num = float(_digits(value).replace(",", ".")) if word is None else float(word)
+            except ValueError:
+                raise ValueError("Give a number, for example 3") from None
+            value = int(num) if num.is_integer() else num
         plan.values[key] = Value(value, "answered", True)
     plan.questions = [q for q in plan.questions if q.key != key]
     plan.approved = False  # any change needs a fresh yes

@@ -5,7 +5,8 @@ import unittest
 from app.blocks import REGISTRY
 from app.guide.actions import Action, ActionList, BadParams, InventedAction
 from app.guide.gemma import parse_json
-from app.guide.planner import YOU_CHOOSE, PlanNotReady, answer, build_plan, confirm_guess, parse_size, pick_template
+from app.guide.planner import (YOU_CHOOSE, PlanNotReady, answer, build_plan, check_value, confirm_guess, parse_size,
+                               pick_template)
 from app.guide.templates import TemplateError, load_templates, parse_template
 from tests.helpers import REPO, AppTestCase
 
@@ -131,6 +132,40 @@ class SizeTests(unittest.TestCase):
         self.assertEqual(parse_size("0.8 m"), (0.8, "m"))
         self.assertEqual(parse_size("30in"), (30.0, "in"))
         self.assertEqual(parse_size("120"), (120.0, None))
+
+
+class RangeAndNumberTests(unittest.TestCase):
+    def setUp(self):
+        self.need = {n.key: n for n in TEMPLATES["write_chapters"].needs}
+
+    def test_ranges_read_the_way_people_and_gemma_write_them(self):
+        """Word ranges are read with words after them, thousands separators, 'to' or 'between ... and'"""
+        u = "write 3 chapters of my story, about 2,000 to 2,500 words each"
+        for value in ("2000-2500", "2000 to 2500 words", "2,000-2,500", "between 2000 and 2500", [2000, 2500],
+                      {"min": 2500, "max": 2000}):
+            self.assertEqual(check_value(self.need["words"], value, "about 2,000 to 2,500 words each", u),
+                             ("2000-2500", None), value)
+
+    def test_range_not_in_your_words_is_only_a_guess(self):
+        """A range Gemma made up (not in your words) is never taken as stated"""
+        u = "write 3 chapters, long ones"
+        self.assertEqual(check_value(self.need["words"], "2000-2500", "long ones", u)[1], "unsupported")
+        self.assertEqual(check_value(self.need["words"], "long", "long ones", u)[1], "invalid")
+
+    def test_answers_are_tidied(self):
+        """Your answers to a range or a number are read the same forgiving way"""
+        plan = build_plan(TEMPLATES["write_chapters"], "write some chapters", {"filled": {}})
+        answer(plan, "words", "2,000 to 2,500 words")
+        answer(plan, "count", "three")
+        self.assertEqual((plan.values["words"].value, plan.values["count"].value), ("2000-2500", 3))
+        with self.assertRaises(ValueError):
+            answer(plan, "words", "long ones")
+
+    def test_numbers_written_as_words(self):
+        """'three chapters' counts as you saying 3; a different number is not"""
+        u = "write three chapters"
+        self.assertEqual(check_value(self.need["count"], 3, "three chapters", u), (3, None))
+        self.assertEqual(check_value(self.need["count"], 4, "three chapters", u)[1], "unsupported")
 
 
 class TemplatePickTests(unittest.TestCase):
