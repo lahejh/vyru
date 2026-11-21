@@ -278,9 +278,36 @@ QUALITY_PEOPLE = {
 }
 
 
-def quality(app: VyruApp | None = None, say=print) -> int:
+QUALITY_PARTS = ("good", "neon", "characters", "loop")
+
+
+def _two_close_ups(sheet: str, app: VyruApp, out: Path):
+    """The two biggest faces on a character sheet, each cut out with room around it: the same face drawn
+    twice in one picture, for testing that the face check accepts the same person."""
+    from PIL import Image
+    from .checks import measures as cm
+    img = cm.load_rgb(sheet)
+    if not app.check_models.has("face_detect") or not cm.measurable(img):
+        return None
+    faces = sorted(cm.faces(img, app.check_models), key=lambda f: f["box"][2] - f["box"][0], reverse=True)[:2]
+    if len(faces) < 2:
+        return None
+    paths = []
+    for i, f in enumerate(faces):
+        x0, y0, x1, y1 = f["box"]
+        w, h = x1 - x0, y1 - y0
+        cut = img.crop((max(0, x0 - w), max(0, y0 - h), min(img.width, x1 + w), min(img.height, y1 + h)))
+        cut = cut.resize((cut.width * 2, cut.height * 2), Image.LANCZOS)
+        path = out / f"sheet-ilsa-closeup-{i + 1}.png"
+        cut.save(path)
+        paths.append(str(path))
+    return paths
+
+
+def quality(app: VyruApp | None = None, say=print, parts=QUALITY_PARTS) -> int:
     """The quality checks' real check: good made-up pictures should pass, prepared bad ones must be caught,
-    and a failing picture must be redrawn. Every picture and every score is saved for Claude to look at."""
+    and a failing picture must be redrawn. Every picture and every score is saved for Claude to look at.
+    parts picks which sections run (good and bad pictures, provoked letters, characters, the redraw loop)."""
     from PIL import Image, ImageDraw, ImageFilter, ImageFont
     from .checks import Request
     app = app or VyruApp()
@@ -296,6 +323,11 @@ def quality(app: VyruApp | None = None, say=print) -> int:
     def record(name, ok, detail="", **data):
         report["checks"].append({"name": name, "ok": ok, "detail": detail, **data})
         lines.append(f"{'PASS' if ok else 'FAIL'}  {name}" + (f" — {detail}" if detail else ""))
+        say(lines[-1])
+
+    def note(name, detail):
+        report.setdefault("notes", []).append({"name": name, "detail": detail})
+        lines.append(f"INFO  {name} — {detail}")
         say(lines[-1])
 
     def keep(job, name) -> str | None:
@@ -357,7 +389,7 @@ def quality(app: VyruApp | None = None, say=print) -> int:
             "good-realistic": ("a made-up chef in a white apron tasting soup in a small kitchen", "realistic"),
         }
         made = {}
-        for name, (prompt, style) in good.items():
+        for name, (prompt, style) in (good if "good" in parts else {}).items():
             path = draw(name, prompt, style, checks=[], people=1, adults=True)
             if path:
                 made[name] = (path, prompt, style)
@@ -391,10 +423,10 @@ def quality(app: VyruApp | None = None, say=print) -> int:
             im.save(lettered)
             measure("Pasted letters caught", lettered, Request(subject=prompt, style=style), False, "stray_text")
         temps.phase = "provoked letters"
-        job = _job(app, "Quality check: neon letters", [{"name": "neon", "block": "comfy.workflow", "params": {
+        job = None if "neon" not in parts else _job(app, "Quality check: neon letters", [{"name": "neon", "block": "comfy.workflow", "params": {
             "workflow": "moss_txt2img", "prompt": "a made-up night shopping street with many big glowing neon shop "
             "signs and banners full of lettering, manhwa style", "shape": "portrait", "checks": []}}])
-        neon = keep(job, "provoked-neon") if job["state"] == "done" else None
+        neon = keep(job, "provoked-neon") if job and job["state"] == "done" else None
         if neon:
             rep = app.check(neon, Request(subject="a made-up night shopping street with glowing neon signs",
                                           style="manhwa", checks=["stray_text"]))
@@ -403,7 +435,8 @@ def quality(app: VyruApp | None = None, say=print) -> int:
                    "; ".join(r["why"] for r in rep["results"]) or "no letters found")
 
         # character match: a sheet, the same person in a scene, and someone else
-        for fam, style, same, other in (("realistic", "realistic", "ilsa", "orin"), ("drawn", "manhwa", "tavi", "suri")):
+        for fam, style, same, other in (("realistic", "realistic", "ilsa", "orin"), ("drawn", "manhwa", "tavi", "suri"))[
+                :2 if "characters" in parts else 0]:
             temps.phase = f"character match {fam}"
             sheet = draw(f"sheet-{same}", QUALITY_PEOPLE[same], style, kind="sheet")
             scene = draw(f"scene-{same}", QUALITY_PEOPLE[same] + ", standing on a quiet harbour pier at sunset",
@@ -412,8 +445,22 @@ def quality(app: VyruApp | None = None, say=print) -> int:
                             style, checks=[], people=1, adults=True)
             if sheet and scene and stranger:
                 chars = [{"name": same.capitalize(), "references": [sheet]}]
-                measure(f"Same character passes ({style})", scene,
-                        Request(style=style, characters=chars, checks=["character_match"]), True)
+                if fam == "realistic":
+                    # prompt words alone don't keep a realistic face; reference drawing comes with the
+                    # character part. The same face drawn twice on the sheet (two close-ups) must pass.
+                    rep = app.check(scene, Request(style=style, characters=chars, checks=["character_match"]))
+                    report["pictures"]["prompt-only-scene"] = {"file": Path(scene).name, "report": rep}
+                    note("Realistic face from prompt words only (no reference drawing yet)",
+                         json.dumps({r["check"]: r.get("score") for r in rep["results"]}))
+                    pair = _two_close_ups(sheet, app, out)
+                    if pair:
+                        ref, test = pair
+                        measure(f"Same face passes ({style}, two close-ups of one sheet)", test,
+                                Request(style=style, characters=[{"name": "Ilsa", "references": [ref]}],
+                                        checks=["character_match"]), True)
+                else:
+                    measure(f"Same character passes ({style})", scene,
+                            Request(style=style, characters=chars, checks=["character_match"]), True)
                 measure(f"Someone else caught ({style})", stranger,
                         Request(style=style, characters=chars, checks=["character_match"]), False, "character_match")
 
@@ -421,8 +468,10 @@ def quality(app: VyruApp | None = None, say=print) -> int:
         temps.phase = "redraw loop"
         for name, prompt, style in (
                 ("loop-neon", "a made-up fox detective in a long coat, standing in a rainy neon alley at night", "manhwa"),
-                ("loop-courier", "a made-up young adult courier on a bicycle racing down a hill in a coastal town",
-                 "manhwa")):
+                ("loop-bakery", "a made-up baker standing in front of her small bakery under a big painted shop sign, "
+                 "with chalkboard menus in the window", "manhwa"),
+                ("loop-square", "a made-up street violinist playing in a sunny, busy town square", "realistic"))[
+                :3 if "loop" in parts else 0]:
             jid = app.jobs.create(f"Quality check: {name}", [{"name": name, "block": "image.draw", "params": {
                 "prompt": prompt, "style": style, "shape": "portrait", "people": 1, "adults": True}}], "standard",
                 start_now=True)
@@ -445,6 +494,7 @@ def quality(app: VyruApp | None = None, say=print) -> int:
         for r in (p.get("report") or {}).get("results", []):
             times.setdefault(r["check"], []).append(r.get("seconds", 0))
     report["seconds_per_check"] = {k: round(sum(v) / len(v), 2) for k, v in times.items()}
+    report["parts"] = list(parts)
     lines += ["", f"Average seconds per check: {report['seconds_per_check']}",
               f"Whole run: {round((time.time() - t_start) / 60, 1)} minutes", f"Pictures and logs: {out}"]
     (out / "report.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -476,7 +526,7 @@ if __name__ == "__main__":
     if mode and mode["mode"] == "heat":
         raise SystemExit(heat(max(1, min(int(mode.get("n", 20)), 60))))
     if (mode and mode["mode"] == "quality") or "--quality" in sys.argv:
-        raise SystemExit(quality())
+        raise SystemExit(quality(parts=tuple(mode.get("parts") or QUALITY_PARTS) if mode else QUALITY_PARTS))
     if "--node-info" in sys.argv:
         raise SystemExit(node_info())
     if "--heat" in sys.argv:

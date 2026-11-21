@@ -173,6 +173,18 @@ class CheckRuleTests(unittest.TestCase):
         self.assertTrue(ok["ok"])
         self.assertIn("Made-up Mira doesn't look like the reference sheet", plain(bad)[0])
 
+    def test_small_faces_are_not_compared(self):
+        """Realistic character match skips faces too small to compare (a full-body view) instead of failing them"""
+        path = self.dir / "p.png"
+        Image.new("RGB", (832, 1216), "white").save(path)
+        refs = [{"name": "Made-up Ilsa", "references": [str(path)]}]
+        small = [{"box": [100, 100, 160, 180], "score": 0.9, "kps": [[0, 0]] * 5}]
+        with mock.patch.object(m, "faces", return_value=small):
+            rep = check_image(path, Request(style="realistic", characters=refs, checks=["character_match"]),
+                              FakeStore(), self.marks)
+        self.assertTrue(rep["ok"])
+        self.assertIn("too small", rep["results"][0]["why"])
+
     def test_missing_models_and_tiny_pictures_skip_never_fail(self):
         """A check whose model isn't installed, or a picture too small to measure, is skipped with a reason — never failed"""
         tiny = self.dir / "tiny.png"

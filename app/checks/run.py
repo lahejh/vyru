@@ -166,11 +166,17 @@ def check_prompt_match(img, req, store, mark) -> dict:
                    score=round(sim, 3), mark=mark["min_similarity"])
 
 
-def _reference_faces(path, store) -> list:
-    key = ("face", str(path))
+def _big_faces(found: list[dict], min_px: int) -> list[dict]:
+    return [f for f in found if min(f["box"][2] - f["box"][0], f["box"][3] - f["box"][1]) >= min_px]
+
+
+def _reference_faces(path, store, min_px: int) -> list:
+    key = ("face", str(path), min_px)
     if key not in store.cache:
         ref = m.load_rgb(path)
-        store.cache[key] = [m.face_vector(ref, f["kps"], store) for f in m.faces(ref, store)]
+        found = m.faces(ref, store)
+        big = _big_faces(found, min_px) or sorted(found, key=lambda f: f["box"][2] - f["box"][0])[-1:]
+        store.cache[key] = [m.face_vector(ref, f["kps"], store) for f in big]
     return store.cache[key]
 
 
@@ -202,9 +208,12 @@ def check_character_match(img, req, store, mark) -> dict:
         found = m.faces(img, store)
         if not found:
             return _skip("character_match", "No face is visible to compare.")
+        found = _big_faces(found, mark.get("min_face_px", 80))
+        if not found:
+            return _skip("character_match", "The faces are too small to compare.")
         vecs = [m.face_vector(img, f["kps"], store) for f in found]
         for c in req.characters:
-            refs = [v for p in c["references"] for v in _reference_faces(p, store)]
+            refs = [v for p in c["references"] for v in _reference_faces(p, store, mark.get("min_face_px", 80))]
             best = max((float(a @ b) for a in vecs for b in refs), default=0.0)
             scores[c["name"]] = round(best, 3)
             if best < mark["min_face"]:

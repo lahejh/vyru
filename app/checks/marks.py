@@ -38,7 +38,9 @@ DEFAULTS: dict[str, dict] = {
     "prompt_match": {"realistic": {"min_similarity": 0.09}, "drawn": {"min_similarity": 0.09}},
     # character match: realistic faces by face likeness (0–1, higher is closer); drawn characters by CCIP
     # difference (0 = identical; under 0.178 is the same character, the model's own published threshold).
-    "character_match": {"realistic": {"min_face": 0.35}, "drawn": {"max_difference": 0.178}},
+    # Faces smaller than min_face_px (short side) are too small to compare: a made-up sheet's three close-ups
+    # agreed at 0.74–0.79, but the same person's 60-pixel faces in its full-body views only at 0.20–0.31.
+    "character_match": {"realistic": {"min_face": 0.35, "min_face_px": 80}, "drawn": {"max_difference": 0.178}},
 }
 
 
