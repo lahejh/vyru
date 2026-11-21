@@ -214,7 +214,7 @@ def _timeline_preview(ctx, params):
 
 @register("export.video_preset", "Platform video", "Export", "standard", None,
           "Fits a video to a platform size: vertical 1080×1920 or landscape 1920×1080 (or square), with black "
-          "bars rather than cropping.", accepts=("video",), produces=("file",))
+          "bars, or filled and cropped evenly if you choose.", accepts=("video",), produces=("file",))
 def _export_video_preset(ctx, params):
     from .timeline import PRESETS
     src = media.resolve_file(ctx.app, params.get("video") or (ctx.earlier_files() or [""])[-1], ("video",))
@@ -224,7 +224,8 @@ def _export_video_preset(ctx, params):
     w, h = PRESETS[preset]
     out = ctx.app.output_folder(ctx.job) / f"{src.stem}_{preset}.mp4"
     out.parent.mkdir(parents=True, exist_ok=True)
-    media.normalise_clip(ctx.app, src, out, w, h, fps=int(params.get("fps", 30)))
+    fit = "fill" if params.get("fit") == "fill" else "bars"
+    media.normalise_clip(ctx.app, src, out, w, h, fps=int(params.get("fps", 30)), fit=fit)
     iid = ctx.app.library.add("result", f"{src.stem} ({preset})", recipe={"source": str(src), "preset": preset},
                               files={"video": [str(out)]}, tags=["made", "video", "export"])
     return {"files": [str(out)], "items": [iid]}

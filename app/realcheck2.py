@@ -281,8 +281,12 @@ def check_design3d(c: Check) -> None:
         params["material"] = c.made["material"]
     job, res, secs = c.job("Real check: build a design", "design3d.build", params)
     did = res.get("design")
-    c.record("Design built from confirmed sizes (Gemma's parts, Blender in the background)", job["state"] == "done" and bool(did),
-             f"{secs} s; {len(res.get('parts') or [])} parts; overall {res.get('overall_mm')} mm")
+    checked = res.get("checked") or {}
+    c.record("Design built from confirmed sizes (Gemma's parts, checked, Blender in the background)",
+             job["state"] == "done" and bool(did) and not checked.get("left"),
+             f"{secs} s; {len(res.get('parts') or [])} parts; overall {res.get('overall_mm')} mm; found "
+             f"{len(checked.get('found') or [])} problems, {checked.get('rounds', 0)} fix rounds, settled "
+             f"{checked.get('settled') or 'nothing'}, left {checked.get('left') or 'none'}")
     if not did:
         return
     c.app.library.retag(did, add=["realcheck"])

@@ -4,6 +4,8 @@ import json
 import sys
 from pathlib import Path
 
+import numpy as np
+
 from PIL import Image
 
 from app import media
@@ -195,6 +197,18 @@ class TimelineTests(Base):
         return t, t.add_clip("video", str(v)), t.add_clip("video", self.still(), seconds=2), \
             t.add_clip("voice", str(a), start=0.5), t.add_clip("music", str(m), start=0)
 
+    def test_fill_setting_renders_without_bars(self):
+        """A timeline set to fill crops other shapes to the frame; undo brings bars back"""
+        t, *_ = self.make()
+        t.set_shape("vertical")
+        t.set_fit("fill")
+        out = t.render(self.root / "fill.mp4", preview=True)
+        frame = media.last_frame(self.app, out, self.root / "fill.png")
+        with Image.open(frame) as im:
+            self.assertGreater(int(np.asarray(im.convert("L").crop((0, 0, im.width, 20))).max()), 30)
+        t.undo()
+        self.assertNotEqual(t.data.get("fit"), "fill")
+
     def test_edits_and_undo(self):
         """Trim, split, move and remove; every step can be undone"""
         t, c1, c2, *_ = self.make()
@@ -257,3 +271,16 @@ class ExportTests(Base):
         res = self.run_job("export.video_preset", {"video": str(v), "preset": "vertical"})
         info = media.probe(self.app, Path(res["files"][0]))
         self.assertEqual((info["width"], info["height"]), (1080, 1920))
+
+    def test_fill_crops_instead_of_bars(self):
+        """Fill the frame: a landscape clip fills a vertical frame (no black bars left or right)"""
+        v = self.root / "clip.mp4"
+        v.write_bytes(sample_video())
+        res = self.run_job("export.video_preset", {"video": str(v), "preset": "vertical", "fit": "fill"})
+        out = Path(res["files"][0])
+        frame = media.last_frame(self.app, out, self.root / "f.png")
+        with Image.open(frame) as im:
+            top = im.convert("L").crop((0, 0, im.width, 40))
+            self.assertGreater(int(np.asarray(top).max()), 30)   # picture right up to the top edge, no bar
+        self.assertIn("crop=1080:1920", media.fit_filter(1080, 1920, "fill"))
+        self.assertIn("pad=1080:1920", media.fit_filter(1080, 1920, "bars"))

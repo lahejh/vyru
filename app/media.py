@@ -221,12 +221,20 @@ def poster(app, video: Path, out: Path, at: float = 0.0) -> Path:
     return out
 
 
-def normalise_clip(app, src: Path, out: Path, width: int, height: int, fps: int = 24) -> Path:
+def fit_filter(width: int, height: int, fit: str = "bars") -> str:
+    """'bars' fits the whole picture inside the frame with black bars; 'fill' fills the frame and crops the
+    sides (or top and bottom) evenly."""
+    if fit == "fill":
+        return (f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+                f"crop={width}:{height}:(iw-{width})/2:(ih-{height})/2")
+    return f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
+
+
+def normalise_clip(app, src: Path, out: Path, width: int, height: int, fps: int = 24, fit: str = "bars") -> Path:
     """Same size, frame rate and sound format for every clip, so clips join without glitches.
-    Clips without sound get silence; pictures are fitted inside the frame with black bars."""
+    Clips without sound get silence; pictures are fitted inside the frame (black bars, or filled and cropped)."""
     info = probe(app, src)
-    vf = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-          f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},format=yuv420p")
+    vf = f"{fit_filter(width, height, fit)},setsar=1,fps={fps},format=yuv420p"
     args = ["-i", str(src)]
     if not info["audio"]:
         args += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]

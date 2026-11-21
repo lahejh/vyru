@@ -441,8 +441,8 @@ async function itemPage(c, id) {
     await api(`timelines/${state.timeline}/add`, { item: id }); toast("Added to the timeline."); show("timeline");
   };
   if (it.kind === "result" && (it.file_counts || {}).video) {
-    const motion = h("input", { "aria-label": "What happens next", placeholder: "What happens next, e.g. the kite lifts away" });
-    parts.push(h("section", { class: "card" }, h("h3", {}, "Video"),
+    const motion = h("input", { class: "grow", "aria-label": "What happens next", placeholder: "What happens next, e.g. the kite lifts away" });
+    parts.push(h("section", { class: "card" }, h("h3", {}, "Carry on, smooth or use it"),
       h("div", { class: "row" }, motion, h("button", { class: "btn primary", onclick: () => act("carry_on", { motion: motion.value.trim() }) }, "Carry on")),
       h("div", { class: "row" }, h("button", { class: "btn", onclick: () => act("smooth") }, "Smooth it"),
         h("button", { class: "btn", onclick: toTimeline }, "Add to the timeline"))));
@@ -450,7 +450,7 @@ async function itemPage(c, id) {
     parts.push(h("section", { class: "card" }, h("div", { class: "row" }, h("button", { class: "btn", onclick: toTimeline }, "Add to the timeline"))));
   }
   if (it.kind === "result" && (it.file_counts || {}).image && !(it.file_counts || {}).video) {
-    const motion = h("input", { "aria-label": "How it moves", placeholder: "How it moves, e.g. the lanterns sway" });
+    const motion = h("input", { class: "grow", "aria-label": "How it moves", placeholder: "How it moves, e.g. the lanterns sway" });
     parts.push(h("section", { class: "card" }, h("h3", {}, "Animate"),
       h("div", { class: "row" }, motion, h("button", { class: "btn", onclick: () => act("animate", { motion: motion.value.trim() }) }, "Animate (heavy)"),
         h("button", { class: "btn ghost", onclick: toTimeline }, "Add to the timeline"))));
@@ -690,6 +690,8 @@ function renderTimeline(box, t) {
   const preview = t.preview_at ? h("video", { controls: true, class: "tlpreview", src: `/api/timelines/${t.id}/preview?v=${t.preview_at}`, preload: "metadata" })
     : h("p", { class: "muted small" }, "No preview yet. Press Preview to make a quick one.");
   const preset = h("select", { "aria-label": "Render size" }, [["landscape", "Landscape 1920×1080"], ["vertical", "Vertical 1080×1920"], ["square", "Square 1080×1080"]].map(([v, l]) => h("option", { value: v, selected: v === t.shape }, l)));
+  const fit = h("select", { "aria-label": "Clips of another shape" }, [["bars", "Whole picture, black bars"], ["fill", "Fill the frame (crop edges)"]].map(([v, l]) => h("option", { value: v, selected: v === (t.fit || "bars") }, l)));
+  fit.addEventListener("change", () => op("fit", { fit: fit.value }));
   const tracks = h("div", { class: "tracks" });
   const width = Math.max(600, (t.duration + 10) * pps);
   for (const tr of t.tracks) {
@@ -751,7 +753,7 @@ function renderTimeline(box, t) {
       h("div", { class: "row" },
         h("button", { class: "btn", disabled: !t.can_undo, onclick: () => op("undo") }, "Undo"),
         h("button", { class: "btn", onclick: () => op("preview") }, "Preview"),
-        preset, h("button", { class: "btn primary", onclick: () => op("render", { preset: preset.value }) }, "Render"),
+        preset, fit, h("button", { class: "btn primary", onclick: () => op("render", { preset: preset.value }) }, "Render"),
         h("button", { class: "btn ghost", onclick: () => { state.pps = Math.min(200, pps * 1.5); renderTimeline(box, t); } }, "Zoom in"),
         h("button", { class: "btn ghost", onclick: () => { state.pps = Math.max(8, pps / 1.5); renderTimeline(box, t); } }, "Zoom out"))),
     h("section", { class: "card" }, h("div", { class: "row" }, playhead, at), h("div", { class: "tlscroll" }, tracks), inspector),

@@ -49,7 +49,7 @@ def spec_messages(what: str, sizes: dict, notes: str = "", materials: list[str] 
             "leg', 'top', 'handle'), a material name and, for parts that belong together, a group. Use as few "
             "parts as make the design recognisable. Boards, panels, tops, shelves, doors and drawer fronts are "
             "thin: their smallest side is the board thickness (about 18 mm for wood unless the design says "
-            "otherwise). Parts touch the part they are fixed to; they don't float or sit inside each other. If "
+            "otherwise). The front is at y = 0: knobs and handles sit in front of it, at negative y. Parts touch the part they are fixed to; they don't float or sit inside each other. If "
             "materials are wanted, use those exact names for the parts they suit. List each material once with an "
             "RGB colour (0..1) and a finish (matte, satin, honed or polished). Answer in JSON only.")},
         {"role": "user", "content": json.dumps({"design": what, "overall_size_mm": sizes, "notes": notes,
@@ -179,6 +179,10 @@ def problems(spec: dict, tol: float = 2.0) -> list[str]:
             host = min(hosts, key=lambda q: (round(_volume(q)), q["position_mm"][1]))   # the front-most of equals
             hidden.add(id(p))
             out.append(f"'{p['name']}' is hidden inside '{host['name']}' (it should sit on its outside)")
+    for p in parts:
+        if id(p) not in hidden and _faces_front(p) and not _sticks_out_front(p, parts):
+            hidden.add(id(p))
+            out.append(f"'{p['name']}' sits behind the front, inside the object (it should stick out of the front)")
     for i, a in enumerate(parts):
         for b in parts[i + 1:]:
             if id(a) in hidden or id(b) in hidden:
@@ -186,6 +190,26 @@ def problems(spec: dict, tol: float = 2.0) -> list[str]:
             if _shared(a, b) > 0.5 * min(_volume(a), _volume(b)):
                 out.append(f"'{a['name']}' and '{b['name']}' fill the same space")
     return out
+
+
+FRONT_PARTS = re.compile(r"\b(knob|handle|pull|grip)s?\b", re.I)
+
+
+def _faces_front(p: dict) -> bool:
+    return bool(FRONT_PARTS.search(p["name"])) and not p.get("rotation_deg")
+
+
+def _sticks_out_front(p: dict, parts: list[dict], tol: float = 1.0) -> bool:
+    """A knob or handle is reachable when it reaches in front of the parts around it (front = smallest y)."""
+    near = [q for q in parts if q is not p and not _faces_front(q) and _overlaps_xz(p, q)]
+    if not near:
+        return True
+    return p["position_mm"][1] < min(q["position_mm"][1] for q in near) - tol
+
+
+def _overlaps_xz(a: dict, b: dict) -> bool:
+    (al, ah), (bl, bh) = _box(a), _box(b)
+    return all(min(ah[i], bh[i]) > max(al[i], bl[i]) for i in (0, 2))
 
 
 def fix_messages(first: list[dict], raw: dict, found: list[str]) -> list[dict]:
@@ -208,6 +232,10 @@ def settle(spec: dict, tol: float = 2.0) -> tuple[dict, list[str]]:
             host = min(hosts, key=lambda q: (round(_volume(q)), q["position_mm"][1]))   # the front-most of equals
             front = min(q["position_mm"][1] for q in parts if q is host or _shared(q, host) > 0 or _gap(q, host) <= tol)
             p["position_mm"][1] = round(front - p["size_mm"][1], 2)
+            done.append(f"moved '{p['name']}' onto the front")
+        elif _faces_front(p) and not _sticks_out_front(p, parts):
+            near = [q for q in parts if q is not p and not _faces_front(q) and _overlaps_xz(p, q)]
+            p["position_mm"][1] = round(min(q["position_mm"][1] for q in near) - p["size_mm"][1], 2)
             done.append(f"moved '{p['name']}' onto the front")
     for _ in range(len(parts)):
         floating = _floating(parts, tol)

@@ -590,6 +590,8 @@ def _timeline_post(app, tid, op, body):
         t.set(body["clip"], **(body.get("fields") or {}))
     elif op == "shape":
         t.set_shape(body.get("shape", "landscape"))
+    elif op == "fit":
+        t.set_fit(body.get("fit", "bars"))
     elif op == "rename":
         t.data["name"] = str(body.get("name", "")).strip()[:80] or t.data["name"]
         t.save()

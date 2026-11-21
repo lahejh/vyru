@@ -161,6 +161,17 @@ def place_camera(cam, center, radius, angle_deg, aspect, elevation_deg=24.0, mar
     cam.data.clip_end = max(100.0, dist * 4)
 
 
+def true_colours(scene):
+    """AgX (Blender's default) washes colours out; its Punchy look keeps wood looking like wood."""
+    for look in ("AgX - Punchy", "Punchy"):
+        try:
+            scene.view_settings.look = look
+            return look
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
 def use_gpu(scene, samples):
     scene.render.engine = "CYCLES"
     scene.cycles.samples = int(samples)
@@ -262,6 +273,7 @@ def main(job_file):
         w, h = job.get("resolution", [1280, 960])
         scene.render.resolution_x, scene.render.resolution_y = int(w), int(h)
         result["device"] = use_gpu(scene, job.get("samples", 64))
+        result["look"] = true_colours(scene)
         stills = []
         for k, angle in enumerate(job.get("angles", [35])):
             place_camera(cam, center, size, angle, w / h)

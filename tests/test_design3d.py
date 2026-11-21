@@ -234,3 +234,21 @@ class SpecCheckTests(unittest.TestCase):
         self.assertEqual(d.problems(spec), [])
         msgs = d.fix_messages(d.spec_messages("table", {}), GEMMA_TABLE, ["'top' floats 150 mm above what is below it"])
         self.assertIn("floats", msgs[-1]["content"])
+
+
+class FrontPartTests(unittest.TestCase):
+    def test_knob_behind_the_front_is_found_and_moved(self):
+        """A knob placed inside the cabinet, behind its front, is reported and settled onto the front"""
+        from app import design3d as d
+        spec = {"parts": [
+            {"name": "left side", "shape": "box", "size_mm": [18, 350, 550], "position_mm": [0, 0, 0], "material": "oak"},
+            {"name": "right side", "shape": "box", "size_mm": [18, 350, 550], "position_mm": [432, 0, 0], "material": "oak"},
+            {"name": "bottom", "shape": "box", "size_mm": [414, 350, 18], "position_mm": [18, 0, 0], "material": "oak"},
+            {"name": "drawer front", "shape": "box", "size_mm": [414, 18, 150], "position_mm": [18, 0, 380], "material": "oak"},
+            {"name": "knob", "shape": "sphere", "size_mm": [30, 30, 30], "position_mm": [210, 18, 440], "material": "brass"}],
+            "materials": []}
+        self.assertIn("'knob' sits behind the front", " ".join(d.problems(spec)))
+        fixed, done = d.settle(spec)
+        knob = next(p for p in fixed["parts"] if p["name"] == "knob")
+        self.assertEqual(knob["position_mm"][1], -30)
+        self.assertEqual(d.problems(fixed), [])

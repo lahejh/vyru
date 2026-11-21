@@ -219,6 +219,15 @@ class Timeline:
             return c
         return self._edit(fn)
 
+    def set_fit(self, fit: str) -> None:
+        """How clips of another shape go into the frame: black bars, or filled and cropped evenly."""
+        if fit not in ("bars", "fill"):
+            raise PlainError("Pick bars or fill.", "bad_fit")
+
+        def fn():
+            self.data["fit"] = fit
+        self._edit(fn)
+
     def set_shape(self, shape: str) -> None:
         if shape not in ("landscape", "vertical", "square"):
             raise PlainError("Pick landscape, vertical or square.", "bad_shape")
@@ -364,8 +373,9 @@ def render(app, data: dict, out: Path, preset: str | None = None, preview: bool 
             fades += f",fade=t=in:st=0:d={c['fade_in']}"
         if c.get("fade_out"):
             fades += f",fade=t=out:st={max(0.0, length - c['fade_out']):.3f}:d={c['fade_out']}"
-        filters.append(f"[{idx}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,"
-                       f"setsar=1,fps={fps},format=yuv420p{fades},setpts=PTS-STARTPTS+{c['start']:.3f}/TB[v{k}]")
+        fit = media.fit_filter(w, h, c.get("fit") or data.get("fit") or "bars")
+        filters.append(f"[{idx}:v]{fit},setsar=1,fps={fps},format=yuv420p{fades},"
+                       f"setpts=PTS-STARTPTS+{c['start']:.3f}/TB[v{k}]")
         nxt = f"[vo{k}]"
         filters.append(f"{video_label}[v{k}]overlay=eof_action=pass:enable='between(t,{c['start']:.3f},"
                        f"{c['start'] + length:.3f})'{nxt}")

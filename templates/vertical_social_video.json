@@ -19,6 +19,23 @@
       "kind": "item",
       "question": "Which video?",
       "item_kind": "result"
+    },
+    {
+      "key": "fit",
+      "label": "Fit",
+      "kind": "choice",
+      "question": "Fill the frame (cropping the edges) or keep the whole picture with black bars?",
+      "choices": [
+        {
+          "value": "fill",
+          "label": "Fill the frame"
+        },
+        {
+          "value": "bars",
+          "label": "Whole picture, black bars"
+        }
+      ],
+      "default": "bars"
     }
   ],
   "steps": [
@@ -27,7 +44,8 @@
       "block": "export.video_preset",
       "params": {
         "video": "{video}",
-        "preset": "vertical"
+        "preset": "vertical",
+        "fit": "{fit}"
       }
     }
   ],

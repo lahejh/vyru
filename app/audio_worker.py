@@ -106,15 +106,37 @@ def read_wav16k(path: str):
     return np.frombuffer(data, dtype="<i2").astype(np.float32) / 32768.0
 
 
-def transcribe(job: dict) -> dict:
-    from faster_whisper import WhisperModel
+def _cuda_libraries_from_torch() -> None:
+    """faster-whisper's engine looks for CUDA 12's cuBLAS and cuDNN 9 by name; the audio environment's torch
+    already carries both, so they are found there instead of needing a separate CUDA install."""
     try:
-        model = WhisperModel(job["model_dir"], device="cuda", compute_type="float16")
-    except Exception:  # noqa: BLE001 — no CUDA: the processor works too, slower
-        model = WhisperModel(job["model_dir"], device="cpu", compute_type="int8")
-    segs, info = model.transcribe(read_wav16k(job["audio"]), vad_filter=True, language=job.get("language") or None)
-    out = [{"start": round(s.start, 3), "end": round(s.end, 3), "text": s.text.strip()} for s in segs]
-    return {"ok": True, "segments": out, "language": info.language}
+        import torch
+    except ImportError:
+        return
+    lib = os.path.join(os.path.dirname(torch.__file__), "lib")
+    if os.path.isdir(lib):
+        os.environ["PATH"] = lib + os.pathsep + os.environ.get("PATH", "")
+        if hasattr(os, "add_dll_directory"):
+            os.add_dll_directory(lib)
+
+
+def transcribe(job: dict) -> dict:
+    _cuda_libraries_from_torch()
+    from faster_whisper import WhisperModel
+    audio = read_wav16k(job["audio"])
+    lang = job.get("language") or None
+    for device, compute in (("cuda", "float16"), ("cpu", "int8")):   # the processor works too, slower
+        try:
+            model = WhisperModel(job["model_dir"], device=device, compute_type=compute)
+            segs, info = model.transcribe(audio, vad_filter=True, language=lang)
+            out = [{"start": round(s.start, 3), "end": round(s.end, 3), "text": s.text.strip()} for s in segs]
+            return {"ok": True, "segments": out, "language": info.language, "device": device}
+        except (RuntimeError, OSError, ValueError) as e:
+            if device == "cpu":
+                raise
+            first_error = f"{type(e).__name__}: {str(e)[:200]}"
+            del e
+    raise RuntimeError(first_error)
 
 
 TASKS = {"voice": voice, "transcribe": transcribe}
