@@ -48,7 +48,10 @@ function show(screen) {
     b.classList.toggle("on", on); on ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
   });
   $("screen-title").textContent = TITLES[screen];
-  const c = $("content"); c.replaceChildren();
+  // each visit draws into its own box: a slow screen that finishes after you moved on fills a box that is no
+  // longer on the page, instead of adding its cards to the screen you are on now
+  const c = h("div", { class: "screen" });
+  $("content").replaceChildren(c);
   (SCREENS[screen] || SCREENS.later)(c);
 }
 

@@ -1,0 +1,76 @@
+{
+  "id": "video_from_description",
+  "name": "Video from a description",
+  "group": "Video",
+  "weight": "heavy",
+  "description": "Describe a clip or a whole video in your words: Gemma plans the shots, Vyru draws the stills, animates them (with sound), carries shots on and joins everything on a timeline.",
+  "keywords": [
+    "video of",
+    "clip of",
+    "make a video",
+    "short video",
+    "animate a",
+    "a clip where",
+    "film"
+  ],
+  "needs": [
+    {
+      "key": "description",
+      "label": "What happens",
+      "kind": "text",
+      "question": "What should the video show, from start to end?"
+    },
+    {
+      "key": "style",
+      "label": "Style",
+      "kind": "choice",
+      "question": "Which style should it be drawn in?",
+      "choices": [
+        {
+          "value": "manhwa",
+          "label": "Manhwa",
+          "picture": "styles/manhwa.webp"
+        },
+        {
+          "value": "anime",
+          "label": "Anime",
+          "picture": "styles/anime.webp"
+        },
+        {
+          "value": "realistic",
+          "label": "Realistic",
+          "picture": "styles/realistic.webp"
+        },
+        {
+          "value": "cartoon",
+          "label": "Cartoon",
+          "picture": "styles/cartoon.webp"
+        },
+        {
+          "value": "painted",
+          "label": "Painted",
+          "picture": "styles/painted.webp"
+        }
+      ]
+    },
+    {
+      "key": "seconds",
+      "label": "Length (seconds)",
+      "kind": "number",
+      "question": "How long should it be, in seconds?",
+      "default": 10
+    }
+  ],
+  "steps": [
+    {
+      "name": "Plan, draw and animate the shots",
+      "block": "video.long",
+      "params": {
+        "description": "{description}",
+        "style": "{style}",
+        "seconds": "{seconds}"
+      }
+    }
+  ],
+  "checks": []
+}

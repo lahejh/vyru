@@ -233,6 +233,9 @@ def build_plan(template: Template, user_text: str, proposal: dict | None, questi
 
     for need in template.needs:
         entry = filled.get(need.key)
+        if need.kind in ("image", "item", "file"):
+            entry = None   # a picture, library item or file is picked in the page, never guessed from words
+            plan.suggestions.pop(need.key, None)
         if isinstance(entry, dict) and entry.get("value") not in (None, ""):
             value, problem = check_value(need, entry.get("value"), str(entry.get("quote", "")), user_text)
             if problem is None:
