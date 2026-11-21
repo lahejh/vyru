@@ -11,6 +11,7 @@ checks — nothing else:
   node-info        saves ComfyUI's description of every node (read-only)
   heatcheck        20 made-up pictures in a row, logging the card temperature
   qualitycheck     the quality checks on made-up good and bad pictures
+  writingcheck     a made-up chapter written, made into a lettered webtoon, and a made-up novel imported
 
 Each run is a fresh Vyru process, so the newest code is always used. Output goes
 live to logs\\helper-<id>.txt. Close this window to stop it.
@@ -35,6 +36,7 @@ ALLOWED = {
     "node-info": ["-m", "app.realcheck", "--node-info"],
     "heatcheck": ["-m", "app.realcheck", "--yes", "--heat", "20"],
     "qualitycheck": ["-m", "app.realcheck", "--yes", "--quality"],
+    "writingcheck": ["-m", "app.realcheck", "--yes", "--writing"],
 }
 
 

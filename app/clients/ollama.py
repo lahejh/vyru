@@ -53,12 +53,25 @@ class OllamaClient(JsonClient):
         resp = self._post_model("/api/generate", body, timeout)
         return resp.get("response") or resp.get("thinking") or ""
 
-    def chat(self, model: str, messages: list[dict], json_format: bool = False, timeout: float = 600) -> str:
+    def chat(self, model: str, messages: list[dict], json_format=False, timeout: float = 600,
+             options: dict | None = None) -> str:
+        """messages may carry "images" (base64) on a user message, for a model that can see pictures."""
         body = {"model": model, "messages": messages, "stream": False, "keep_alive": 0}
         if json_format:
             body["format"] = json_format if isinstance(json_format, dict) else "json"
+        if options:
+            body["options"] = dict(options)
         msg = self._post_model("/api/chat", body, timeout).get("message", {})
         return msg.get("content") or msg.get("thinking") or ""
+
+    def can_see(self, model: str) -> bool:
+        """Whether this model can look at pictures (Ollama lists "vision" among its capabilities)."""
+        try:
+            info = self.post("/api/show", {"model": model}) or {}
+        except ServiceError:
+            return False
+        caps = info.get("capabilities") or []
+        return "vision" in caps or bool((info.get("projector_info") or {}))
 
     def unload(self, model: str) -> None:
         self.post("/api/generate", {"model": model, "keep_alive": 0})

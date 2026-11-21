@@ -1,0 +1,53 @@
+{
+  "id": "write_chapters",
+  "name": "Write chapters",
+  "group": "Writing",
+  "weight": "heavy",
+  "description": "Gemma writes the next chapters of the open project scene by scene, keeping the story memory up to date and checked.",
+  "keywords": [
+    "write",
+    "chapter",
+    "chapters",
+    "story",
+    "novel",
+    "continue",
+    "carry on",
+    "next"
+  ],
+  "needs": [
+    {
+      "key": "count",
+      "label": "How many chapters",
+      "kind": "number",
+      "question": "How many chapters should Gemma write?",
+      "default": 1
+    },
+    {
+      "key": "words",
+      "label": "Words per chapter",
+      "kind": "range",
+      "required": false,
+      "question": "How many words per chapter (for example 2500-3500)? Leave it to keep the project's setting."
+    },
+    {
+      "key": "note",
+      "label": "Direction",
+      "kind": "text",
+      "required": false,
+      "question": "Anything these chapters should do (optional)?"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Write",
+      "block": "writing.write",
+      "params": {
+        "count": "{count}",
+        "words": "{words}",
+        "note": "{note}"
+      }
+    }
+  ],
+  "checks": [],
+  "models": []
+}

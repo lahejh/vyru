@@ -504,6 +504,180 @@ def quality(app: VyruApp | None = None, say=print, parts=QUALITY_PARTS) -> int:
     return 1 if failed else 0
 
 
+MADE_UP_NOVEL = """The Salt Lantern (a made-up test novel)
+
+Chapter 1: The Salt Market
+
+Ilya Venn had sold salt at the made-up market of Brinemouth for six years, and in six years nobody had ever paid her in starlight. The old man did. He set a small glass jar on her counter, and inside it a pale light turned slowly, like a fish deciding where to swim.
+
+"For one sack," he said. His name, he told her, was Teodor, and he had walked from the cliffs that morning. His boots were white with dried sea foam.
+
+Ilya laughed, then stopped, because the light in the jar had turned to look at her. She gave him the sack. When he was gone she found a folded map under the jar, marked with a single word: Ferry.
+
+She closed the stall early. Her brother Pell would scold her for it, but Pell had never been handed a jar of light. She tucked it inside her coat, where it was warm as a cup of tea, and went looking for the night ferry.
+
+Chapter 2: Night Ferry
+
+The made-up ferry left Brinemouth at midnight, and its captain was a tall woman called Mara Quill who wore a red scarf and never smiled. She looked at the map, then at Ilya, then at the glow under Ilya's coat.
+
+"Teodor sent you," Mara said. It was not a question. "Then you'd better sit near the lamp. The fog out there eats people who carry light."
+
+The ferry slid into the fog. Ilya sat by the lamp, the jar warm against her ribs, and listened to the water. Halfway across, something knocked against the hull three times, slow and polite, like a guest at a door.
+
+Mara drew a short sword from under the wheel. "Don't answer it," she said. "Whatever it asks you, don't answer."
+
+The knocking came again. Then a voice, very close to Ilya's ear, said her name.
+"""
+
+
+def writing(app: VyruApp | None = None, say=print, parts=("write", "webtoon", "import")) -> int:
+    """Writing and comics on the real Gemma and MOSS, made-up material only: one short chapter written with
+    its checked memory, that chapter made into a lettered webtoon, and a short made-up novel imported.
+    Every file it makes is copied into the log folder for Claude to read and look at."""
+    from .story.store import StoryStore
+    app = app or VyruApp()
+    app.runner.tick(force=True)
+    if "game" in app.runner.pause_reasons:
+        say("A game is running; the writing check waits for another time.")
+        return 2
+    out = app.paths.logs / time.strftime("writingcheck-%Y%m%d-%H%M")
+    out.mkdir(parents=True, exist_ok=True)
+    report: dict = {"checks": [], "notes": []}
+    lines = [f"Vyru writing and comics real check — {time.strftime('%Y-%m-%d %H:%M')} (made-up material only)", ""]
+
+    def record(name, ok, detail=""):
+        report["checks"].append({"name": name, "ok": ok, "detail": detail})
+        lines.append(f"{'PASS' if ok else 'FAIL'}  {name}" + (f" — {detail}" if detail else ""))
+        say(lines[-1])
+
+    def note(name, detail):
+        report["notes"].append({"name": name, "detail": detail})
+        lines.append(f"INFO  {name} — {detail}")
+        say(lines[-1])
+
+    def run(title, steps, pid, weight="heavy"):
+        jid = app.jobs.create(title, steps, weight, project_id=pid, start_now=True)
+        t0 = time.time()
+        app.runner.run_job(app.jobs.get(jid))
+        job = app.jobs.get(jid)
+        return job, round(time.time() - t0)
+
+    def copy_story(store: StoryStore, dest: Path):
+        dest.mkdir(parents=True, exist_ok=True)
+        for f in store.root.rglob("*"):
+            if f.is_file() and f.suffix in (".json", ".md", ".txt") and "snapshots" not in f.parts:
+                target = dest / f.relative_to(store.root)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(f, target)
+
+    temps = TempLog(app, out / "temperature.csv")
+    temps.start()
+    t_all = time.time()
+    try:
+        services = app.services()
+        record("Ollama answers", services["ollama"])
+        record("ComfyUI answers", services["comfyui"])
+        if not services["ollama"]:
+            return 1
+        model = app.guide_model()
+        note("Guide model can look at pictures (for Gemma's story check)", str(app.ollama.can_see(model)))
+        if "write" in parts or "webtoon" in parts:
+            temps.phase = "write"
+            pid = app.create_project("Real check: made-up harbour story")
+            store = app.story(pid)
+            store.update_story({"premise": "A made-up lighthouse keeper's apprentice, Nell Arden (19 is too young: she "
+                                "is 23), discovers that the made-up lighthouse of Gullrock signals to ships that "
+                                "sank a hundred years ago, and that one of them is still trying to come home.",
+                                "writing_rules": "Third person, past tense. Short, vivid sentences. Some humour.",
+                                "language": "English", "lengths": {"chapter_words": "700-900", "panels": "8-10"},
+                                "style": "manhwa"})
+            store.upsert_character({"name": "Nell Arden", "description": "the made-up apprentice keeper, 23, brave "
+                                    "and nosy", "origin": "you", "match_name": False})
+            store.upsert_character({"name": "Bram Holt", "description": "the made-up old keeper, 60, grumpy, kind "
+                                    "underneath", "origin": "you", "match_name": False})
+            job, secs = run("Real check: write one chapter", [{"name": "Write", "block": "writing.write",
+                                                                "params": {"count": 1}}], pid)
+            ok = job["state"] == "done"
+            st = store.status(1) if ok else {}
+            record("One made-up chapter written with its checked memory", ok and st.get("memory", False),
+                   f"{secs} s, {st.get('words')} words in {st.get('scenes_total')} scenes" if ok else job["error_plain"])
+            if ok:
+                lo, hi = store.lengths()["chapter_words"]
+                record("Chapter length inside the range", lo * 0.8 <= st["words"] <= hi * 1.25,
+                       f"{st['words']} words for {lo}-{hi}")
+                mem = store.memory()
+                record("Story memory has a summary, threads and the cast's state",
+                       bool(mem["summaries"].get("1")) and any(c.get("state") for c in store.cast()),
+                       f"{len(mem['threads'])} threads, {len(store.cast())} characters")
+            if ok and "webtoon" in parts:
+                temps.phase = "webtoon"
+                steps = [{"name": "Plan the shots", "block": "writing.storyboard", "params": {"chapter": 1}},
+                         {"name": "Draw the panels", "block": "comic.draw_panels", "params": {"chapter": 1}},
+                         {"name": "Gemma's story check", "block": "check.story", "params": {"chapter": 1}},
+                         {"name": "Letter and slice", "block": "export.webtoon", "params": {"chapter": 1}}]
+                job, secs = run("Real check: webtoon chapter", steps, pid)
+                ok = job["state"] == "done"
+                res = [s.get("result") or {} for s in job["steps"]]
+                record("Webtoon chapter end to end", ok, f"{secs} s" if ok else job["error_plain"])
+                if res and res[0]:
+                    lo, hi = store.lengths()["panels"]
+                    record("Panels inside the range", lo * 0.75 <= res[0].get("panels", 0) <= hi * 1.3,
+                           f"{res[0].get('panels')} panels for {lo}-{hi}")
+                if len(res) > 1 and res[1]:
+                    note("Panels drawn", f"{len(res[1].get('files', []))} drawn, {len(res[1].get('review', []))} "
+                                         "in the review tray")
+                if len(res) > 2 and res[2]:
+                    note("Gemma's story check", json.dumps(res[2]))
+                if len(res) > 3 and res[3].get("files"):
+                    pics = out / "slices"
+                    pics.mkdir(exist_ok=True)
+                    for f in res[3]["files"]:
+                        shutil.copy(f, pics / Path(f).name)
+                    record("Lettered 800×1280 slices made", True, f"{len(res[3]['files'])} slices")
+                panels_dir = out / "panels"
+                panels_dir.mkdir(exist_ok=True)
+                sb = store.storyboard(1) or {}
+                folder = app.project_folder(pid)
+                for i, p in enumerate(sb.get("panels", [])):
+                    for k, v in enumerate(p.get("versions", [])):
+                        src = folder / v["file"]
+                        if src.exists():
+                            shutil.copy(src, panels_dir / f"p{i + 1:02d}-v{k + 1}{src.suffix}")
+            copy_story(store, out / "story-written")
+        if "import" in parts:
+            temps.phase = "import"
+            pid = app.create_project("Real check: made-up imported novel")
+            store = app.story(pid)
+            novel = store.root / "imports" / "made-up-novel.txt"
+            novel.parent.mkdir(parents=True, exist_ok=True)
+            novel.write_text(MADE_UP_NOVEL, encoding="utf-8")
+            job, secs = run("Real check: import a made-up novel", [
+                {"name": "Split", "block": "writing.import_novel", "params": {"file": str(novel)}},
+                {"name": "Memory", "block": "gemma.story_memory", "params": {}}], pid)
+            ok = job["state"] == "done"
+            res = [s.get("result") or {} for s in job["steps"]]
+            record("Made-up novel imported into two chapters", ok and res[0].get("count") == 2,
+                   f"{secs} s" if ok else job["error_plain"])
+            names = sorted(c["name"] for c in store.cast())
+            found = [n for n in ("Ilya", "Teodor", "Mara", "Pell") if any(n in x for x in names)]
+            record("Characters found for you to confirm", len(found) >= 3 and all(not c.get("confirmed", True)
+                   for c in store.cast()), f"{names}")
+            record("Premise and story guide written from the novel",
+                   bool(store.story()["premise"]) and bool(store.story()["guide"]["world"]))
+            copy_story(store, out / "story-imported")
+    finally:
+        temps.stop_flag.set()
+        temps.join(10)
+        app.check_models.release()
+        app.gpu.release_all()
+    lines += ["", f"Whole run: {round((time.time() - t_all) / 60, 1)} minutes", f"Files: {out}"]
+    (out / "report.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (out / "report.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
+    failed = sum(not c["ok"] for c in report["checks"])
+    say(f"\nDone: {len(report['checks']) - failed} passed, {failed} failed. Report: {out / 'report.txt'}")
+    return 1 if failed else 0
+
+
 def queued_mode(paths) -> dict | None:
     """A build-helper started before an update only knows 'realcheck'; Claude leaves a small note
     (inbox\realcheck-mode.json: node-info or heat) to pick which of Vyru's own checks it runs."""
@@ -514,7 +688,7 @@ def queued_mode(paths) -> dict | None:
         data = json.loads(note.read_text(encoding="utf-8"))
     finally:
         note.unlink()
-    return data if isinstance(data, dict) and data.get("mode") in ("node-info", "heat", "quality") else None
+    return data if isinstance(data, dict) and data.get("mode") in ("node-info", "heat", "quality", "writing") else None
 
 
 if __name__ == "__main__":
@@ -525,6 +699,10 @@ if __name__ == "__main__":
         raise SystemExit(node_info())
     if mode and mode["mode"] == "heat":
         raise SystemExit(heat(max(1, min(int(mode.get("n", 20)), 60))))
+    if mode and mode["mode"] == "writing":
+        raise SystemExit(writing(parts=tuple(mode.get("parts") or ("write", "webtoon", "import"))))
+    if "--writing" in sys.argv:
+        raise SystemExit(writing())
     if (mode and mode["mode"] == "quality") or "--quality" in sys.argv:
         raise SystemExit(quality(parts=tuple(mode.get("parts") or QUALITY_PARTS) if mode else QUALITY_PARTS))
     if "--node-info" in sys.argv:

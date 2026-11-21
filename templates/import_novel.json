@@ -2,8 +2,8 @@
   "id": "import_novel",
   "name": "Import your own novel",
   "group": "Writing",
-  "weight": "light",
-  "description": "Splits your Word, text or PDF novel into chapters; Gemma builds the story memory once and you confirm the characters.",
+  "weight": "heavy",
+  "description": "Splits your Word, text or PDF novel into chapters of the open project; Gemma builds the story memory once and you confirm the characters.",
   "keywords": [
     "novel",
     "import",
@@ -17,9 +17,8 @@
     {
       "key": "file",
       "label": "Novel file",
-      "kind": "item",
-      "item_kind": "result",
-      "question": "Which file is the novel?"
+      "kind": "file",
+      "question": "Which file is the novel (Word, text or PDF)?"
     }
   ],
   "steps": [

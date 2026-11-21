@@ -22,6 +22,9 @@ class NotBuiltYet(RuntimeError):
     pass
 
 
+from .engine.watchdog import PlainError  # noqa: E402 — blocks raise it for plain-language failures
+
+
 @dataclass
 class Block:
     name: str
@@ -225,7 +228,7 @@ def _check_image(ctx, params):
     from .checks.redraw import summary
     sources = params.get("images") or ctx.earlier_files()
     if not sources:
-        raise ValueError("There are no pictures to check yet.")
+        raise PlainError("There are no pictures to check yet.")
     request = Request.from_params(params)
     reports, review = [], []
     try:
@@ -252,7 +255,7 @@ def _edit_images(ctx, params, workflow: str, model_key: str | None = None, model
                 node["inputs"][model_key] = model
     sources = params.get("images") or ctx.earlier_files()
     if not sources:
-        raise ValueError("There's no picture to work on yet.")
+        raise PlainError("There's no picture to work on yet.")
     files = []
     for i, src in enumerate(sources):
         ctx.safe_point()
@@ -278,13 +281,19 @@ def _edit_remove_background(ctx, params):
 
 
 @register("export.webtoon", "Webtoon slices", "Export", "light", None,
-          "Stacks finished panels into one long strip (800 px wide, 1.0's gaps) and cuts it into 800×1280 slices.",
-          accepts=("image",), produces=("file",))
+          "Stacks finished panels into one long strip (800 px wide, 1.0's gaps) and cuts it into 800×1280 slices. "
+          "For a storyboarded chapter the speech bubbles, thoughts, narration and sound effects are lettered in "
+          "the white space above each panel.", accepts=("image",), produces=("file",))
 def _export_webtoon(ctx, params):
     from .exporting import webtoon_slices
+    if params.get("chapter") not in (None, ""):
+        from .story.blocks import webtoon_for_chapter
+        out = webtoon_for_chapter(ctx, params)
+        ctx.progress(1.0)
+        return out
     sources = params.get("images") or ctx.earlier_files()
     if not sources:
-        raise ValueError("There are no finished panels to slice yet.")
+        raise PlainError("There are no finished panels to slice yet.")
     folder = ctx.app.output_folder(ctx.job).parent / "exports" / time.strftime("webtoon-%Y%m%d-%H%M%S")
     files = webtoon_slices(sources, folder, width=int(params.get("width", 800)), height=int(params.get("height", 1280)),
                            gap=int(params.get("gap", 200)), quality=int(params.get("quality", 92)))
@@ -322,12 +331,6 @@ def _test_oom(ctx, params):
 
 planned("gemma.plan", "Gemma guide", "Guide", "light", "gemma",
         "Turns your words into a plan for a template and asks about the gaps.")
-planned("gemma.story_memory", "Story memory", "Writing", "light", "gemma",
-        "Builds and checks the story memory after each chapter.", ("text",), ("memory",))
-planned("writing.import_novel", "Import a novel", "Writing", "light", None,
-        "Splits a Word, text or PDF novel into chapters.", ("file",), ("text",))
-planned("writing.storyboard", "Storyboard", "Writing", "light", "gemma",
-        "Breaks a script or idea into shots with size, angle and characters.", ("text",), ("shots",))
 planned("edit.fix_spot", "Fix a spot", "Edit", "standard", "comfyui", "Redraws one marked area.", ("image",), ("image",))
 planned("edit.extend", "Extend", "Edit", "standard", "comfyui", "Extends the canvas outward.", ("image",), ("image",))
 planned("edit.restyle", "Restyle", "Edit", "standard", "comfyui", "Redraws a picture in another style.", ("image",), ("image",))
@@ -352,3 +355,6 @@ planned("material.from_photo", "Material from a photo", "Materials", "standard",
         "Straightens, de-shadows and tiles a photo, works out surface maps, asks real size.", ("image",), ("material",))
 planned("lora.package", "LoRA training package", "Characters", "light", None,
         "Picks images, writes captions and packs a training set for HBL.", ("item",), ("file",))
+
+
+from .story import blocks as _story_blocks  # noqa: E402,F401 — registers the writing and comics blocks

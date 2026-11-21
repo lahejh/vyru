@@ -123,6 +123,18 @@ class VyruApp:
                         (pid, name, folder, time.time()))
         return pid
 
+    def project_folder(self, pid: str) -> Path | None:
+        row = self.db.one("SELECT folder FROM projects WHERE id=?", (pid,)) if pid else None
+        return self.paths.projects / row["folder"] if row else None
+
+    def story(self, pid: str):
+        """The story of a project (premise, cast, memory, chapters, storyboards)."""
+        from .story.store import StoryStore
+        folder = self.project_folder(pid)
+        if folder is None:
+            raise KeyError(pid)
+        return StoryStore(folder / "story")
+
     def apply_settings(self) -> None:
         s = self.settings
         self.thermal.configure(s.get("temp_pause_c"), s.get("temp_resume_c"), s.get("temp_sustain_s"))

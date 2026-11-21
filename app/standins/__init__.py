@@ -100,8 +100,9 @@ class FakeOllama(_Server):
     """Answers /api/generate with whatever responder(body) returns. Models unload after each
     reply when keep_alive is 0, like the real one; unload_delay makes that slow on purpose."""
 
-    def __init__(self, models=("gemma-test:latest",), responder=None, unload_delay: float = 0.0):
+    def __init__(self, models=("gemma-test:latest",), responder=None, unload_delay: float = 0.0, vision: bool = False):
         self.models = list(models)
+        self.vision = vision
         self.loaded: dict[str, float] = {}  # name -> time it may be gone
         self.responder = responder or (lambda body: "ok")
         self.unload_delay = unload_delay
@@ -144,6 +145,8 @@ class _OllamaHandler(_Handler):
         model = body.get("model")
         if model not in o.models:
             return self._json({"error": f"model '{model}' not found"}, 404)
+        if self.path == "/api/show":
+            return self._json({"capabilities": ["completion"] + (["vision"] if o.vision else [])})
         if self.path == "/api/generate" and not body.get("prompt") and body.get("keep_alive") == 0:
             o._unload(model)
             return self._json({"model": model, "response": "", "done": True, "done_reason": "unload"})

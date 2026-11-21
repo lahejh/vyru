@@ -3,7 +3,7 @@
   "name": "Webtoon chapter",
   "group": "Comics",
   "weight": "heavy",
-  "description": "Turns a chapter into panels and 800×1280 webtoon slices, with your characters kept consistent.",
+  "description": "Turns a chapter of the open project into panels and lettered 800×1280 webtoon slices: storyboard, drawing with checks, Gemma's story check, bubbles.",
   "keywords": [
     "webtoon",
     "manhwa",
@@ -16,9 +16,8 @@
     {
       "key": "chapter",
       "label": "Chapter",
-      "kind": "item",
-      "item_kind": "result",
-      "question": "Which chapter should become a webtoon?"
+      "kind": "number",
+      "question": "Which chapter number should become a webtoon?"
     },
     {
       "key": "style",
@@ -57,16 +56,8 @@
       "key": "panels",
       "label": "Panels per chapter",
       "kind": "range",
-      "question": "How many panels per chapter (for example 40-60)?",
-      "default": "40-60"
-    },
-    {
-      "key": "characters",
-      "label": "Characters",
-      "kind": "item",
-      "item_kind": "character",
       "required": false,
-      "question": "Which characters from the library appear?"
+      "question": "How many panels per chapter (for example 40-60)? Leave it to keep the project's setting."
     }
   ],
   "steps": [
@@ -75,26 +66,30 @@
       "block": "writing.storyboard",
       "params": {
         "chapter": "{chapter}",
-        "panels": "{panels}"
+        "panels": "{panels}",
+        "style": "{style}"
       }
     },
     {
       "name": "Draw the panels",
-      "block": "image.draw",
+      "block": "comic.draw_panels",
       "params": {
-        "style": "{style}",
-        "characters": "{characters}"
+        "chapter": "{chapter}",
+        "style": "{style}"
       }
     },
     {
-      "name": "Check the panels",
-      "block": "check.image",
-      "params": {}
+      "name": "Gemma's story check",
+      "block": "check.story",
+      "params": {
+        "chapter": "{chapter}"
+      }
     },
     {
-      "name": "Make webtoon slices",
+      "name": "Letter and slice",
       "block": "export.webtoon",
       "params": {
+        "chapter": "{chapter}",
         "width": 800,
         "height": 1280
       }

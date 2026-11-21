@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-NEED_KINDS = ("text", "choice", "number", "size", "range", "image", "item", "yesno")
+NEED_KINDS = ("text", "choice", "number", "size", "range", "image", "item", "yesno", "file")
 ITEM_KINDS = ("character", "style_kit", "material", "place", "voice", "pose", "result")
 GROUPS = ("Comics", "Characters", "Images", "Edits", "Video", "Audio", "Writing", "3D design", "Export", "System")
 KNOWN_CHECKS = ("character_match", "prompt_match", "stray_text", "count", "blur", "story")

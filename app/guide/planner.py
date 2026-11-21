@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from .templates import Need, Template, fill_params
 
 YOU_CHOOSE = "__you_choose__"
-CHECKED_BLOCKS = ("image.draw", "comfy.workflow", "check.image")  # steps whose pictures get the template's checks
+CHECKED_BLOCKS = ("image.draw", "comfy.workflow", "check.image", "comic.draw_panels", "check.story")  # steps whose pictures get the template's checks
 SOURCES = ("stated", "answered", "you_choose", "guess", "default")
 UNITS = {"mm": 1.0, "millimetre": 1.0, "millimeter": 1.0, "cm": 10.0, "centimetre": 10.0, "centimeter": 10.0,
          "m": 1000.0, "metre": 1000.0, "meter": 1000.0, "in": 25.4, "inch": 25.4, "inches": 25.4, '"': 25.4,
@@ -186,7 +186,7 @@ def check_value(need: Need, value, quote: str, user_text: str):
     if need.kind == "yesno":
         v = str(value).lower() in ("true", "yes", "1", "on")
         return v, (None if quote_found(quote, user_text) else "unsupported")
-    # image and item: chosen by picture in the interface, never from words alone
+    # image, item and file: chosen in the interface, never from words alone
     return value, "unsupported"
 
 

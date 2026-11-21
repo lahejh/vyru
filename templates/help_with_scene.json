@@ -1,0 +1,41 @@
+{
+  "id": "help_with_scene",
+  "name": "Help with a scene",
+  "group": "Writing",
+  "weight": "light",
+  "description": "Gemma drafts one scene you describe, true to the open project's story memory; it's saved as a draft.",
+  "keywords": [
+    "scene",
+    "help",
+    "draft",
+    "write",
+    "moment"
+  ],
+  "needs": [
+    {
+      "key": "scene",
+      "label": "The scene",
+      "kind": "text",
+      "question": "What should happen in the scene?"
+    },
+    {
+      "key": "words",
+      "label": "Length",
+      "kind": "range",
+      "required": false,
+      "question": "About how many words (for example 600-1000)?"
+    }
+  ],
+  "steps": [
+    {
+      "name": "Draft the scene",
+      "block": "writing.scene",
+      "params": {
+        "scene": "{scene}",
+        "words": "{words}"
+      }
+    }
+  ],
+  "checks": [],
+  "models": []
+}

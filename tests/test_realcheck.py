@@ -40,3 +40,21 @@ class QualityCheckRehearsal(AppTestCase):
         self.assertIn("Checked drawing (loop-neon)", names)
         self.assertTrue(list(out.glob("sheet-*.png")))
         self.assertIn(code, (0, 1))  # stand-in pictures are 1 px, so most checks are skipped there
+
+
+class WritingCheckRehearsal(AppTestCase):
+    from tests.story_gemma import scripted_writer
+    ollama_responder = staticmethod(scripted_writer)
+
+    def test_writing_rehearsal_runs_end_to_end(self):
+        """The writing real check runs end to end on stand-ins: a chapter, its webtoon, an imported novel"""
+        code = realcheck.writing(app=self.app, say=lambda *_: None)
+        [out] = list(self.app.paths.logs.glob("writingcheck-*"))
+        report = json.loads((out / "report.json").read_text())
+        names = {c["name"]: c["ok"] for c in report["checks"]}
+        self.assertTrue(names["One made-up chapter written with its checked memory"], report)
+        self.assertTrue(names["Webtoon chapter end to end"], report)
+        self.assertTrue(names["Made-up novel imported into two chapters"], report)
+        self.assertTrue((out / "story-written" / "chapters" / "0001.md").exists())
+        self.assertTrue(list((out / "slices").glob("*.jpg")))
+        self.assertIn(code, (0, 1))

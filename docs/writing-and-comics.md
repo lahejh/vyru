@@ -1,0 +1,34 @@
+# Writing and comics
+
+## Projects
+Every story lives in a project (Project screen). Pick one or make one; the writing, import and webtoon buttons and templates work on the open project. The project's folder has a random name, so nothing about the story shows on disk.
+
+## The story
+Write the premise (what the story is about), your writing rules (point of view, tense, tone, anything to avoid) and the language. Before the first chapter Gemma writes a story guide from the premise: the world, how power or conflict works, the tone, and hard rules the story must never break.
+
+## Lengths
+Words per chapter and panels per chapter are ranges: pick Short, Normal or Long, type your own (for example 3000-4000), or tell Gemma in a request ("write 2 chapters of 3000 to 4000 words"). A length stays until you change it.
+
+## Writing chapters
+Write now (or Queue for tonight) writes the next chapters. For each one Gemma plans the next stretch of the story, splits the chapter into scenes and writes it scene by scene, saving after every scene, so a stop or a game loses little. Then it updates the story memory and checks that update against the chapter before it is kept. Older chapter summaries are condensed into arcs so the memory stays small. If you imported or wrote chapters yourself, Gemma carries on from where your text stops.
+
+## The story memory
+For every chapter: a summary, each character's current state (power, injuries, items, where they are, goals), new characters, and open plot threads with their payoffs. It is what keeps names, levels and promises straight over hundreds of chapters. Rewind to here goes back to how the memory stood after a chapter and removes the later chapters.
+
+## Help with a scene
+Describe a scene and Gemma drafts it, true to the story memory. It is saved as a draft and changes neither the story nor its memory.
+
+## Importing your novel
+Pick a Word (.docx), text (.txt) or PDF file. Vyru splits it at its chapter headings (Word headings, or lines like Chapter 12, CHAPTER XII, Chapter Twelve, Prologue), or into parts of about your chapter length if it has none. Gemma then builds the story memory once, chapter by chapter, which takes a while for a long novel (queue it for the night). The characters it found wait in the Characters list: keep them, remove what isn't a character, or mark two names as the same person. A scanned PDF has no text to read; export the novel as Word or text instead.
+
+## Characters
+Each character has a role, a personality for the writer, a look for the artist and a face line for close-ups, plus their current state from the memory. Named people who turn up in two or more panels without a card get one, so they look the same every time.
+
+## Webtoon chapter
+Make webtoon on a chapter runs four steps: Gemma storyboards it into panels within your panel range (long chapters part by part), each panel is drawn in the project's style and checked (blur, stray text, people count, prompt match) and redrawn if it fails, Gemma looks at each panel that passed (writing, the right moment, who faces where, one single picture, no duplicates) and flagged panels are redrawn once with Gemma's fix, then the speech bubbles, thoughts, narration and sound effects are lettered in and the strip is cut into 800×1280 slices. Panels that still fail wait in the review tray on Home; Redo there redraws that panel in its chapter. A chapter with many panels is a heavy job: start it yourself or queue it for the night.
+
+## Lettering
+Bubbles sit in the white space above their panel, on the side where the speaker stands, with the tail pointing at them; the space grows to fit. Korean text uses Malgun Gothic, Chinese and Japanese Microsoft YaHei, everything else Segoe UI.
+
+## Gemma's story check
+It needs a guide model that can look at pictures. If the one in Settings can't, the story check is skipped with a note and the measuring checks still run.

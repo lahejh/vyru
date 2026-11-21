@@ -30,8 +30,19 @@ FIXES = {
 }
 
 
+class PlainError(Exception):
+    """A failure Vyru can explain in plain words itself ("Write a premise first"). The message must never
+    hold prompts or story text."""
+
+    def __init__(self, plain: str, code: str = "plain", fix: str | None = None):
+        super().__init__(plain)
+        self.plain, self.code, self.fix = plain, code, fix
+
+
 def explain(error: BaseException) -> Problem:
     """Turn any failure into a plain message. Never includes prompts or story text."""
+    if isinstance(error, PlainError):
+        return Problem(error.code, error.plain, error.fix)
     if isinstance(error, ServiceDown):
         if error.service == "ComfyUI":
             return Problem("comfy_down", "Comfy Desktop is closed or not answering — open it, then press Retry.",

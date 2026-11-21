@@ -211,7 +211,7 @@ def route(app, method: str, path: str, query: dict, body: dict):
         if parts == ["review"]:
             return [{"id": i["id"], "name": i["name"], "why": (i["data"].get("checks") or {}).get("why", []),
                      "tries": (i["data"].get("checks") or {}).get("tries", 1),
-                     "can_redo": bool(i["recipe"].get("asked")), "updated": i["updated"]}
+                     "can_redo": bool(i["recipe"].get("asked") or i["recipe"].get("panel")), "updated": i["updated"]}
                     for i in app.library.review_tray()]
         if parts == ["settings"]:
             from .config import SETTINGS
@@ -231,6 +231,11 @@ def route(app, method: str, path: str, query: dict, body: dict):
             return {"text": plain(check())}
         if parts == ["summary"]:
             return app.runner.morning_summary()
+        if parts == ["projects"]:
+            return [{"id": r["id"], "name": r["name"], "created": r["created"]}
+                    for r in app.db.query("SELECT * FROM projects WHERE archived=0 ORDER BY created DESC")]
+        if len(parts) >= 3 and parts[0] == "projects":
+            return _project_get(app, parts[1], parts[2:], q)
         raise ApiError(404, "Unknown address.")
 
     # POST
@@ -251,8 +256,18 @@ def route(app, method: str, path: str, query: dict, body: dict):
             app.library.accept(item["id"])
             return {"ok": True}
         asked = item["recipe"].get("asked")
-        if not asked:
+        if not asked and not item["recipe"].get("panel"):
             raise ApiError(409, "This picture has no recipe to redo it from; fix it by hand instead.")
+        panel = item["recipe"].get("panel")
+        if panel:   # a webtoon panel: redraw it in its chapter
+            used = app.db.one("SELECT project_id FROM item_usage WHERE item_id=?", (item["id"],))
+            pid = used["project_id"] if used else body.get("project")
+            jid = app.jobs.create("Redraw a panel", [{"name": "Draw again", "block": "comic.draw_panels", "params": {
+                "chapter": panel["chapter"], "only": [panel["index"]], "style": item["recipe"].get("style")}}],
+                "standard", project_id=pid, start_now=True)
+            app.library.retag(item["id"], add=["redone"], remove=["review"])
+            app.runner.publish_job(jid)
+            return {"job": jid}
         params = {k: v for k, v in asked.items() if v not in (None, "")}
         jid = app.jobs.create("Redo a picture", [{"name": "Draw again", "block": "image.draw", "params": params}],
                               "standard", project_id=body.get("project"), start_now=True)
@@ -264,6 +279,15 @@ def route(app, method: str, path: str, query: dict, body: dict):
             raise ApiError(404, "No such item.")
         app.library.reject(parts[1])
         return {"ok": True}
+    if parts == ["projects"]:
+        name = str(body.get("name", "")).strip()[:80]
+        if not name:
+            raise ApiError(400, "Give the project a name.")
+        return {"id": app.create_project(name)}
+    if parts == ["uploads"]:
+        return _upload(app, body)
+    if len(parts) >= 3 and parts[0] == "projects":
+        return _project_post(app, parts[1], parts[2:], body)
     if parts == ["guide", "plan"]:
         text = str(body.get("text", "")).strip()
         if not text:
@@ -316,6 +340,130 @@ def route(app, method: str, path: str, query: dict, body: dict):
         threading.Thread(target=run_selfcheck, args=(app.paths,), daemon=True).start()
         return {"started": True}
     raise ApiError(404, "Unknown address.")
+
+
+# ---------------------------------------------------------------- projects and their stories
+
+def _story(app, pid):
+    try:
+        return app.story(pid)
+    except KeyError:
+        raise ApiError(404, "That project doesn't exist any more.") from None
+
+
+def _project_get(app, pid, rest, q):
+    store = _story(app, pid)
+    if rest == ["story"]:
+        mem = store.memory()
+        return {"story": store.story(), "cast": store.cast(),
+                "chapters": [store.status(n) for n in store.chapter_numbers()],
+                "memory": {"summaries": len(mem["summaries"]), "arcs": len(mem["arcs"]),
+                           "open_threads": sum(1 for t in mem["threads"] if not t.get("resolved"))},
+                "drafts": sorted((p.name for p in store.path("drafts").glob("*.md")), reverse=True)
+                if store.path("drafts").is_dir() else []}
+    if len(rest) == 2 and rest[0] == "chapters":
+        n = int(rest[1])
+        if n not in store.chapter_numbers():
+            raise ApiError(404, "No such chapter.")
+        return {**store.status(n), "text": store.chapter_text(n)}
+    if len(rest) == 2 and rest[0] == "drafts":
+        name = Path(rest[1]).name
+        if not store.path("drafts", name).is_file():
+            raise ApiError(404, "No such draft.")
+        return {"name": name, "text": store.read_text(f"drafts/{name}")}
+    raise ApiError(404, "Unknown address.")
+
+
+def _project_job(app, pid, title, steps, weight, body):
+    jid = app.jobs.create(title, steps, weight, project_id=pid, start_now=bool(body.get("start_now", True)),
+                          overnight=bool(body.get("overnight")))
+    app.runner.publish_job(jid)
+    return {"job": jid}
+
+
+def _project_post(app, pid, rest, body):
+    store = _story(app, pid)
+    if rest == ["story"]:
+        allowed = {"premise", "language", "writing_rules", "target_chapters", "guide", "lengths", "style", "negative"}
+        return store.update_story({k: v for k, v in (body.get("changes") or {}).items() if k in allowed})
+    if rest == ["cast"]:
+        op = body.get("op")
+        if op == "add":
+            name = str(body.get("name", "")).strip()
+            if not name:
+                raise ApiError(400, "Give the character a name.")
+            return store.upsert_character({"name": name, "description": str(body.get("description", "")),
+                                           "origin": "you", "confirmed": True, "match_name": False})
+        if op == "update":
+            fields = {k: v for k, v in (body.get("fields") or {}).items()
+                      if k in ("name", "aliases", "role", "description", "personality", "appearance", "face")}
+            return store.upsert_character({"id": body.get("id"), **fields, "confirmed": True})
+        if op == "remove":
+            store.remove_character(str(body.get("id")))
+            return {"ok": True}
+        if op == "merge":
+            store.merge_characters(str(body.get("keep")), str(body.get("other")))
+            return {"ok": True}
+        if op == "confirm_all":
+            with store.lock:
+                cast = store.cast()
+                for c in cast:
+                    c["confirmed"] = True
+                store.save_cast(cast)
+            return {"ok": True}
+        raise ApiError(400, "Unknown change to the characters.")
+    if rest == ["write"]:
+        count = max(1, min(int(body.get("count") or 1), 100))
+        return _project_job(app, pid, f"Write {count} chapter{'s' * (count > 1)}", [
+            {"name": "Write", "block": "writing.write", "params": {"count": count, "note": str(body.get("note", ""))}}],
+            "heavy", body)
+    if rest == ["scene"]:
+        return _project_job(app, pid, "Help with a scene", [{"name": "Draft the scene", "block": "writing.scene",
+                                                               "params": {"scene": str(body.get("scene", ""))}}],
+                            "light", body)
+    if rest == ["import"]:
+        path = Path(str(body.get("path", "")))
+        if not path.is_file() or not app.paths.inside(path):
+            raise ApiError(400, "Upload the novel file first.")
+        return _project_job(app, pid, "Import a novel", [
+            {"name": "Split into chapters", "block": "writing.import_novel", "params": {"file": str(path)}},
+            {"name": "Build story memory", "block": "gemma.story_memory", "params": {}}], "heavy", body)
+    if len(rest) == 3 and rest[0] == "chapters" and rest[2] == "webtoon":
+        n = int(rest[1])
+        style = str(body.get("style") or store.story().get("style") or "manhwa")
+        steps = [{"name": "Plan the shots", "block": "writing.storyboard", "params": {"chapter": n, "style": style,
+                                                                                    "panels": body.get("panels") or ""}},
+                 {"name": "Draw the panels", "block": "comic.draw_panels", "params": {"chapter": n, "style": style}},
+                 {"name": "Gemma's story check", "block": "check.story", "params": {"chapter": n}},
+                 {"name": "Letter and slice", "block": "export.webtoon", "params": {"chapter": n}}]
+        return _project_job(app, pid, f"Webtoon chapter {n}", steps, "heavy", body)
+    if rest == ["rewind"]:
+        store.rewind(int(body.get("after", 0)))
+        return {"ok": True}
+    raise ApiError(404, "Unknown address.")
+
+
+def _upload(app, body):
+    """A file from your PC (a novel to import), saved inside Vyru: the project's story/imports folder."""
+    import base64
+    import re as _re
+    name = _re.sub(r"[^\w.\- ]+", "_", Path(str(body.get("name", "upload"))).name)[:120] or "upload"
+    if Path(name).suffix.lower() not in (".docx", ".txt", ".md", ".pdf"):
+        raise ApiError(400, "Vyru can import Word (.docx), text (.txt) or PDF files.")
+    try:
+        data = base64.b64decode(str(body.get("data", "")), validate=True)
+    except ValueError:
+        raise ApiError(400, "The file didn't arrive in one piece. Try again.") from None
+    folder = app.project_folder(str(body.get("project", "")))
+    target_dir = (folder / "story" / "imports") if folder else (app.paths.data / "uploads")
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / name
+    n = 1
+    while target.exists():
+        target = target_dir / f"{Path(name).stem}-{n}{Path(name).suffix}"
+        n += 1
+    target.write_bytes(data)
+    return {"path": str(target), "name": target.name, "bytes": len(data)}
 
 
 def serve(app, port: int | None = None) -> ThreadingHTTPServer:

@@ -1,7 +1,8 @@
 // Vyru page. Plain JavaScript, no outside libraries; everything stays on this PC.
 "use strict";
 
-const state = { screen: "home", plan: null, templateHint: null, templates: [], status: null, jobs: [] };
+const state = { screen: "home", plan: null, templateHint: null, templates: [], status: null, jobs: [],
+  project: localStorage.getItem("vyru.project") || null };
 const $ = (id) => document.getElementById(id);
 
 function h(tag, attrs, ...kids) {
@@ -136,6 +137,11 @@ function questionRow(p, q) {
     const inp = h("input", { "aria-label": q.text, value: q.guess && q.reason !== "missing" ? q.guess : "", placeholder: q.kind === "size" ? "for example 80 cm" : "" });
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && inp.value.trim()) send({ value: inp.value.trim() }); });
     opts.append(inp, h("button", { class: "btn", onclick: () => inp.value.trim() && send({ value: inp.value.trim() }) }, "OK"));
+  } else if (q.kind === "file") {
+    const pick = h("input", { type: "file", accept: ".docx,.txt,.md,.pdf", "aria-label": q.text });
+    pick.addEventListener("change", async () => { if (!pick.files[0]) return;
+      const up = await upload(pick.files[0]); send({ value: up.path }); });
+    opts.append(pick);
   } else {
     opts.append(h("span", { class: "muted small" }, "Pick it from the Library — the picker arrives with that part of the build."));
   }
@@ -146,10 +152,132 @@ function questionRow(p, q) {
 }
 
 async function approve(overnight) {
-  const res = await api("guide/approve", { plan: state.plan.id, start_now: !overnight, overnight });
+  const res = await api("guide/approve", { plan: state.plan.id, start_now: !overnight, overnight, project: state.project });
   state.plan = null; toast(overnight ? "Queued for the overnight window." : "Started — follow it in the Queue.");
   await refreshJobs(); show("queue");
   return res;
+}
+
+async function upload(file) {
+  if (file.size > 14 * 1024 * 1024) { toast("That file is too big to import (14 MB at most)."); throw new Error("too big"); }
+  const data = await new Promise((ok, fail) => { const r = new FileReader();
+    r.onload = () => ok(String(r.result).split(",")[1]); r.onerror = fail; r.readAsDataURL(file); });
+  return api("uploads", { name: file.name, data, project: state.project });
+}
+
+// ------------------------------------------------------------------ Project: the story, its lengths, characters and chapters
+const PRESETS = { chapter_words: { short: "1500–2500", normal: "2500–3500", long: "4000–6000" },
+  panels: { short: "25–40", normal: "40–60", long: "60–80" } };
+
+async function projectScreen(c) {
+  const projects = await api("projects");
+  if (state.project && !projects.some((p) => p.id === state.project)) state.project = null;
+  const pick = h("select", { "aria-label": "Project" }, h("option", { value: "" }, projects.length ? "Choose a project…" : "No projects yet"),
+    projects.map((p) => h("option", { value: p.id, selected: p.id === state.project }, p.name)));
+  pick.addEventListener("change", () => { state.project = pick.value || null; localStorage.setItem("vyru.project", state.project || ""); show("project"); });
+  const name = h("input", { "aria-label": "New project name", placeholder: "New project name" });
+  const make = async () => { if (!name.value.trim()) return name.focus();
+    const r = await api("projects", { name: name.value.trim() }); state.project = r.id; localStorage.setItem("vyru.project", r.id); show("project"); };
+  c.append(h("section", { class: "card" }, h("div", { class: "row between" }, h("h3", {}, "Project"), pick),
+    h("div", { class: "row" }, h("label", { class: "cmdbox" }, name), h("button", { class: "btn", onclick: make }, "Make a project"))));
+  if (!state.project) return;
+  const d = await api(`projects/${state.project}/story`);
+  const s = d.story;
+  const P = `projects/${state.project}`;
+
+  // the story
+  const premise = h("textarea", { rows: 4, "aria-label": "Premise", placeholder: "What is the story about? A few sentences." }); premise.value = s.premise || "";
+  const rules = h("textarea", { rows: 3, "aria-label": "Writing rules", placeholder: "Your writing rules (point of view, tense, tone, words to avoid…)" }); rules.value = s.writing_rules || "";
+  const lang = h("input", { "aria-label": "Language", value: s.language || "English" });
+  const saveStory = async () => { await api(`${P}/story`, { changes: { premise: premise.value, writing_rules: rules.value, language: lang.value } }); toast("Story saved."); };
+  c.append(h("section", { class: "card" }, h("h3", {}, "The story"),
+    h("label", { class: "field" }, h("strong", {}, "Premise"), premise),
+    h("label", { class: "field" }, h("strong", {}, "Writing rules"), rules),
+    h("div", { class: "row" }, h("label", { class: "field" }, h("strong", {}, "Language"), lang),
+      h("span", { class: "muted small grow" }, s.guide.world ? "Story guide written · " : "Gemma writes the story guide (world, power system, tone, rules) before the first chapter · ",
+        [plural(d.memory.summaries, "chapter summary", "chapter summaries"), plural(d.memory.arcs, "arc", "arcs"),
+          plural(d.memory.open_threads, "open thread", "open threads")].join(" · ")),
+      h("button", { class: "btn primary", onclick: saveStory }, "Save"))));
+
+  // lengths, kept until changed
+  const lengthRow = (key, label) => {
+    const custom = h("input", { "aria-label": label + " (your own range)", placeholder: "for example 2500-3500", value: s.lengths[key].join("-") });
+    const set = async (v) => { await api(`${P}/story`, { changes: { lengths: { [key]: v } } }); toast(`${label}: kept until you change it.`); show("project"); };
+    custom.addEventListener("keydown", (e) => { if (e.key === "Enter") set(custom.value); });
+    return h("div", { class: "row" }, h("strong", { style: "min-width:170px" }, label),
+      Object.entries(PRESETS[key]).map(([k, v]) => h("button", { class: "chip" + (v.replace("–", "-") === s.lengths[key].join("-") ? " on" : ""), onclick: () => set(k) }, `${k[0].toUpperCase() + k.slice(1)} ${v}`)),
+      custom, h("button", { class: "btn ghost", onclick: () => set(custom.value) }, "Use"));
+  };
+  c.append(h("section", { class: "card" }, h("h3", {}, "Lengths"),
+    lengthRow("chapter_words", "Words per chapter"), lengthRow("panels", "Panels per chapter"),
+    h("p", { class: "muted small" }, "Long chapters are written scene by scene. Chapters with many panels are heavy jobs: Start them yourself or queue them for the night.")));
+
+  // write, help, import
+  const count = h("input", { type: "number", min: 1, max: 100, value: 1, "aria-label": "How many chapters", style: "width:90px" });
+  const note = h("input", { "aria-label": "Direction for these chapters (optional)", placeholder: "Anything these chapters should do (optional)" });
+  const write = (overnight) => async () => { await api(`${P}/write`, { count: Number(count.value) || 1, note: note.value, start_now: !overnight, overnight });
+    toast(overnight ? "Queued for the overnight window." : "Writing — follow it in the Queue."); refreshJobs(); };
+  const scene = h("input", { "aria-label": "Describe a scene", placeholder: "Describe a scene you'd like help with" });
+  const askScene = async () => { if (!scene.value.trim()) return scene.focus(); await api(`${P}/scene`, { scene: scene.value }); toast("Drafting the scene — it appears under Drafts."); refreshJobs(); };
+  const novel = h("input", { type: "file", accept: ".docx,.txt,.md,.pdf", "aria-label": "Novel file to import" });
+  const doImport = async (overnight) => { if (!novel.files[0]) return toast("Pick the novel file first.");
+    const up = await upload(novel.files[0]); await api(`${P}/import`, { path: up.path, start_now: !overnight, overnight });
+    toast("Importing — Gemma builds the story memory, then the characters wait for you here."); refreshJobs(); };
+  c.append(h("section", { class: "card" }, h("h3", {}, "Write"),
+    h("div", { class: "row" }, h("span", {}, "Next"), count, h("span", {}, "chapters"), h("label", { class: "cmdbox" }, note),
+      h("button", { class: "btn primary", onclick: write(false) }, "Write now"), h("button", { class: "btn", onclick: write(true) }, "Queue for tonight")),
+    h("div", { class: "row" }, h("label", { class: "cmdbox" }, scene), h("button", { class: "btn", onclick: askScene }, "Help with this scene")),
+    h("div", { class: "row" }, h("strong", {}, "Import your own novel"), novel,
+      h("button", { class: "btn", onclick: () => doImport(false) }, "Import now"), h("button", { class: "btn ghost", onclick: () => doImport(true) }, "Tonight")),
+    d.drafts.length ? h("div", { class: "row small" }, h("span", { class: "muted" }, "Drafts:"), d.drafts.slice(0, 8).map((n) =>
+      h("button", { class: "chip", onclick: async () => reader(c, n, (await api(`${P}/drafts/${encodeURIComponent(n)}`)).text) }, n.replace("draft-", "").replace(".md", "")))) : null));
+
+  // characters
+  const waiting = d.cast.filter((x) => x.confirmed === false);
+  const castOp = async (body) => { await api(`${P}/cast`, body); show("project"); };
+  const addName = h("input", { "aria-label": "New character's name", placeholder: "Name" });
+  const addNote = h("input", { "aria-label": "Notes about the character", placeholder: "Notes (who they are, how they look)", style: "flex:1 1 320px" });
+  c.append(h("section", { class: "card" }, h("div", { class: "row between" }, h("h3", {}, `Characters (${d.cast.length})`),
+      waiting.length ? h("button", { class: "btn primary", onclick: () => castOp({ op: "confirm_all" }) }, waiting.length === 1 ? "Keep the one found" : `Keep all ${waiting.length} found`) : null),
+    waiting.length ? h("p", { class: "warn small" }, "Gemma found these characters in your novel. Keep them, remove the ones that aren't characters, or mark two names as the same person.") : null,
+    h("ul", { class: "list" }, d.cast.map((ch) => {
+      const same = h("select", { "aria-label": `Same person as` }, h("option", { value: "" }, "Same person as…"),
+        d.cast.filter((o) => o.id !== ch.id).map((o) => h("option", { value: o.id }, o.name)));
+      same.addEventListener("change", () => same.value && castOp({ op: "merge", keep: same.value, other: ch.id }));
+      return h("li", {}, h("span", { class: "led " + (ch.confirmed === false ? "warn" : "good") }),
+        h("div", { class: "grow" }, h("div", {}, ch.name, ch.aliases ? h("span", { class: "muted" }, ` (${ch.aliases})`) : null),
+          h("div", { class: "muted small" }, [ch.role, ch.first_chapter ? `from chapter ${ch.first_chapter}` : "", ch.appearance ? "look written" : "no look yet"].filter(Boolean).join(" · "))),
+        ch.confirmed === false ? h("button", { class: "btn", onclick: () => castOp({ op: "update", id: ch.id, fields: {} }) }, "Keep") : null,
+        same, h("button", { class: "btn ghost", onclick: () => castOp({ op: "remove", id: ch.id }) }, "Remove"));
+    })),
+    h("div", { class: "row" }, addName, addNote, h("button", { class: "btn", onclick: () => addName.value.trim() && castOp({ op: "add", name: addName.value.trim(), description: addNote.value }) }, "Add"))));
+
+  // chapters
+  const style = h("select", { "aria-label": "Webtoon style" }, ["manhwa", "anime", "realistic", "cartoon", "painted"].map((v) => h("option", { value: v, selected: v === (s.style || "manhwa") }, v)));
+  const chapterRow = (ch) => {
+    const bits = [ch.source === "imported" ? "imported" : "written", `${ch.words} words`, ch.memory ? "memory ✓" : "memory pending"];
+    if (ch.panels) bits.push(`${ch.drawn}/${ch.panels} panels`);
+    if (ch.flagged) bits.push(`${ch.flagged} flagged`);
+    if (ch.exported) bits.push("slices made");
+    return h("li", {}, h("span", { class: "led " + (ch.exported ? "good" : ch.written && ch.memory ? "" : "warn") }),
+      h("div", { class: "grow" }, h("div", {}, `Chapter ${ch.number}${ch.title ? ": " + ch.title : ""}`), h("div", { class: "muted small" }, bits.join(" · "))),
+      h("button", { class: "btn ghost", onclick: async () => reader(c, `Chapter ${ch.number}`, (await api(`${P}/chapters/${ch.number}`)).text) }, "Read"),
+      h("button", { class: "btn", disabled: !(ch.written && ch.memory), onclick: async () => {
+        await api(`${P}/chapters/${ch.number}/webtoon`, { style: style.value, start_now: true }); toast("Making the webtoon chapter — follow it in the Queue."); refreshJobs(); } }, "Make webtoon"),
+      h("button", { class: "btn ghost", title: "Go back to how the story stood after this chapter", onclick: async () => {
+        if (!confirm(`Remove every chapter after ${ch.number} and go back to the story memory as it was then?`)) return;
+        await api(`${P}/rewind`, { after: ch.number }); show("project"); } }, "Rewind to here"));
+  };
+  c.append(h("section", { class: "card" }, h("div", { class: "row between" }, h("h3", {}, `Chapters (${d.chapters.length})`), h("label", { class: "row small" }, "Webtoon style", style)),
+    d.chapters.length ? h("ul", { class: "list" }, d.chapters.map(chapterRow)) : h("p", { class: "muted" }, "No chapters yet: write some, or import your novel.")));
+}
+
+function plural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }
+
+function reader(c, title, text) {
+  const box = h("section", { class: "card accent" }, h("div", { class: "row between" }, h("h3", {}, title),
+    h("button", { class: "btn ghost", onclick: () => box.remove() }, "Close")), h("div", { class: "prose" }, text));
+  c.prepend(box); box.scrollIntoView({ behavior: "smooth" });
 }
 
 // ------------------------------------------------------------------ Queue
@@ -261,7 +389,7 @@ function laterScreen(c) {
     h("p", { class: "muted" }, "This screen is built and signed off in its own part of the build, following the approved mockup.")));
 }
 
-const SCREENS = { home: homeScreen, queue: queueScreen, templates: templatesScreen, library: libraryScreen,
+const SCREENS = { home: homeScreen, project: projectScreen, queue: queueScreen, templates: templatesScreen, library: libraryScreen,
   help: helpScreen, system: systemScreen, later: laterScreen };
 
 // ------------------------------------------------------------------ top bar and live updates
