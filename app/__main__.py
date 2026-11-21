@@ -1,6 +1,14 @@
 """Start Vyru:  python -m app   (Vyru.bat does this with Vyru's private Python)."""
 from __future__ import annotations
 
+import sys as _sys
+
+for _stream in (_sys.stdout, _sys.stderr):  # a Windows console without UTF-8 must never crash a run
+    try:
+        _stream.reconfigure(errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 import os
 import shutil
 import subprocess

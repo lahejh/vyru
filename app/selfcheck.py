@@ -6,6 +6,14 @@ System screen later.
 """
 from __future__ import annotations
 
+import sys as _sys
+
+for _stream in (_sys.stdout, _sys.stderr):  # a Windows console without UTF-8 must never crash a run
+    try:
+        _stream.reconfigure(errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 import io
 import sys
 import time

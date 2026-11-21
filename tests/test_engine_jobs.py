@@ -133,7 +133,7 @@ class PauseTests(AppTestCase):
 
     def test_game_interrupts_comfy_and_redoes_the_piece(self):
         """A game starting while ComfyUI draws interrupts that picture and redoes it after the game"""
-        self.comfy.run_seconds = 1.5
+        self.comfy.run_seconds = 3.0
         jid = self.app.jobs.create("made-up picture", [{"name": "draw", "block": "comfy.workflow", "params": {
             "workflow": "test_txt2img", "prompt": "fox", "poll": 0.05}}], "standard")
         game = (5150, "C+G", r"C:\XboxGames\MadeUp\Content\madeup.exe", 4000)
@@ -142,7 +142,9 @@ class PauseTests(AppTestCase):
         time.sleep(0.3)
         self.smi.processes.append(game)
         self.app.runner._last_tick = 0
-        time.sleep(0.6)
+        deadline = time.time() + 8  # slower PCs need longer before the next safe point
+        while time.time() < deadline and not (self.comfy.interrupts and self.app.gpu.holder is None):
+            time.sleep(0.05)
         self.assertGreaterEqual(self.comfy.interrupts, 1)
         self.assertIsNone(self.app.gpu.holder)
         self.smi.processes.clear()

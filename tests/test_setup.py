@@ -125,7 +125,7 @@ class ResolveTests(unittest.TestCase):
         """Sound-effect files land in ComfyUI's own checkpoints and text_encoders folders"""
         item = next(i for i in downloads.CATALOG if i.number == 17)
         downloads.resolve(item, Path("/v"), Path("/m"), fake_hf(TREE))
-        self.assertEqual({str(s.dest.parent) for s in item.specs}, {"/m/checkpoints", "/m/text_encoders"})
+        self.assertEqual({s.dest.parent for s in item.specs}, {Path("/m/checkpoints"), Path("/m/text_encoders")})
 
     def test_missing_file_reported(self):
         """If a file has gone from its source, Vyru says so instead of guessing another"""
