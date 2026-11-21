@@ -161,6 +161,12 @@ class RangeAndNumberTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             answer(plan, "words", "long ones")
 
+    def test_bare_number_quote(self):
+        """Gemma quoting just "3" counts only when 3 is in your words exactly once"""
+        self.assertEqual(check_value(self.need["count"], 3, "3", "write 3 chapters"), (3, None))
+        self.assertEqual(check_value(self.need["count"], 3, "3", "write 3 chapters for part 3")[1], "unsupported")
+        self.assertEqual(check_value(self.need["count"], 4, "4", "write 3 chapters")[1], "unsupported")
+
     def test_numbers_written_as_words(self):
         """'three chapters' counts as you saying 3; a different number is not"""
         u = "write three chapters"

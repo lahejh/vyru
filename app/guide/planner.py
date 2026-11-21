@@ -176,7 +176,9 @@ def check_value(need: Need, value, quote: str, user_text: str):
         num = int(num) if num.is_integer() else num
         said = re.search(rf"\b{re.escape(str(num))}\b", _digits(norm(quote))) or \
             any(NUMBER_WORDS.get(w) == num for w in norm(quote).split())
-        ok = quote_found(quote, user_text) and said
+        # a quote of just the number ("3") is enough when that number is in your words exactly once
+        alone = norm(quote) == str(num) and len(re.findall(rf"\b{re.escape(str(num))}\b", _digits(norm(user_text)))) == 1
+        ok = (quote_found(quote, user_text) or alone) and said
         return num, (None if ok else "unsupported")
     if need.kind == "range":
         if isinstance(value, (list, tuple)) and len(value) == 2:
