@@ -291,12 +291,18 @@ class NodeInstallTests(unittest.TestCase):
             if path == "/v2/manager/version":
                 return b"V4.2.2"
             if path.startswith("/v2/manager/queue/status"):
+                return b'{"is_processing": false, "done_count": 1, "total_count": 0, "pending_count": 0}'
+            if path.startswith("/v2/manager/queue/history"):
+                last = [c for c in self.calls if c[0] == "POST" and c[1].endswith("queue/task")][-1]
+                if last[3] == "latest":   # the registry can't give the release: the maker's latest code instead
+                    return json.dumps({"history": {"vyru-comfyui-gguf-latest": {"status": {"status_str": "error"}}}}).encode()
                 self.nodes |= {"UnetLoaderGGUF", "DualCLIPLoaderGGUF"}
-                return b'{"is_processing": false, "done_count": 1, "total_count": 1}'
+                return json.dumps({"history": {"vyru-comfyui-gguf-nightly": {"status": {"status_str": "success"}}}}).encode()
             return b"{}"
 
         def post(self, path, body=None, timeout=None, raw=False):
-            self.calls.append(("POST", path, (body or {}).get("params", {}).get("id") or (body or {}).get("kind")))
+            p = (body or {}).get("params", {})
+            self.calls.append(("POST", path, p.get("id") or (body or {}).get("kind"), p.get("version")))
             return b"{}"
 
     def test_installs_the_approved_node_and_restarts(self):
@@ -305,8 +311,17 @@ class NodeInstallTests(unittest.TestCase):
         with mock.patch.object(nodeinstall.time, "sleep"):
             code = nodeinstall.install(c, "comfyui-gguf", say=lambda *_: None)
         self.assertEqual(code, 0)
-        self.assertIn(("POST", "/v2/manager/queue/task", "comfyui-gguf"), c.calls)
-        self.assertIn(("POST", "/v2/manager/reboot", None), c.calls)
+        self.assertIn(("POST", "/v2/manager/queue/task", "comfyui-gguf", "nightly"), c.calls)
+        self.assertIn(("POST", "/v2/manager/reboot", None, None), c.calls)
+
+    def test_no_restart_when_nothing_was_installed(self):
+        from app import nodeinstall
+        c = self.Comfy()
+        c.get = lambda path, timeout=None, raw=False: (b"V4.2.2" if path.endswith("version") else
+                                                       b'{"history": {}}' if "history" in path else b"{}")
+        with mock.patch.object(nodeinstall.time, "sleep"):
+            self.assertEqual(nodeinstall.install(c, "comfyui-gguf", say=lambda *_: None), 1)
+        self.assertFalse([x for x in c.calls if x[1].endswith("reboot")])
 
     def test_nothing_else_is_installed(self):
         from app import nodeinstall

@@ -31,6 +31,17 @@ def _try(comfy, method: str, path: str, body=None, say=print):
         return False, None
 
 
+def _wait_queue(comfy, status: str, wait: float, say) -> None:
+    t0 = time.time()
+    while time.time() - t0 < wait:
+        time.sleep(5)
+        ok, st = _try(comfy, "GET", status, say=lambda *_: None)
+        if ok and isinstance(st, dict) and not st.get("is_processing") and not st.get("in_progress_count") \
+                and not st.get("pending_count"):
+            say(f"  queue finished: {json.dumps(st)[:300]}")
+            return
+
+
 def _idle(comfy) -> bool:
     """ComfyUI is drawing nothing and has nothing waiting (a restart now harms no one's picture)."""
     try:
@@ -65,16 +76,27 @@ def install(comfy, node_id: str = "comfyui-gguf", say=print, reboot: bool = True
     v4, _ = _try(comfy, "GET", "/v2/manager/version", say=say)
     reboot_path = None
     if v4:   # Manager 4 (built into ComfyUI): a task queue
-        client = "vyru"
-        task = {"ui_id": f"vyru-{node_id}", "client_id": client, "kind": "install",
-                "params": {"id": node_id, "version": "latest", "selected_version": "latest", "mode": "remote",
-                           "channel": "default"}}
-        ok, _ = _try(comfy, "POST", "/v2/manager/queue/task", task, say=say)
-        if not ok:
-            return 1
-        _try(comfy, "POST", "/v2/manager/queue/start", {}, say=say)
         status, history = "/v2/manager/queue/status?client_id=vyru", "/v2/manager/queue/history?client_id=vyru"
         reboot_path = ("POST", "/v2/manager/reboot")
+        done = False
+        # the registry's released version first; if the registry can't give it, the maker's own latest code
+        for version in ("latest", "nightly"):
+            task = {"ui_id": f"vyru-{node_id}-{version}", "client_id": "vyru", "kind": "install",
+                    "params": {"id": node_id, "version": version, "selected_version": version, "mode": "remote",
+                               "channel": "default"}}
+            ok, _ = _try(comfy, "POST", "/v2/manager/queue/task", task, say=say)
+            if not ok:
+                continue
+            _try(comfy, "POST", "/v2/manager/queue/start", {}, say=say)
+            _wait_queue(comfy, status, wait, say)
+            ok, h = _try(comfy, "GET", history, say=say)
+            item = ((h or {}).get("history") or {}).get(task["ui_id"]) if isinstance(h, dict) else None
+            if item and (item.get("status") or {}).get("status_str") == "success":
+                done = True
+                break
+        if not done:
+            say("ComfyUI Manager couldn't install it (see its answers above); ComfyUI was not restarted.")
+            return 1
     else:    # Manager 3: its own install queue
         ok, _ = _try(comfy, "GET", "/manager/version", say=say)
         if not ok:
@@ -84,18 +106,8 @@ def install(comfy, node_id: str = "comfyui-gguf", say=print, reboot: bool = True
         if not ok:
             return 1
         _try(comfy, "GET", "/manager/queue/start", say=say)
-        status, history = "/manager/queue/status", None
+        _wait_queue(comfy, "/manager/queue/status", wait, say)
         reboot_path = ("GET", "/manager/reboot")
-    t0 = time.time()
-    while time.time() - t0 < wait:
-        time.sleep(5)
-        ok, st = _try(comfy, "GET", status, say=lambda *_: None)
-        if ok and isinstance(st, dict) and not st.get("is_processing") and not st.get("in_progress_count") \
-                and (st.get("done_count") or st.get("total_count") == 0 or time.time() - t0 > 30):
-            say(f"  queue finished: {json.dumps(st)[:300]}")
-            break
-    if history:
-        _try(comfy, "GET", history, say=say)
     if reboot:
         if _idle(comfy):
             say("Restarting ComfyUI so the new nodes load …")
