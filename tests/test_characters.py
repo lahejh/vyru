@@ -117,10 +117,18 @@ class CharacterFlowTests(AppTestCase):
             names = z.namelist()
             captions = [z.read(n).decode() for n in names if n.endswith(".txt")]
             manifest = json.loads(z.read("manifest.json"))
+            config = json.loads(z.read("config.json"))
         self.assertIn("config_test.json", names)
         self.assertTrue(captions and all(c.startswith(manifest["trigger"]) for c in captions))
         self.assertFalse(any("teal hair" in c for c in captions))   # learned as fixed, not written
-        self.assertEqual(manifest["base"], "moss_image")
+        style = self.app.library.get(cid)["data"].get("style")
+        self.assertEqual(manifest["family"], "nova" if style in ("anime", "manhwa") else "moss")   # its own family
+        proc = config["config"]["process"][0]
+        self.assertEqual(proc["train"]["noise_scheduler"], "ddpm" if manifest["family"] == "nova" else "flowmatch")
+        self.assertEqual((proc["network"]["linear"], proc["network"]["linear_alpha"], proc["save"]["save_every"]), (32, 32, 250))
+        self.assertEqual((manifest["settings"]["rank"], manifest["settings"]["steps"], manifest["settings"]["save_every"]),
+                         (32, 1250, 250))
+        self.assertEqual(len(manifest["hard_prompts"]), 8)
 
     def test_lora_test_grid(self):
         """The test grid draws the same prompts at three strengths with the LoRA in the graph"""
@@ -138,8 +146,16 @@ class CharacterFlowTests(AppTestCase):
 
 class LoraLogicTests(AppTestCase):
     def test_trigger_and_captions(self):
-        """Trigger words are rare tokens; fixed traits are taken out of captions"""
+        """Trigger words are rare tokens with the series tag; fixed traits and the face never reach a caption"""
         self.assertEqual(lo.trigger_word("Mira Vale"), "mrvl_vyru")
+        self.assertEqual(lo.trigger_word("Mira Vale", "Harbour"), "mrvl_hrbr")
+        self.assertEqual(lo.character_caption("t", {"outfit": "a red coat"}, "", "green eyes, smiling, on a pier"),
+                         "t, wearing a red coat, smiling, on a pier")
+        self.assertTrue(lo.passes({k: True for k, _ in lo.HARD_PROMPTS[:7]}))
+        self.assertFalse(lo.passes({k: True for k, _ in lo.HARD_PROMPTS[:6]}))
+        plan = lo.test_plan("t", "a made-up woman", 1250, 250)
+        self.assertEqual(len(plan), 6 * 9)   # no LoRA + five saved versions, each: the sheet and eight hard prompts
+        self.assertEqual(plan[0], {"version": None, "kind": "sheet", "seed": 21, "denoise": 0.8, "prompt": "t, a made-up woman"})
         card = {"outfit": "a grey coat, bald head", "fixed_traits": ["bald head"]}
         cap = lo.character_caption("mrvl_vyru", card, "side view")
         self.assertEqual(cap, "mrvl_vyru, side view, wearing a grey coat")
@@ -165,8 +181,8 @@ class LoraLogicTests(AppTestCase):
             changes.append(r["change"])
             history.append({"change": r["change"]})
             settings = r["settings"]
-        self.assertEqual(changes, ["steps", "pictures", "rank"])
-        self.assertEqual(settings["steps"], 2400)
+        self.assertEqual(changes, ["pictures", "steps", "strength"])
+        self.assertEqual((settings["steps"], settings["use_version"], settings["strength"]), (1250, 1250, 1.15))
         final = lo.diagnose(weak, history, settings)
         self.assertTrue(final["stop"])
         self.assertIn("stops here", final["why"])

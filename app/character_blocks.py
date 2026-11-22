@@ -158,6 +158,9 @@ def _training_pictures(app, item: dict, trigger: str) -> tuple[list[tuple[str, s
             for k, v in enumerate(views):
                 pics.append((v, lo.character_caption(trigger, card, lo.VIEW_WORDS[min(k, len(lo.VIEW_WORDS) - 1)],
                                                      "plain white background")))
+            if views:   # a waist-up view: the full-length front view cropped to its top 60 %
+                up = lo.waist_up(Path(views[0]), work / f"{Path(views[0]).stem}_waist_up.png")
+                pics.append((str(up), lo.character_caption(trigger, card, "waist-up, front view", "plain white background")))
         for ref in item["files"].get("reference", []):   # the expression sheet: four head shots in a row
             for k, v in enumerate(lo.split_sheet(Path(ref), work, views=3)):
                 pics.append((v, lo.character_caption(trigger, card, "close-up portrait",
@@ -169,7 +172,7 @@ def _training_pictures(app, item: dict, trigger: str) -> tuple[list[tuple[str, s
                     pics.append((f, lo.character_caption(trigger, card, "", asked.get("prompt", "")[:120])))
     else:
         pics = [(f, lo.style_caption(trigger)) for f in item["files"].get("sample", [])]
-    kept, notes = lo.pick_images([p for p, _ in pics], minimum=4 if item["kind"] == "character" else 8)
+    kept, notes = lo.pick_images([p for p, _ in pics])
     captions = dict(pics)
     return [(p, captions[p]) for p in kept], notes
 
@@ -183,14 +186,16 @@ def _lora_package(ctx, params):
     if not item or item["kind"] not in ("character", "style_kit"):
         raise PlainError("Pick the character or style kit to train.", "no_subject")
     name = item["data"].get("card", {}).get("name") or item["name"]
-    trigger = item["data"].get("trigger") or lo.trigger_word(name)
+    trigger = item["data"].get("trigger") or lo.trigger_word(name, str(params.get("series") or ""))
+    from .modelcards import family as style_family
+    fam = params.get("family") or ("nova" if style_family(item["data"].get("style")) == "anime" else "moss")
     pics, notes = _training_pictures(ctx.app, item, trigger)
     if len(pics) < 3:
         raise PlainError("There aren't enough usable pictures to train on yet. " + " ".join(notes), "few_pictures")
     settings = {**item["data"].get("lora_settings", {}), **(params.get("settings") or {})}
     zip_path = lo.build_package(ctx.app.paths.library / "lora_packages", name, item["kind"], trigger, pics,
-                                settings, notes)
-    ctx.app.library.update(item["id"], data={"trigger": trigger, "lora_settings": settings,
+                                settings, notes, family=fam if fam in lo.FAMILY else "moss")
+    ctx.app.library.update(item["id"], data={"trigger": trigger, "lora_settings": settings, "lora_family": fam,
                                              "lora_package": str(zip_path), "lora_notes": notes})
     ctx.app.log.write("lora_package", pictures=len(pics))
     return {"files": [str(zip_path)], "items": [item["id"]], "notes": notes, "trigger": trigger}
