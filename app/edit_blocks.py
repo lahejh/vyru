@@ -156,7 +156,9 @@ def _extend(ctx, params):
         with Image.open(edited) as e, Image.open(src) as o:   # the original keeps its exact pixels
             e = e.convert("RGB").resize((w + sides["left"] + sides["right"], h + sides["top"] + sides["bottom"]))
             e.paste(o.convert("RGB"), (sides["left"], sides["top"]))
-            out = edited.with_name(f"extended_{edited.stem}.png")
+            # a name of its own for every try: ComfyUI reuses preview names, and two tries with one name made
+            # the kept picture disappear when the other try was cleared away (a real check)
+            out = edited.with_name(f"extended_{edited.stem}_{time.time_ns()}.png")
             e.save(out)
         edited.unlink(missing_ok=True)
         return out
@@ -246,17 +248,17 @@ def _restyle(ctx, params):
     from . import prompts
     src = _source(ctx, params)
     style = params.get("style") or "painted"
-    words = prompts.style_words(style) or style
+    words = prompts.restyle_words(style) or style
     who, guard = _people_words(ctx, params)
     _, nobody = _scene(ctx, params, src)
     if nobody:
         instruction = (f"Redraw Picture 1 as {words.rstrip('.')}. Keep exactly the same place, objects, weather, time "
-                       f"of day, light, colours and layout; change only the drawing style. {NOBODY}")
+                       f"of day, light, colours, framing and layout; change only the drawing style. {NOBODY}")
         guard = list(guard or []) + [NOBODY_NEGATIVE]
     else:
         instruction = (f"Redraw Picture 1 as {words.rstrip('.')}. Keep exactly the same people, faces, skin "
-                       "tones, hair colours, clothes and their colours, poses, weather, light and layout; change only "
-                       "the drawing style." + (f" {who}" if who else ""))
+                       "tones, hair colours, clothes and their colours, poses, weather, light, framing (how much of each "
+                       "person shows) and layout; change only the drawing style." + (f" {who}" if who else ""))
     from .checks.marks import family
     item = ctx.app.library.get(str(params.get("image") or params.get("picture") or ""))
     before = (((item or {}).get("recipe") or {}).get("asked") or {}).get("style")

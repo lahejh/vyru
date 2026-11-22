@@ -42,6 +42,16 @@ def object_style_words(style: str | None) -> str:
     return words.strip(" ,")
 
 
+LIGHT_AND_CAMERA_WORDS = re.compile(r",?\s*\b(natural light|shallow depth of field)\b", re.I)
+
+
+def restyle_words(style: str | None) -> str:
+    """The style's words for redrawing a picture in it: words about light and camera are left out, because a
+    restyle keeps the picture's own light and framing (with 'shallow depth of field', a running figure in the
+    rain came back as a sunny close-up portrait)."""
+    return LIGHT_AND_CAMERA_WORDS.sub("", style_words(style)).strip(" ,")
+
+
 def scene_prompt(subject: str, style: str | None = None, people: int | None = None, adults: bool = False) -> str:
     parts = [subject.strip().rstrip(".") + "."]
     if people == 1:

@@ -184,3 +184,27 @@ class SceneAwareEditTests(EditBase):
         mark = Marks().get("seam", "cartoon")
         self.assertTrue(check_seam(good, Request(keep_box=box), None, mark)["ok"])
         self.assertFalse(check_seam(bad, Request(keep_box=box), None, mark)["ok"])
+
+
+class ExtendTriesTests(EditBase):
+    def test_kept_extension_survives_when_tries_share_a_comfyui_name(self):
+        """ComfyUI can give every try's picture the same name; the kept extension is still there afterwards"""
+        from unittest import mock
+        from app.checks import run as r
+        src = picture(self.root / "made_up.png")
+        calls = {"n": 0}
+
+        def seam(img, req, store, mark):
+            calls["n"] += 1
+            return r._result("seam", calls["n"] > 1, "made-up")
+        real_run = self.comfy._run
+
+        def same_name(pid, graph):
+            real_run(pid, graph)
+            for out in self.comfy.history[pid]["outputs"].values():
+                for f in out.get("images", []):
+                    f["filename"] = "ComfyUI_temp_madeup_00001_.png"
+        with mock.patch.dict(r.CHECKS, {"seam": seam}), mock.patch.object(self.comfy, "_run", same_name):
+            res = self.run_job("edit.extend", {"image": str(src), "direction": "left", "amount": "0.4"})
+        self.assertTrue(Path(res["files"][0]).is_file())
+        self.assertEqual(res["checks"][0]["tries"], 2)
