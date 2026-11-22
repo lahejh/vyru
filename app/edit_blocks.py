@@ -130,6 +130,8 @@ def _sides(params, w: int, h: int) -> dict:
 def _extend(ctx, params):
     from PIL import Image
     src = _source(ctx, params)
+    if params.get("_judge"):   # the real check measuring Gemma's eye on earlier extensions
+        return {"judged": _gemma_repeats(ctx, src, Path(params["_judge"]), params.get("_where", "left"))}
     w, h = media.image_size(src)
     sides = _sides(params, w, h)
     if not any(sides.values()):
@@ -218,6 +220,26 @@ def _people_count(ctx, params, src: Path) -> int | None:
         return n if isinstance(n, int) and n > 0 else None
     except Exception:  # noqa: BLE001
         return None
+
+
+def _gemma_repeats(ctx, original: Path, extended: Path, where: str) -> dict:
+    """Gemma (it can see pictures) looks for something from the original drawn a second time in the new part:
+    the measuring check knows furniture, not lamps (a real check: a second standing lamp beside the first)."""
+    import base64
+    from .story.writer import Gemma
+    raw = Gemma(ctx).json([
+        {"role": "system", "content": (
+            f"Picture 1 is a picture. Picture 2 is the same picture made wider: the part on the {where} is new. Look "
+            "only at the new part. Is something from Picture 1 drawn a second time there, right beside the first "
+            "one, where a real place would have only one (for example a second identical lamp, armchair, window, "
+            "tree, door or person)? Things that naturally come in many (books, plants, waves, clouds, floorboards) "
+            "don't count. Answer in JSON.")},
+        {"role": "user", "content": "Does the new part repeat something?"}],
+        {"type": "object", "properties": {"repeated": {"type": "boolean"}, "what": {"type": "string"}},
+         "required": ["repeated", "what"]},
+        temperature=0.1, images=[base64.b64encode(Path(original).read_bytes()).decode(),
+                                 base64.b64encode(Path(extended).read_bytes()).decode()])
+    return {"repeated": bool(raw.get("repeated")), "what": str(raw.get("what") or "")[:60]}
 
 
 def _describe(ctx, src: Path) -> str:

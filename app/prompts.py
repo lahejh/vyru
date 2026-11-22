@@ -30,7 +30,9 @@ def style_words(style: str | None) -> str:
 
 
 PEOPLE_STYLE_WORDS = ((r"true-to-life skin and materials", "true-to-life materials"), (r",?\s*expressive eyes", ""),
-                      (r",?\s*true-to-life skin", ""))
+                      (r",?\s*true-to-life skin", ""),
+                      # "cartoon" itself brings faces: a mug drawn as a cartoon smiled through four redraws
+                      (r"^Cartoon style", "Flat illustration"))
 
 
 def object_style_words(style: str | None) -> str:

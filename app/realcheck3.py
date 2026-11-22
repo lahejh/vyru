@@ -581,7 +581,31 @@ def check_weak_spots(c: Check) -> None:
             c.keep(f"weak2-mug-{style}", res.get("files"))
 
 
+def check_weak_gemma(c: Check) -> None:
+    """Gemma's eye for repeated things, on earlier made-up extensions Claude looked at."""
+    logs = c.app.paths.logs
+    labels = [(f, s, e, w, rep) for f, s, e, w, rep in REPEAT_LABELS]
+    labels += [("partscheck-20261122-1848", "weak-room-0.png", "weak-extend-now-0.png", "left", True),
+               ("partscheck-20261122-1848", "weak-room-0.png", "weak-extend-old_words-0.png", "left", False),
+               ("partscheck-20261122-1906", "weak2-room-0.png", "weak2-extend-left-0.png", "left", True),
+               ("partscheck-20261122-1906", "weak2-room-0.png", "weak2-extend-right-0.png", "right", False)]
+    right = wrong = 0
+    for folder, src, ext, way, repeated in labels:
+        a, b = logs / folder / src, logs / folder / ext
+        if not (a.is_file() and b.is_file()):
+            continue
+        job, res, secs = c.job(f"Real check: Gemma looks at {ext}", "edit.extend",
+                               {"image": str(a), "_judge": str(b), "_where": "left and right" if way == "wider" else way}, "light")
+        got = res.get("judged") or {}
+        good = got.get("repeated") == repeated
+        right += good
+        wrong += not good
+        c.note(f"Gemma on {folder[-4:]} {ext}", f"{'right' if good else 'WRONG'}: said {got} ({secs} s); "
+                                                 f"Claude saw {'a repeat' if repeated else 'none'}")
+    c.record("Gemma sees repeated things like Claude does", wrong == 0, f"{right} right, {wrong} wrong")
+
+
 CHECKS.update({"characters_more": check_characters_more, "edits_more": check_edits_more, "video_more": check_video_more,
                "timeline_more": check_timeline_more, "voices_more": check_voices_more, "design_more": check_design_more,
                "cleanup_more": check_cleanup_more, "weak_try": check_weak_try, "weak_repeats": check_weak_repeats,
-               "weak_spots": check_weak_spots})
+               "weak_spots": check_weak_spots, "weak_gemma": check_weak_gemma})
