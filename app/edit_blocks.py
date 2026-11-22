@@ -223,22 +223,35 @@ def _people_count(ctx, params, src: Path) -> int | None:
 
 
 def _gemma_repeats(ctx, original: Path, extended: Path, where: str) -> dict:
-    """Gemma (it can see pictures) looks for something from the original drawn a second time in the new part:
-    the measuring check knows furniture, not lamps (a real check: a second standing lamp beside the first)."""
+    """Gemma (it can see pictures) looks for one thing drawn twice across the join, which is marked with a thin
+    red line: the measuring check knows furniture, not lamps (a real check: a second standing lamp beside the
+    first)."""
     import base64
+    import io
+    from PIL import Image, ImageDraw
     from .story.writer import Gemma
+    with Image.open(original) as o, Image.open(extended) as e:
+        w, h = o.size
+        im = e.convert("RGB")
+    W, H = im.size
+    draw = ImageDraw.Draw(im)
+    lines = {"left": [(W - w, 0, W - w, H)], "right": [(w, 0, w, H)], "top": [(0, H - h, W, H - h)],
+             "bottom": [(0, h, W, h)], "left and right": [((W - w) // 2, 0, (W - w) // 2, H), ((W + w) // 2, 0, (W + w) // 2, H)]}
+    for ln in lines.get(where, []):
+        draw.line(ln, fill=(255, 0, 0), width=max(3, W // 300))
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=90)
     raw = Gemma(ctx).json([
         {"role": "system", "content": (
-            f"Picture 1 is a picture. Picture 2 is the same picture made wider: the part on the {where} is new. Look "
-            "only at the new part. Is something from Picture 1 drawn a second time there, right beside the first "
-            "one, where a real place would have only one (for example a second identical lamp, armchair, window, "
-            "tree, door or person)? Things that naturally come in many (books, plants, waves, clouds, floorboards) "
-            "don't count. Answer in JSON.")},
-        {"role": "user", "content": "Does the new part repeat something?"}],
+            f"This picture was made wider: everything beyond the thin red line, on the {where}, is new. Is one single "
+            "thing (for example a lamp, an armchair, a table, a window, a door, a tree or a person) drawn twice, once "
+            "on each side of the red line, looking the same, where a real place would have only one? Things that "
+            "simply carry on across the line (a bookshelf, a wall, a rug, a floor, the sky, water) and things that "
+            "come in many (books, plants, clouds) don't count. Answer in JSON.")},
+        {"role": "user", "content": "Is one thing drawn twice across the red line?"}],
         {"type": "object", "properties": {"repeated": {"type": "boolean"}, "what": {"type": "string"}},
          "required": ["repeated", "what"]},
-        temperature=0.1, images=[base64.b64encode(Path(original).read_bytes()).decode(),
-                                 base64.b64encode(Path(extended).read_bytes()).decode()])
+        temperature=0.1, images=[base64.b64encode(buf.getvalue()).decode()])
     return {"repeated": bool(raw.get("repeated")), "what": str(raw.get("what") or "")[:60]}
 
 

@@ -584,7 +584,10 @@ def check_weak_spots(c: Check) -> None:
 def check_weak_gemma(c: Check) -> None:
     """Gemma's eye for repeated things, on earlier made-up extensions Claude looked at."""
     logs = c.app.paths.logs
-    labels = [(f, s, e, w, rep) for f, s, e, w, rep in REPEAT_LABELS]
+    labels = [(f, s, e, w, rep) for f, s, e, w, rep in REPEAT_LABELS
+              if (f, e) != ("partscheck-20261122-1043", "painted-interior-extend-to-the-left-0.png")]   # a new place, not a repeat question
+    labels = [(f, s, e, w, True if (f, e) == ("partscheck-20261122-1835", "weak-extend-now-0.png") else rep)   # a small second lamp
+              for f, s, e, w, rep in labels]
     labels += [("partscheck-20261122-1848", "weak-room-0.png", "weak-extend-now-0.png", "left", True),
                ("partscheck-20261122-1848", "weak-room-0.png", "weak-extend-old_words-0.png", "left", False),
                ("partscheck-20261122-1906", "weak2-room-0.png", "weak2-extend-left-0.png", "left", True),
