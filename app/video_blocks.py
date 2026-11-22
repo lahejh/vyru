@@ -402,3 +402,82 @@ def _video_smooth(ctx, params):
     iid = ctx.app.library.add("result", "Smoother: " + clip.stem, recipe={**recipe, "source": str(clip)},
                               files={"video": [str(out)]}, tags=["made", "video", "smooth"])
     return {"files": [str(out)], "items": [iid]}
+
+
+@register("video.lipsync", "Talking clip (lip sync)", "Video", "heavy", "comfyui",
+          "A character from one picture speaks a voice line, mouth in time with the words: with LTX-2.3 when it "
+          "is installed, or with mouth shapes (Rhubarb hears the shapes, MOSS draws the mouth once per shape).",
+          accepts=("image", "audio"), produces=("video",))
+def _video_lipsync(ctx, params):
+    from . import lipsync
+    from .graphs import moss_edit_masked
+    src = params.get("image") or params.get("picture") or next(
+        (f for f in reversed(ctx.earlier_files()) if Path(f).suffix.lower() in media.IMAGE_EXT), None)
+    still = media.resolve_image(ctx.app, src)
+    if params.get("audio"):
+        audio = media.resolve_file(ctx.app, params["audio"], ("audio",))
+    elif str(params.get("line") or "").strip():
+        voice = REGISTRY["audio.voice"].fn(ctx, {"text": params["line"], "voice": params.get("voice"), "per_line": False})
+        audio = Path(voice["files"][0])
+    else:
+        raise PlainError("Give the voice line to speak (or a voice recording).", "no_audio")
+    method = params.get("method") or "auto"
+    if method in ("auto", "ltx") and ltx_ready(ctx.app):
+        return _lipsync_ltx(ctx, params, still, audio)
+    if method == "ltx":
+        raise PlainError("LTX-2.3 lip sync isn't ready on this PC yet (its files or the GGUF nodes are missing).",
+                         "no_ltx")
+    work = ctx.app.paths.cache / "lipsync" / f"{int(time.time() * 1000)}"
+    work.mkdir(parents=True, exist_ok=True)
+    canvas, size = media.to_multiple(still, work / "still16.png", 1.0)
+    from PIL import Image
+    box = lipsync.find_mouth(ctx.app, Image.open(canvas).convert("RGB"))
+    if not box:
+        raise PlainError("Vyru couldn't find a mouth in that picture. Try a picture where the face is clearly "
+                         "visible.", "no_mouth")
+    mbox = lipsync.mouth_box(box, size)
+    mask = media.mask_picture(size, [mbox], work / "mask.png", grow=4)
+    cues = lipsync.mouth_cues(ctx.app, audio, str(params.get("line") or ""))
+    shapes = [s for s in lipsync.shapes_used(cues) if s in lipsync.MOUTHS] or ["X"]
+    mouths = {}
+    graph = moss_edit_masked()
+    for k, shape in enumerate(shapes):
+        ctx.progress(k / (len(shapes) + 1))
+        prompt = (f"Change only the mouth of the character: {lipsync.MOUTHS[shape]}. Keep the face, eyes, head, "
+                  "drawing style, colours, light and everything else exactly the same.")
+        got, _ = run_comfy(ctx, graph, prompt=prompt, negative=MOSS_EDIT_NEGATIVE, seed=41,
+                           images=[str(canvas), str(mask)], poll=params.get("poll"))
+        mouths[shape] = Path(got[0])
+    folder = ctx.app.output_folder(ctx.job)
+    out = lipsync.compose(canvas, mouths, mbox, cues, audio, folder / f"talking_{int(time.time())}.mp4", ctx.app)
+    recipe = {"workflow": "lipsync_mouths", "shapes": shapes, "cues": len(cues), "mouth_box": list(mbox),
+              "audio": str(audio)}
+    iid = _keep_clip(ctx, out, recipe, None, "Talking clip: " + str(params.get("line") or "voice")[:60], params)
+    ctx.progress(1.0)
+    return {"files": [str(out)], "items": [iid], "method": "mouths", "shapes": shapes}
+
+
+def ltx_ready(app) -> bool:
+    """LTX-2.3 lip sync can run: its graph is known, ComfyUI has its nodes and the model files are there."""
+    from . import graphs
+    if not hasattr(graphs, "ltx_lipsync"):
+        return False
+    nodes = app.comfy_nodes() or set()
+    g = graphs.ltx_lipsync()
+    if not {n["class_type"] for n in g.values()} <= nodes:
+        return False
+    from .clients.comfy import read_workflow
+    return all(app.model_index.has(f) for f in read_workflow(g).models)
+
+
+def _lipsync_ltx(ctx, params, still: Path, audio: Path):
+    from . import graphs
+    seconds = min(float(media.probe(ctx.app, audio).get("duration") or 5.0), float(params.get("max_seconds", 10)))
+    graph = graphs.ltx_lipsync(seconds=seconds)
+    prompt = str(params.get("motion") or "The character talks to the viewer, natural small head movement and "
+                 "gestures, mouth moving in time with the voice.")
+    got, recipe = run_comfy(ctx, graph, prompt=prompt, images=[str(still)], audio=str(audio), poll=params.get("poll"))
+    clip = Path(got[0])
+    recipe.update({"workflow": "ltx_lipsync", "seconds": seconds})
+    iid = _keep_clip(ctx, clip, recipe, None, "Talking clip: " + str(params.get("line") or "voice")[:60], params)
+    return {"files": [str(clip)], "items": [iid], "method": "ltx"}

@@ -76,7 +76,8 @@ def _gemma_text(ctx, params):
 
 
 def run_comfy(ctx, graph: dict, *, prompt=None, negative=None, seed=None, width=None, height=None,
-              images=None, need_mb: int = 0, timeout: float = 3600, poll: float | None = None) -> tuple[list[str], dict]:
+              images=None, need_mb: int = 0, timeout: float = 3600, poll: float | None = None,
+              audio=None) -> tuple[list[str], dict]:
     """Shared by every ComfyUI block: check nodes and models, take the card, queue, wait (games
     interrupt and the piece is redone after), save the results, delete ComfyUI's own copies."""
     from .clients.comfy import fill_workflow, read_workflow
@@ -92,6 +93,11 @@ def run_comfy(ctx, graph: dict, *, prompt=None, negative=None, seed=None, width=
     uploaded = [comfy.upload_image(Path(p).read_bytes(), f"vyru_{Path(p).name}") for p in (images or [])]
     filled = fill_workflow(graph, info, prompt=prompt, negative=negative, seed=seed, width=width, height=height,
                            images=uploaded or None)
+    if audio:   # a voice for the graph's LoadAudio node (lip sync)
+        name = comfy.upload_image(Path(audio).read_bytes(), f"vyru_{Path(audio).name}")
+        for node in filled.values():
+            if node.get("class_type") == "LoadAudio":
+                node["inputs"]["audio"] = name
     check_graph(filled, ctx.app.comfy_nodes(), ctx.app.model_index)
     ctx.acquire_gpu("comfyui", need_mb=need_mb)
     prompt_id = comfy.queue(filled)

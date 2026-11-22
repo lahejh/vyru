@@ -354,3 +354,46 @@ class ExportTests(Base):
             self.assertGreater(int(np.asarray(top).max()), 30)   # picture right up to the top edge, no bar
         self.assertIn("crop=1080:1920", media.fit_filter(1080, 1920, "fill"))
         self.assertIn("pad=1080:1920", media.fit_filter(1080, 1920, "bars"))
+
+
+class LipSyncTests(Base):
+    """A made-up cartoon picture speaks a made-up voice line with mouth shapes: Rhubarb (a stand-in here) hears
+    the shapes, MOSS (stand-in) draws the mouth once per shape, the clip has the voice and the right length"""
+
+    def fake_rhubarb(self):
+        exe = self.app.paths.tools / "rhubarb" / "Rhubarb-Lip-Sync-1.14.0-Windows" / "rhubarb"
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        cues = {"mouthCues": [{"start": 0.0, "end": 0.2, "value": "X"}, {"start": 0.2, "end": 0.45, "value": "D"},
+                              {"start": 0.45, "end": 0.6, "value": "A"}, {"start": 0.6, "end": 0.9, "value": "E"},
+                              {"start": 0.9, "end": 1.0, "value": "X"}]}
+        exe.write_text("#!" + sys.executable + "\nimport json, sys\nout = sys.argv[sys.argv.index('-o') + 1]\n"
+                       f"open(out, 'w').write(json.dumps({cues!r}))\n", encoding="utf-8")
+        exe.chmod(0o755)
+
+    def test_mouth_shapes_clip(self):
+        from unittest import mock
+        from app import lipsync
+        self.fake_rhubarb()
+        voice = self.root / "made_up_voice.wav"
+        voice.write_bytes(sample_wav(1.0))
+        with mock.patch.object(lipsync, "find_mouth", return_value=(380, 260, 460, 300)):
+            res = self.run_job("video.lipsync", {"image": self.still(), "audio": str(voice), "method": "mouths"}, "heavy")
+        self.assertEqual(res["method"], "mouths")
+        self.assertEqual(res["shapes"], ["X", "D", "A", "E"])
+        self.assertEqual(len(self.comfy.prompts), 4)                    # one MOSS edit per mouth shape
+        self.assertTrue(all("Change only the mouth" in json.dumps(p) for p in self.comfy.prompts.values()))
+        info = media.probe(self.app, Path(res["files"][0]))
+        self.assertTrue(info["audio"] and info["video"])
+        self.assertAlmostEqual(info["duration"], 1.0, delta=0.2)
+
+    def test_no_mouth_found_says_so(self):
+        from unittest import mock
+        from app import lipsync
+        self.fake_rhubarb()
+        voice = self.root / "made_up_voice.wav"
+        voice.write_bytes(sample_wav(1.0))
+        with mock.patch.object(lipsync, "find_mouth", return_value=None):
+            jid = self.app.jobs.create("made-up", [{"name": "s", "block": "video.lipsync", "params": {
+                "image": self.still(), "audio": str(voice), "poll": 0.02}}], "heavy", start_now=True)
+            self.app.runner.run_next()
+        self.assertIn("couldn't find a mouth", self.app.jobs.get(jid)["error_plain"])
