@@ -43,7 +43,7 @@ def _run_edit(ctx, params, src: Path, instruction: str, extra_images: list[str] 
                       checks=list(checks) if params.get("checks") != [] else [], source=str(src if not mask else reference or src))
 
     def draw(fixes, seed):
-        if instead and instead[0] in fixes.get("reasons", []):   # another way to draw once this check has failed
+        if instead and (instead[0] in fixes.get("reasons", []) or params.get("_force_instead")):   # another way to draw once this check has failed
             got, recipe = instead[1](fixes, seed)
             if after and got:
                 got = [str(after(Path(got[0])))] + list(got[1:])
@@ -152,9 +152,9 @@ def _extend(ctx, params):
                    + (f" of {scene.rstrip('.')}" if scene else "")
                    + f". Draw the whole wider picture: the same scene carries on past the {where} "
                    f"edge{'s' if ' and ' in where else ''} with more of the same place (the same walls, floor, ground, "
-                   + ("and sky continue straight across the edge; things cut by the edge are completed, and the new part "
-                      "shows other parts of the place, so nothing from Picture 1 appears a second time)" if variant else
-                      "sky and objects continue straight across the edge)")
+                   + ("sky and objects continue straight across the edge)" if variant == "old_words" else
+                      "and sky continue straight across the edge; things cut by the edge are completed, and the new part "
+                      "shows other parts of the place, so nothing from Picture 1 appears a second time)")
                    + ", in the same style, light and perspective, sharp "
                    "and detailed everywhere" + (f"; {note.rstrip('.')}" if note else "")
                    + ". Keep everything from Picture 1 exactly as it is. No new place, no borders, no frames, no blur."
@@ -206,6 +206,18 @@ def _scene(ctx, params, src: Path) -> tuple[str, bool]:
         return words, counted.get("people") == 0
     except Exception:  # noqa: BLE001 - no detector: say nothing about people
         return words, False
+
+
+def _people_count(ctx, params, src: Path) -> int | None:
+    """How many people the detectors find in the picture (None when they can't tell)."""
+    try:
+        from .checks import Request
+        report = ctx.app.check(str(src), Request(people=0, style=_made_in_style(ctx, params), checks=["count"]))
+        counted = next((r.get("score") or {} for r in report["results"] if r["check"] == "count"), {})
+        n = counted.get("people")
+        return n if isinstance(n, int) and n > 0 else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _describe(ctx, src: Path) -> str:
@@ -358,7 +370,11 @@ def _restyle(ctx, params):
     style = params.get("style") or "painted"
     words = prompts.restyle_words(style) or style
     who, guard = _people_words(ctx, params)
-    _, nobody = _scene(ctx, params, src)
+    words_of_scene, nobody = _scene(ctx, params, src)
+    # the same number of people afterwards (a real check: restyled as realistic, one musician became three)
+    people = None
+    if not nobody and not prompts.is_crowd(words_of_scene):
+        people = _people_count(ctx, params, src)
     if nobody:
         # no words about eyes or skin either: with "expressive eyes", an anime girl sat down on an empty jetty
         words = prompts.LIGHT_AND_CAMERA_WORDS.sub("", prompts.object_style_words(style)).strip(" ,") or style
@@ -377,9 +393,9 @@ def _restyle(ctx, params):
     checks = ("blur", "layout_kept") if across else ("blur", "character_match", "layout_kept")
     instead = ("layout_kept", _region_redraw(ctx, params, src, style, who, guard, nobody))
     edited, recipe, report = _run_edit(ctx, {**params, "style": style}, src, instruction,
-                                       checks=checks + (("count",) if nobody else ()),
+                                       checks=checks + (("count",) if nobody or people else ()),
                                        characters=[] if nobody else _likeness(ctx, params, src), negative=guard,
-                                       people=0 if nobody else None,
+                                       people=0 if nobody else people,
                                        instead=instead if ctx.app.model_index.has(MOSS_CONTROL_LORA) else None)
     return _finish(ctx, {**params, "style": style}, Path(edited), recipe, report, "restyle")
 

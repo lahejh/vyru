@@ -470,11 +470,18 @@ def check_weak_try(c: Check) -> None:
                  f"{secs} s; {checks.get('tries')} tries; kept: {wf}")
         c.keep("weak-restyle-source", c.app.library.get(scenes[1])["files"].get("image", []))
         c.keep("weak-restyle-realistic", res.get("files"))
+    if scenes and len(scenes) > 1:   # the region redraw on its own, two seeds, kept for looking at
+        for seed in (11, 12):
+            job, res, secs = c.job(f"Real check: region redraw {seed}", "edit.restyle",
+                                   {"image": scenes[1], "style": "realistic", "_force_instead": True, "checks": [], "seed": seed})
+            c.keep(f"weak-region-{seed}", res.get("files"))
+        maps = sorted((c.app.paths.cache / "edits").glob("*/regions.png"), key=lambda f: f.stat().st_mtime)
+        c.keep("weak-region-map", [str(maps[-1])] if maps else [])
     _, room = _draw(c, "busy room", "a made-up cosy reading room with a green armchair, a standing lamp, a side table, a "
                     "bookshelf and a window, no people", "painted", people=0)
     if room:
         c.keep("weak-room", c.app.library.get(room)["files"].get("image", []))
-        for variant in ("", "words", "canvas", "canvas_soft"):
+        for variant in ("old_words", ""):
             job, res, secs = c.job(f"Real check: extend room {variant or 'now'}", "edit.extend",
                                    {"image": room, "direction": "left", "amount": "0.4", "_variant": variant, "checks": []})
             checks = (res.get("checks") or [{}])[0] or {}
