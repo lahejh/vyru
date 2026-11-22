@@ -224,8 +224,20 @@ def _design_styled(ctx, params):
     prompt = (f"Redraw this 3D render as {prompts.style_words(style).rstrip('.') or style}. Keep exactly the same object, "
               "shapes, proportions, parts and colours" + (f"; place it in {scene}" if scene else "; plain soft background")
               + ". No text.")
-    got, recipe = run_comfy(ctx, moss_edit(1, size_from_image=True), prompt=prompt, negative=MOSS_EDIT_NEGATIVE,
-                            images=[render], poll=params.get("poll", 1.0))
+    from .graphs import MOSS_CONTROL_LORA, moss_depth_control
+    depth = next((g for g in item["files"].get("guide") or [] if "depth" in Path(g).name and Path(g).is_file()), None)
+    if depth and ctx.app.model_index.has(MOSS_CONTROL_LORA) and params.get("control", True):
+        # the depth guide from Blender keeps every shape exactly; the words give the style and the materials
+        mats = ", ".join(sorted({p["material"] for p in item["data"].get("spec", {}).get("parts", [])}))[:200]
+        words = (f"{item['data'].get('what') or item['name']}, made of {mats}, drawn as "
+                 f"{prompts.style_words(style).rstrip('.') or style}" + (f", in {scene}" if scene else ", plain soft background")
+                 + ". No text.")
+        got, recipe = run_comfy(ctx, moss_depth_control(), prompt=words, negative=MOSS_EDIT_NEGATIVE,
+                                images=[depth], poll=params.get("poll", 1.0))
+        recipe["workflow"] = "moss_depth_control"
+    else:
+        got, recipe = run_comfy(ctx, moss_edit(1, size_from_image=True), prompt=prompt, negative=MOSS_EDIT_NEGATIVE,
+                                images=[render], poll=params.get("poll", 1.0))
     iid = ctx.app.library.add("result", f"{item['name']} ({style})"[:80], recipe={**recipe, "design": item["id"], "style": style},
                               files={"image": got}, tags=["made", "3d", style])
     return {"files": got, "items": [iid]}

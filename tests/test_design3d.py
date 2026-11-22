@@ -117,6 +117,13 @@ class DesignBlockTests(AppTestCase):
         graph = list(self.comfy.prompts.values())[-1]
         enc = next(n for n in graph.values() if n["class_type"] == "TextEncodeMOSSImageEdit")
         self.assertIn("Keep exactly the same object", enc["inputs"]["prompt"])
+        # with the depth-control LoRA installed, the depth guide drives the drawing instead
+        from unittest import mock
+        with mock.patch.object(self.app.model_index, "has", return_value=True):
+            self.run_job("design3d.styled", {"design": did, "style": "anime"})
+        graph = list(self.comfy.prompts.values())[-1]
+        self.assertIn("MOSSImageControl", {n["class_type"] for n in graph.values()})
+        self.assertIn("anime", next(n for n in graph.values() if n.get("_meta", {}).get("title") == "Prompt")["inputs"]["text"].lower())
 
     def test_blender_failure_is_plain(self):
         """A failure inside Blender comes back in plain words"""
@@ -263,3 +270,15 @@ class FrontPartTests(unittest.TestCase):
             {"name": "knob", "shape": "sphere", "size_mm": [30, 30, 30], "position_mm": [210, -15, 80], "material": "brass"}],
             "materials": []}
         self.assertEqual(d.problems(spec), [])
+
+
+class DepthControlTests(unittest.TestCase):
+    def test_depth_control_graph_follows_comfys_example(self):
+        """With the depth-control LoRA installed, a design is drawn from its depth guide (ER-SDE, map released at 60 %)"""
+        from app.graphs import moss_depth_control, MOSS_CONTROL_LORA
+        g = moss_depth_control()
+        kinds = {n["class_type"] for n in g.values()}
+        self.assertTrue({"MOSSImageControl", "SamplerCustom", "SamplerER_SDE", "ModelSamplingAuraFlow"} <= kinds)
+        ctl = next(n for n in g.values() if n["class_type"] == "MOSSImageControl")
+        self.assertEqual((ctl["inputs"]["end_percent"], ctl["inputs"]["depth_map"]), (0.6, ["20", 0]))
+        self.assertEqual(next(n for n in g.values() if n["class_type"] == "LoraLoaderModelOnly")["inputs"]["lora_name"], MOSS_CONTROL_LORA)

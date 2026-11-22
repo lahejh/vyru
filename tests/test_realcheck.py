@@ -212,3 +212,72 @@ class MediaPartsRehearsal(AppTestCase):
         out = []
         code = realcheck2.run(("video", "audio", "timeline"), app=self.app, say=out.append)
         self.assertEqual(code, 0, " | ".join(x for x in out if x.startswith(("FAIL", "INFO")))[:1500])
+
+
+class WiderChecksRehearsal(AppTestCase):
+    """The wider real checks (several examples of each part), rehearsed on the stand-ins."""
+    @staticmethod
+    def ollama_responder(body):
+        from tests.test_characters import made_up_gemma
+        from tests.test_design3d import gemma_3d
+        from tests.test_video_audio import shots_gemma
+        text = json.dumps(body.get("messages") or body.get("prompt"))
+        if "character cards" in text:
+            return made_up_gemma(body)
+        if "for a 3D program" in text or "change one part of a 3D design" in text:
+            return gemma_3d(body)
+        return shots_gemma(body)
+
+    def setUp(self):
+        super().setUp()
+        import io
+        import random
+        import sys
+        from pathlib import Path
+        from PIL import Image
+        from app import realcheck2
+
+        def varied():
+            im = Image.new("RGB", (832, 480), (random.randint(0, 255), 120, 90))
+            for _ in range(40):
+                x, y = random.randint(0, 770), random.randint(0, 430)
+                im.paste((random.randint(0, 255), random.randint(0, 255), random.randint(0, 255)), (x, y, x + 60, y + 50))
+            buf = io.BytesIO()
+            im.save(buf, "PNG")
+            return buf.getvalue()
+        self.comfy.image_bytes = varied
+        self.app.settings.set("internet_allowed", False)   # a rehearsal never downloads
+        self.app.audio_command = [sys.executable, str(Path(realcheck2.__file__).with_name("standins") / "audio_worker.py")]
+        self.app.blender_command = [sys.executable, str(Path(realcheck2.__file__).with_name("standins") / "blender.py")]
+
+    def run_parts(self, parts):
+        from unittest import mock
+        from app import realcheck2, realcheck3
+        from tests.helpers import temp_root
+        from app.core import VyruApp
+        boxes = []
+
+        def sandbox(name="x"):
+            boxes.append(VyruApp(temp_root(), smi_runner=self.smi, ollama_url=self.ollama.url, comfy_url=self.comfy.url))
+            return boxes[-1]
+        out = []
+        with mock.patch("app.realcheck.sandbox_app", sandbox), mock.patch.object(realcheck3, "STANDIN", True):
+            code = realcheck2.run(parts, app=self.app, say=out.append)
+        for box in boxes:
+            self.assertFalse(box.paths.root == self.app.paths.root and box is self.app)
+        return code, out
+
+    def test_characters_edits_videos_timeline(self):
+        """Three characters with three scenes each, edits on four kinds of picture, seven videos and a full timeline"""
+        code, out = self.run_parts(("characters_more", "edits_more", "video_more", "timeline_more"))
+        fails = [x for x in out if x.startswith("FAIL")]
+        # stand-in limits: no faces to compare, the long video's plan comes from a scripted Gemma
+        self.assertEqual(fails, [], " | ".join(x for x in out if x.startswith(("FAIL", "INFO")))[:2500])
+        passes = [x for x in out if x.startswith("PASS")]
+        self.assertGreaterEqual(len(passes), 25)
+
+    def test_voices_designs_cleanup(self):
+        """Longer and different voices, three 3D objects and cleanup in a sandbox"""
+        code, out = self.run_parts(("voices_more", "design_more", "cleanup_more"))
+        fails = [x for x in out if x.startswith("FAIL")]
+        self.assertEqual(fails, [], " | ".join(x for x in out if x.startswith(("FAIL", "INFO")))[:2500])

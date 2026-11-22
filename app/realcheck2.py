@@ -378,3 +378,6 @@ def run(parts=ALL_PARTS, app: VyruApp | None = None, say=print) -> int:
     (out / "report.json").write_text(json.dumps(c.report, indent=1, ensure_ascii=False), encoding="utf-8")
     say("\n".join(c.lines[-4:]))
     return 0 if failed == 0 else 1
+
+
+from . import realcheck3  # noqa: E402,F401  (the wider checks add themselves to CHECKS)

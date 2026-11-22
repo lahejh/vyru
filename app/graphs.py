@@ -105,6 +105,37 @@ def moss_edit_masked(steps: int = 30, cfg: float = 4.0, separate_reference: bool
     return g
 
 
+MOSS_CONTROL_LORA = "moss_image_color_depth_control.safetensors"
+
+
+def moss_depth_control(steps: int = 25, cfg: float = 3.0, end: float = 0.6) -> dict:
+    """MOSS drawing guided by a depth map (white near): the shapes and layout of a 3D design stay while the style
+    comes from the words. Follows ComfyUI's own MOSS colour-and-depth-control example (ER-SDE, 25 steps, the map
+    released at 60 % so the surfaces can follow the style). Picture 1 = the depth map; its size is the output size."""
+    return {
+        "20": _n("LoadImage", "Depth map", image="vyru_depth.png"),
+        "21": _n("GetImageSize", image=["20", 0]),
+        "1": _n("UNETLoader", unet_name=MOSS_UNET, weight_dtype="default"),
+        "2": _n("LoraLoaderModelOnly", "Depth control LoRA", model=["1", 0], lora_name=MOSS_CONTROL_LORA, strength_model=1.0),
+        "3": _n("ModelSamplingAuraFlow", model=["2", 0], shift=5.0),
+        "4": _n("TemporalScoreRescaling", model=["3", 0], tsr_k=0.95, tsr_sigma=1.0),
+        "5": _n("SkipLayerGuidanceDiTSimple", model=["4", 0], double_layers="", single_layers="24", start_percent=0.0, end_percent=1.0),
+        "6": _n("CLIPLoader", clip_name=MOSS_CLIP, type="moss_image", device="default"),
+        "7": _n("VAELoader", vae_name=MOSS_VAE),
+        "10": _n("CLIPTextEncode", "Prompt", clip=["6", 0], text=PROMPT),
+        "11": _n("CLIPTextEncode", "Negative", clip=["6", 0], text=NEGATIVE),
+        "12": _n("MOSSImageControl", positive=["10", 0], negative=["11", 0], vae=["7", 0], strength=1.0,
+                 start_percent=0.0, end_percent=end, depth_map=["20", 0]),
+        "13": _n("EmptyLatentImage", width=["21", 0], height=["21", 1], batch_size=1),
+        "14": _n("SamplerER_SDE", solver_type="ER-SDE", max_stage=3, eta=1.0, s_noise=1.05),
+        "15": _n("BasicScheduler", model=["5", 0], scheduler="simple", steps=steps, denoise=1.0),
+        "16": _n("SamplerCustom", model=["5", 0], add_noise=True, noise_seed=42, cfg=cfg, positive=["12", 0],
+                 negative=["12", 1], sampler=["14", 0], sigmas=["15", 0], latent_image=["13", 0]),
+        "17": _n("VAEDecode", samples=["16", 0], vae=["7", 0]),
+        "18": _n("SaveImage", images=["17", 0], filename_prefix="vyru_control"),
+    }
+
+
 def h3_length(seconds: float) -> int:
     """Frames for MiniMax H3: 24 a second, rounded so length % 17 == 5 (as ComfyUI's example does)."""
     n = max(5, round(float(seconds) * H3_FPS))

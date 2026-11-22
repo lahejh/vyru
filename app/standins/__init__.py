@@ -229,7 +229,9 @@ class FakeComfy(_Server):
                                          "SamplerCustomAdvanced", "VAEDecodeAudio", "CreateVideo", "SaveVideo",
                                          "EmptyLatentAudio", "SaveAudio", "LoadVideo", "GetVideoComponents",
                                          "FrameInterpolationModelLoader", "FrameInterpolate",
-                                         "ImageToMask", "VAEEncode", "SetLatentNoiseMask"]
+                                         "ImageToMask", "VAEEncode", "SetLatentNoiseMask", "ModelSamplingAuraFlow",
+                                         "TemporalScoreRescaling", "MOSSImageControl", "EmptyLatentImage", "SamplerER_SDE",
+                                         "SamplerCustom"]
         super().__init__(_ComfyHandler)
 
     def _run(self, pid: str, graph: dict):
