@@ -146,8 +146,18 @@ def build_plan(paths: Paths, report: inventory.Report, run, comfy_models: Path |
             plan.notes.append(f"Item {item.number} ({item.name}) couldn't be looked up: {e}")
             continue
         todo = [s for s in item.specs if not (s.dest.exists() and (s.size is None or s.dest.stat().st_size == s.size))]
-        if item.unzip and any((s.dest.parent / m).exists() for s in item.specs for m in item.unzip):
+        if item.unzip == ("*",):
+            todo = [s for s in todo if not downloads.unzipped(s)]
+        elif item.unzip and any((s.dest.parent / m).exists() for s in item.specs for m in item.unzip):
             todo = []
+        here = []
+        for s in list(todo):   # the same file already somewhere else on this PC: reuse it, don't download again
+            other = downloads.found_elsewhere(s, comfy_models if item.target == "comfy" else paths.root / "models")
+            if other:
+                todo.remove(s)
+                here.append(f"{s.dest.name} (already at {other})")
+        if here:
+            plan.notes.append(f"Item {item.number} ({item.name}): already on this PC: " + "; ".join(here))
         if not todo:
             plan.notes.append(f"Item {item.number} ({item.name}) is already installed.")
             continue

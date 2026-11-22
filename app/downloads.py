@@ -75,7 +75,39 @@ CATALOG = [
          files=("stable_audio_3_small_sfx.safetensors", "t5gemma_b_b_ul2.safetensors")),
 ]
 # Item 10 (text reading, PP-OCR) needs no download: its models come inside the RapidOCR package (item 3).
-# Item 18 (materials) is picked and fetched when its part is built; its exact files are shown then.
+
+# Approved 22 Nov 2026 (the 30-item build): materials, lettering fonts, two realistic models, lip sync, counting.
+MATERIALS = ("Wood097", "Wood099", "Marble012", "Travertine009", "Concrete034", "Plaster001", "Bricks105", "Tiles141",
+             "Terrazzo013", "Metal049A", "Fabric086", "Leather037", "Carpet016", "Wicker010A")
+CATALOG += [
+    Item(19, "Materials starter set (ambientCG)", "vyru", "materials/starter", "CC0",
+         files=tuple(f"https://ambientcg.com/get?file={m}_2K-JPG.zip" for m in MATERIALS), unzip=("*",)),
+    Item(20, "Lettering fonts", "vyru", "fonts", "SIL Open Font License",
+         files=("https://raw.githubusercontent.com/google/fonts/main/ofl/comicneue/ComicNeue-Bold.ttf",
+                "https://raw.githubusercontent.com/google/fonts/main/ofl/bangers/Bangers-Regular.ttf")),
+    Item(21, "Z-Image Turbo (realistic)", "comfy", "", "Apache 2.0", repo="Comfy-Org/z_image_turbo",
+         files=("split_files/diffusion_models/z_image_turbo_int8_convrot.safetensors",
+                "split_files/text_encoders/qwen_3_4b.safetensors", "split_files/vae/ae.safetensors")),
+    Item(22, "FLUX.2 klein 4B (realistic)", "comfy", "diffusion_models", "Apache 2.0",
+         repo="black-forest-labs/FLUX.2-klein-4b-fp8", files=("flux-2-klein-4b-fp8.safetensors",)),
+    Item(23, "FLUX.2 VAE", "comfy", "", "Apache 2.0", repo="Comfy-Org/flux2-dev",
+         files=("split_files/vae/flux2-vae.safetensors",)),
+    Item(24, "LTX-2.3 talking (lip sync)", "comfy", "", "LTX-2 Community licence", repo="unsloth/LTX-2.3-GGUF",
+         files=("distilled/ltx-2.3-22b-distilled-Q4_K_S.gguf",
+                "text_encoders/ltx-2.3-22b-distilled_embeddings_connectors.safetensors",
+                "vae/ltx-2.3-22b-distilled_video_vae.safetensors", "vae/ltx-2.3-22b-distilled_audio_vae.safetensors")),
+    Item(25, "LTX-2.3 text reader (Gemma 3 12B)", "comfy", "text_encoders", "Gemma terms",
+         repo="unsloth/gemma-3-12b-it-qat-GGUF", files=("gemma-3-12b-it-qat-Q4_K_M.gguf",)),
+    Item(26, "Rhubarb Lip Sync (mouth shapes)", "vyru", "tools/rhubarb", "MIT",
+         files=("https://github.com/DanielSWolf/rhubarb-lip-sync/releases/download/v1.14.0/Rhubarb-Lip-Sync-1.14.0-Windows.zip",),
+         unzip=("*",)),
+    Item(27, "Counting any kind of thing (Grounding DINO tiny)", "vyru", "models/checks/gdino", "Apache 2.0",
+         repo="onnx-community/grounding-dino-tiny-ONNX",
+         files=("onnx/model.onnx", "tokenizer.json", "config.json", "preprocessor_config.json")),
+]
+# where a repo's own folders map onto ComfyUI's (files kept in ComfyUI's folder of that name)
+COMFY_FOLDERS = {"split_files/diffusion_models": "diffusion_models", "split_files/text_encoders": "text_encoders",
+                 "split_files/vae": "vae", "distilled": "unet", "text_encoders": "text_encoders", "vae": "vae"}
 
 
 def _open(url: str, headers: dict | None = None, timeout: float = 60):
@@ -108,13 +140,14 @@ def resolve(item: Item, root: Path, comfy_models: Path | None, opener=_open) -> 
                 raise LookupError(f"{item.name}: {wanted} isn't in {item.repo} any more — the list needs a fresh look")
             sha = (entry.get("lfs") or {}).get("oid")
             sub = folder
-            if item.target == "comfy" and not item.folder:  # sound effects: keep ComfyUI's own folders
-                sub = Path(base) / entry["path"].rsplit("/", 1)[0] if "/" in entry["path"] else Path(base)
+            if item.target == "comfy" and not item.folder:  # keep ComfyUI's own folders
+                parent = entry["path"].rsplit("/", 1)[0] if "/" in entry["path"] else ""
+                sub = Path(base) / COMFY_FOLDERS.get(parent, parent) if parent else Path(base)
             url = f"https://huggingface.co/{item.repo}/resolve/main/{urllib.parse.quote(entry['path'])}"
             item.specs.append(FileSpec(url, sub / entry["path"].rsplit("/", 1)[-1], entry.get("size"), sha))
     else:
         for url in item.files:
-            name = url.rsplit("/", 1)[-1]
+            name = url.rsplit("=", 1)[-1] if "?file=" in url else url.rsplit("/", 1)[-1]
             sha = None
             if "gyan.dev" in url:  # gyan publishes a checksum file next to each build
                 try:
@@ -178,17 +211,39 @@ def sha256_of(path: Path) -> str:
     return h.hexdigest()
 
 
+def unzipped(spec: FileSpec) -> bool:
+    """A zip that is kept whole ('*') counts as installed once its own folder has files."""
+    folder = spec.dest.parent / spec.dest.stem
+    return folder.is_dir() and any(folder.iterdir())
+
+
+def found_elsewhere(spec: FileSpec, search: Path | None) -> Path | None:
+    """The same file (same name and size) already somewhere under ComfyUI's models folder (or Vyru's own)."""
+    if not search or not Path(search).is_dir():
+        return None
+    for p in Path(search).rglob(spec.dest.name):
+        if p.is_file() and (spec.size is None or p.stat().st_size == spec.size):
+            return p
+    return None
+
+
 def keep_from_zip(zip_path: Path, members: tuple, dest: Path) -> list[Path]:
-    """Take only the named files out of a downloaded zip (for example ffmpeg.exe), then delete the zip."""
+    """Take only the named files out of a downloaded zip (for example ffmpeg.exe), then delete the zip.
+    members ('*',) keeps everything, in a folder named after the zip."""
     import shutil
     import zipfile
     out = []
+    whole = members == ("*",)
+    if whole:
+        dest = dest / zip_path.stem
+        dest.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(zip_path) as z:
         for info in z.infolist():
             name = info.filename.rsplit("/", 1)[-1]
-            if info.is_dir() or (members and name not in members):
+            if info.is_dir() or (members and not whole and name not in members):
                 continue
-            target = dest / name
+            target = dest / (info.filename if whole else name)
+            target.parent.mkdir(parents=True, exist_ok=True)
             with z.open(info) as src, open(target, "wb") as f:
                 shutil.copyfileobj(src, f)
             out.append(target)

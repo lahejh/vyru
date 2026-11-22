@@ -201,5 +201,45 @@ class SetupPlanTests(unittest.TestCase):
         self.assertTrue(any("made-up network error" in line for line in log))
 
 
+class AlreadyHereTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="vyru-here-"))
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_a_file_already_in_another_models_folder_is_found(self):
+        """Before a download: the same file (name and size) anywhere in ComfyUI's models folder is reused"""
+        (self.dir / "clip").mkdir()
+        (self.dir / "clip" / "made_up_reader.safetensors").write_bytes(b"x" * 10)
+        spec = FileSpec("https://example.invalid/made_up_reader.safetensors",
+                        self.dir / "text_encoders" / "made_up_reader.safetensors", 10)
+        self.assertEqual(downloads.found_elsewhere(spec, self.dir), self.dir / "clip" / "made_up_reader.safetensors")
+        spec.size = 11   # a different size is a different file
+        self.assertIsNone(downloads.found_elsewhere(spec, self.dir))
+
+    def test_a_zip_kept_whole_goes_into_its_own_folder_and_counts_as_installed(self):
+        """Materials: everything in the zip lands in a folder named after it; then it counts as installed"""
+        z = self.dir / "MadeUp001_2K-JPG.zip"
+        with zipfile.ZipFile(z, "w") as f:
+            f.writestr("MadeUp001_2K-JPG_Color.jpg", b"c")
+            f.writestr("MadeUp001_2K-JPG_NormalGL.jpg", b"n")
+        spec = FileSpec("https://example.invalid/get?file=MadeUp001_2K-JPG.zip", z)
+        self.assertFalse(downloads.unzipped(spec))
+        got = downloads.keep_from_zip(z, ("*",), self.dir)
+        self.assertEqual(len(got), 2)
+        self.assertTrue((self.dir / "MadeUp001_2K-JPG" / "MadeUp001_2K-JPG_Color.jpg").is_file())
+        self.assertTrue(downloads.unzipped(spec))
+        self.assertFalse(z.exists())
+
+    def test_the_approved_list_of_22_nov_is_in_the_catalogue(self):
+        """Items 19-27 (materials, fonts, two realistic models, lip sync, counting) are listed with licences"""
+        got = {i.number: i for i in downloads.CATALOG}
+        for n in range(19, 28):
+            self.assertIn(n, got)
+            self.assertTrue(got[n].licence)
+        self.assertEqual(len(got[19].files), 14)
+
+
 if __name__ == "__main__":
     unittest.main()
