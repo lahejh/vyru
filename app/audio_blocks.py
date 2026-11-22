@@ -124,7 +124,7 @@ def _audio_effects(ctx, params):
     for k, what in enumerate(sounds[:20]):
         ctx.safe_point()
         got, recipe = run_comfy(ctx, sound_effect(seconds), prompt=what, negative=params.get("negative", "music, speech, voice"),
-                                poll=params.get("poll", 1.0))
+                                poll=params.get("poll"))
         sound = next((Path(f) for f in got if Path(f).suffix.lower() in media.AUDIO_EXT), None)
         if not sound:
             raise PlainError("ComfyUI finished without a sound file.", "no_audio")

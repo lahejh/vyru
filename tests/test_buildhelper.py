@@ -51,5 +51,29 @@ class BuildHelperTests(unittest.TestCase):
         self.assertTrue((self.root / "inbox" / "evil.ignored").exists())
 
 
+    def test_old_check_runs_and_logs_are_tidied(self):
+        """Each kind of check keeps only its newest run; helper logs keep five; your own files are never touched"""
+        import os
+        import time
+        from app.housekeeping import prune
+        logs = self.root / "logs"
+        logs.mkdir(exist_ok=True)
+        for k, name in enumerate(["partscheck-20261120-1000", "partscheck-20261121-1000", "partscheck-20261122-1000"]):
+            (logs / name).mkdir()
+            (logs / name / "made-up.png").write_bytes(b"x")
+            os.utime(logs / name, (time.time() - 1000 + k, time.time() - 1000 + k))
+        for k in range(8):
+            f = logs / f"helper-{k:02d}-selfcheck.txt"
+            f.write_text("made-up")
+            os.utime(f, (time.time() - 500 + k, time.time() - 500 + k))
+        (logs / "comfy-templates").mkdir()
+        (self.root / "calibration").mkdir()
+        got = prune(self.paths)
+        self.assertEqual(sorted(p.name for p in logs.glob("partscheck-*")), ["partscheck-20261122-1000"])
+        self.assertEqual(len(list(logs.glob("helper-*"))), 5)
+        self.assertTrue((logs / "comfy-templates").is_dir() and (self.root / "calibration").is_dir())
+        self.assertEqual(got["folders"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

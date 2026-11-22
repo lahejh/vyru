@@ -76,12 +76,13 @@ def _gemma_text(ctx, params):
 
 
 def run_comfy(ctx, graph: dict, *, prompt=None, negative=None, seed=None, width=None, height=None,
-              images=None, need_mb: int = 0, timeout: float = 3600, poll: float = 1.0) -> tuple[list[str], dict]:
+              images=None, need_mb: int = 0, timeout: float = 3600, poll: float | None = None) -> tuple[list[str], dict]:
     """Shared by every ComfyUI block: check nodes and models, take the card, queue, wait (games
     interrupt and the piece is redone after), save the results, delete ComfyUI's own copies."""
     from .clients.comfy import fill_workflow, read_workflow
     from .engine.jobs import InterruptForPause, JobStopped
     from .modelcheck import check_graph
+    poll = poll or getattr(ctx.app, "comfy_poll", 1.0)
     info = read_workflow(graph)
     if seed is None and info.seeds:
         seed = random.randint(1, 2**48)
@@ -159,7 +160,7 @@ def _comfy_workflow(ctx, params):
             negative = ", ".join(([negative] if negative else []) + fixes["negative"])
         return run_comfy(ctx, graph, prompt=prompt, negative=negative, seed=seed, width=w, height=h,
                          images=params.get("images"), need_mb=params.get("need_mb", 0),
-                         timeout=params.get("timeout", 3600), poll=params.get("poll", 1.0))
+                         timeout=params.get("timeout", 3600), poll=params.get("poll"))
     try:
         if _checks_wanted(params):
             files, recipe, report = draw_checked(ctx, draw, Request.from_params(params), params.get("seed"))
@@ -209,19 +210,35 @@ def _image_draw(ctx, params):
         request.characters = ch.check_characters(chars)
     if sheet:  # a sheet shows one person several times, and is itself the reference
         request.people, request.characters = None, []
+    # which model draws it (model cards): your pick, a look-test pick, or the rules; references need MOSS
+    choice = {"id": "moss", "name": "MOSS Image", "why": "Draws from the character's reference sheets."} if refs else \
+        ({"id": None, "name": workflow, "why": "The workflow you chose."} if params.get("workflow") else None)
+    if choice is None:
+        from .modelcards import choose
+        choice = choose(ctx.app, "picture", style, wanted=params.get("model"), text=subject)
+        if not choice.get("id"):
+            choice = {"id": "moss", "name": "MOSS Image", "why": "The model Vyru was built with."}
+    from .modeldraw import DRAWABLE
+    use_card = choice["id"] in DRAWABLE and choice["id"] != "moss" and not sheet
     asked = {"prompt": subject, "style": style, "people": people, "adults": adults, "shape": shape,
              "kind": params.get("kind"), "workflow": workflow, "negative": params.get("negative", ""),
-             "checks": params.get("checks"), "objects": params.get("objects"), "characters": params.get("characters")}
+             "checks": params.get("checks"), "objects": params.get("objects"), "characters": params.get("characters"),
+             **({"model": params["model"]} if params.get("model") else {})}
     count = max(1, min(int(params.get("count", 1)), 8))
     files, items, reports = [], [], []
 
     def draw(fixes, seed):
         t = text + ("" if not fixes["prompt"] else " " + " ".join(fixes["prompt"]))
         n = ", ".join([neg] + fixes["negative"])
-        got, recipe = run_comfy(ctx, graph, prompt=t, negative=n, seed=seed, width=w, height=h,
-                                images=refs or None, poll=params.get("poll", 1.0))
-        recipe.update({"prompt": t, "negative": n, "workflow": workflow, "style": style,
-                       **({"references": refs} if refs else {})})
+        if use_card:
+            from .modeldraw import draw as draw_with
+            got, recipe = draw_with(ctx, choice["id"], sentences=t, negative=n, size=(w, h), seed=seed)
+        else:
+            got, recipe = run_comfy(ctx, graph, prompt=t, negative=n, seed=seed, width=w, height=h,
+                                    images=refs or None, poll=params.get("poll"))
+        recipe.update({"prompt": recipe.get("prompt") if use_card else t, "negative": n, "workflow":
+                       choice["id"] if use_card else workflow, "style": style, "model": choice["name"],
+                       "model_why": choice["why"], **({"references": refs} if refs else {})})
         return got, recipe
     try:
         for i in range(count):
@@ -240,7 +257,7 @@ def _image_draw(ctx, params):
             ctx.progress((i + 1) / count)
     finally:
         ctx.app.check_models.release()
-    return {"files": files, "items": items, "checks": reports,
+    return {"files": files, "items": items, "checks": reports, "model": choice["name"], "why": choice["why"],
             "review": [iid for iid, r in zip(items, reports) if r and not r["ok"]]}
 
 
@@ -288,7 +305,7 @@ def _edit_images(ctx, params, workflow: str, model_key: str | None = None, model
     files, items = [], []
     for i, src in enumerate(sources):
         ctx.safe_point()
-        got, recipe = run_comfy(ctx, graph, images=[src], poll=params.get("poll", 1.0))
+        got, recipe = run_comfy(ctx, graph, images=[src], poll=params.get("poll"))
         files += got
         if params.get("keep", True):
             for f in got:

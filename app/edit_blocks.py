@@ -51,7 +51,7 @@ def _run_edit(ctx, params, src: Path, instruction: str, extra_images: list[str] 
         prompt = instruction + ("" if not fixes["prompt"] else " " + " ".join(fixes["prompt"]))
         negative_text = ", ".join([MOSS_EDIT_NEGATIVE] + list(negative or []) + fixes["negative"])
         got, recipe = run_comfy(ctx, graph, prompt=prompt, negative=negative_text, seed=seed, images=images,
-                                poll=params.get("poll", 1.0))
+                                poll=params.get("poll"))
         recipe.update({"workflow": "moss_edit_masked" if mask else "moss_edit", "instruction": instruction,
                        "source": str(src)})
         if after and got:
@@ -262,7 +262,7 @@ def _region_redraw(ctx, params, src: Path, style: str, who: str, guard, nobody: 
                 + (" No people." if nobody else "") + " " + " ".join(fixes["prompt"]) + f" {prompts.FRAME} {prompts.NO_TEXT}")
         negative = ", ".join([prompts.negative("", 0 if nobody else None)] + list(guard or []) + fixes["negative"])
         got, recipe = run_comfy(ctx, moss_depth_control(kind="color"), prompt=text, negative=negative, seed=seed,
-                                images=[str(state["map"])], poll=params.get("poll", 1.0))
+                                images=[str(state["map"])], poll=params.get("poll"))
         recipe.update({"workflow": "moss_region_redraw", "instruction": text, "source": str(src)})
         return got, recipe
     return draw

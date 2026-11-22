@@ -263,9 +263,9 @@ def contact_sheets(store, folder: Path, n: int, per_sheet: int = 8, thumb: int =
     return files
 
 
-def reader_page(store, folder: Path, n: int, strip_files: list[Path]) -> Path:
+def reader_page(out_folder: Path, n: int, strip_files: list[Path]) -> Path:
     """A page that shows the chapter's lettered parts at phone width (390 px), to read as a reader would."""
-    out = folder / "exports" / f"chapter-{n:04d}-reader.html"
+    out = Path(out_folder) / "reader.html"
     out.parent.mkdir(parents=True, exist_ok=True)
     imgs = "\n".join(f'<img src="{html.escape(Path(p).relative_to(out.parent).as_posix())}" alt="part {k + 1}">'
                      for k, p in enumerate(strip_files))

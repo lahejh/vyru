@@ -51,8 +51,6 @@ def prune(paths, say=None) -> dict:
             req = old.with_suffix(".request")
             if req.exists():
                 _remove(req, removed)
-        for p in inbox.glob("*.ignored"):
-            _remove(p, removed)
     if say and (removed["folders"] or removed["files"]):
         say(f"Tidied old check runs and logs: {removed['folders']} folders, {removed['files']} files.")
     return removed

@@ -44,7 +44,7 @@ def _character_create(ctx, params):
         ctx.app.library.use(cid, ctx.job["project_id"])
     drawn = REGISTRY["image.draw"].run(ctx, {"prompt": ch.appearance(card), "style": style, "kind": "sheet",
                                              "count": int(params.get("count", 4)), "checks": params.get("checks"),
-                                             "poll": params.get("poll", 1.0)})
+                                             "poll": params.get("poll")})
     folder = ch.character_folder(ctx.app, cid) / "options"
     options = [ch.copy_into(f, folder, f"option_{k + 1}.png") for k, f in enumerate(drawn.get("files", []))]
     ctx.app.library.set_files(cid, "option", options)
@@ -65,7 +65,7 @@ def _character_more(ctx, params):
     card = item["data"].get("card") or {}
     drawn = REGISTRY["image.draw"].run(ctx, {"prompt": ch.appearance(card), "style": item["data"].get("style", "manhwa"),
                                              "kind": "sheet", "count": int(params.get("count", 4)),
-                                             "checks": params.get("checks"), "poll": params.get("poll", 1.0)})
+                                             "checks": params.get("checks"), "poll": params.get("poll")})
     folder = ch.character_folder(ctx.app, item["id"]) / "options"
     have = list(item["files"].get("option") or [])
     new = [ch.copy_into(f, folder, f"option_{len(have) + k + 1}.png") for k, f in enumerate(drawn.get("files", []))]
@@ -103,7 +103,7 @@ def _character_finish(ctx, params):
         prompt = ch.expression_instruction(card) + ("" if not fixes["prompt"] else " " + " ".join(fixes["prompt"]))
         negative = ", ".join([MOSS_EDIT_NEGATIVE, "text, letters, labels, captions"] + fixes["negative"])
         got, recipe = run_comfy(ctx, graph, prompt=prompt, negative=negative, seed=seed, width=w, height=h,
-                                images=[sheet], poll=params.get("poll", 1.0))
+                                images=[sheet], poll=params.get("poll"))
         recipe.update({"workflow": "moss_edit", "style": style, "references": [sheet]})
         return got, recipe
     try:
@@ -249,7 +249,7 @@ def _lora_test_grid(ctx, params):
         for p in prompts:
             ctx.safe_point()
             got, _ = run_comfy(ctx, g, prompt=p, negative=params.get("negative", ""), seed=params.get("seed", 1234),
-                               width=768, height=768, poll=params.get("poll", 1.0))
+                               width=768, height=768, poll=params.get("poll"))
             cells.append(got[0])
     grid = Image.new("RGB", (256 * len(prompts), 256 * len(strengths)), "white")
     for k, f in enumerate(cells):

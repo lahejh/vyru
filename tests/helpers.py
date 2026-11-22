@@ -60,6 +60,7 @@ class AppTestCase(unittest.TestCase):
         # never the SketchUp that may be open on this PC: a port nothing listens on (tests that want SketchUp
         # start the stand-in and set its port). The self-check on PC one once built made-up parts into an open model.
         self.app.settings.set("sketchup_port", closed_port())
+        self.app.comfy_poll = 0.05   # the stand-in ComfyUI answers at once
 
     def tearDown(self):
         self.app.close()

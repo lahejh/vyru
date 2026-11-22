@@ -339,6 +339,21 @@ def route(app, method: str, path: str, query: dict, body: dict):
         return {"job": jid}
     if len(parts) == 3 and parts[0] == "library" and parts[2] in LIBRARY_ACTIONS:
         return _library_action(app, parts[1], parts[2], body)
+    if parts == ["models", "look-test"]:
+        jid = app.jobs.create("Realistic look test", [{"name": "Draw six made-up scenes", "block": "models.look_test",
+                                                       "params": {"models": body.get("models") or []}}], "heavy",
+                              start_now=bool(body.get("start_now", True)))
+        app.runner.publish_job(jid)
+        return {"job": jid}
+    if parts == ["models", "look-pick"]:
+        from .modelcards import card, chain, name_of
+        model, kind = str(body.get("model") or ""), str(body.get("kind") or "picture:realistic")
+        if not (card(model) or chain(model)):
+            raise ApiError(400, "Vyru doesn't know that model.")
+        picks = dict(app.settings.get("look_picks") or {})
+        picks[kind] = model
+        app.settings.set("look_picks", picks)
+        return {"ok": True, "model": name_of(model)}
     if parts == ["models", "download"]:
         from .models_admin import SUGGESTED
         if body.get("id") not in SUGGESTED:
@@ -535,11 +550,22 @@ def _project_get(app, pid, rest, q):
             if vs:
                 v = vs[min(p.get("chosen", 0), len(vs) - 1)]
                 panels.append({"index": k, "item": v.get("item"), "flagged": (v.get("story") or {}).get("ok") is False})
-        exports = sorted(store.path("exports").glob(f"chapter-{n:04d}-*")) if store.path("exports").is_dir() else []
+        exp_dir = Path(store.root).parent / "exports"   # the project's exports folder (beside its story folder)
+        exports = sorted(x for x in exp_dir.glob(f"chapter-{n:04d}-*") if x.is_dir()) if exp_dir.is_dir() else []
         latest = exports[-1] if exports else None
-        return {"chapter": n, "panels": panels, "planned": len(sb.get("panels") or []),
-                "slices_folder": str(latest) if latest else None,
-                "slices": len(list(latest.glob("*"))) if latest else 0}
+        parts = (latest / "parts") if latest and (latest / "parts").is_dir() else latest
+        versions = [{"index": k, "chosen": p.get("chosen", 0), "picked": bool(p.get("picked")),
+                     "versions": [{"item": v.get("item"), "seed": v.get("seed"),
+                                   "ok": (v.get("checks") or {}).get("ok", True)} for v in p.get("versions") or []]}
+                    for k, p in enumerate(sb.get("panels") or [])]
+        return {"chapter": n, "panels": panels, "planned": len(sb.get("panels") or []), "review": versions,
+                "slices_folder": str(parts) if parts else None,
+                "slices": len(list(parts.glob("*.jpg"))) if parts else 0,
+                "reader_page": str(latest / "reader.html") if latest and (latest / "reader.html").is_file() else None}
+    if len(rest) == 3 and rest[0] == "chapters" and rest[2] == "sheets":
+        from .story.engine import contact_sheets
+        files = contact_sheets(store, Path(store.root).parent, int(rest[1]))
+        return {"sheets": [str(f) for f in files]}
     if len(rest) == 2 and rest[0] == "drafts":
         name = Path(rest[1]).name
         if not store.path("drafts", name).is_file():
@@ -989,6 +1015,27 @@ def _project_post(app, pid, rest, body):
                  {"name": "Gemma's story check", "block": "check.story", "params": {"chapter": n}},
                  {"name": "Letter and slice", "block": "export.webtoon", "params": {"chapter": n}}]
         return _project_job(app, pid, f"Webtoon chapter {n}", steps, "heavy", body)
+    if len(rest) == 3 and rest[0] == "chapters" and rest[2] == "pick":
+        from .story.engine import pick
+        try:
+            pick(store, Path(store.root).parent, int(rest[1]), int(body.get("panel", -1)), int(body.get("version", -1)))
+        except (IndexError, KeyError, TypeError) as e:
+            raise ApiError(400, str(e) or "No such panel or version.")
+        return {"ok": True}
+    if rest == ["look-test"]:
+        return _project_job(app, pid, "Look test", [{"name": "Draw the six moments", "block": "comic.look_test",
+                                                     "params": {"style": body.get("style") or "",
+                                                                "models": body.get("models") or []}}], "heavy", body)
+    if rest == ["look"]:
+        from .looktest import lock_series_look
+        from .modelcards import chain, card
+        model = str(body.get("model") or "")
+        if not (card(model) or chain(model)):
+            raise ApiError(400, "Vyru doesn't know that model.")
+        folder = Path(store.root).parent
+        refs = [str(folder / r) for r in body.get("style_refs") or [] if (folder / r).is_file()
+                and app.paths.inside(folder / r)]
+        return {"look": lock_series_look(store, model, refs, float(body.get("style", 1.0)))}
     if rest == ["rewind"]:
         store.rewind(int(body.get("after", 0)))
         return {"ok": True}

@@ -209,7 +209,7 @@ def _reanchor_worse(ctx, original: Path, fixed: Path, refs: list[dict], style: s
     return not closer
 
 
-def reanchor(ctx, frame: Path, refs: list[str], style: str | None, poll: float = 1.0) -> Path:
+def reanchor(ctx, frame: Path, refs: list[str], style: str | None, poll: float | None = None) -> Path:
     """Bring a clip's last frame back to the original look before the next clip starts from it."""
     if not refs:
         return frame
@@ -243,7 +243,7 @@ def _video_extend(ctx, params):
     faces_in_anchor = bool(params.get("characters")) or bool(params.get("anchor") and
                                                             _people_in(ctx, Path(anchors[0]), style))
     if faces_in_anchor and anchors:
-        fixed = reanchor(ctx, end, anchors, style, params.get("poll", 1.0))
+        fixed = reanchor(ctx, end, anchors, style, params.get("poll"))
         after = _people_in(ctx, fixed, style)
         if before is not None and after is not None and after > before:
             ctx.app.log.write("reanchor_skipped", job=ctx.job["id"], before=before, after=after)
@@ -346,7 +346,7 @@ def _video_long(ctx, params):
             else:
                 drawn = REGISTRY["image.draw"].run(ctx, {"prompt": s["scene"], "style": params.get("style", "realistic"),
                                                          "shape": "landscape" if params.get("shape") != "vertical" else "portrait",
-                                                         "characters": params.get("characters"), "poll": params.get("poll", 1.0)})
+                                                         "characters": params.get("characters"), "poll": params.get("poll")})
                 still = drawn["files"][0]
             res = _video_animate(ctx, {**common, "image": still, "motion": s["motion"], "camera": s["camera"],
                                        "seconds": s["seconds"]})

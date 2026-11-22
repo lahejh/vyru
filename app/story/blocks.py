@@ -435,7 +435,7 @@ def webtoon_for_chapter(ctx, params) -> dict:
     saved = save_chapter(strip, out, int(params.get("height", 1280)), int(params.get("quality", 80)))
     files = saved["parts"]
     from .engine import reader_page
-    page = reader_page(store, folder, n, files)
+    page = reader_page(out, n, files)
 
     def fn(sb):
         sb["exported"] = time.time()
@@ -444,3 +444,27 @@ def webtoon_for_chapter(ctx, params) -> dict:
     ctx.app.log.write("webtoon_exported", n=n, slices=len(files), missing=missing)
     return {"files": [str(f) for f in files], "chapter": n, "missing_panels": missing, "whole": str(saved["whole"]),
             "phone": str(saved["phone"]), "reader_page": str(page)}
+
+
+@register("comic.look_test", "Look test for a series", "Comics", "heavy", "comfyui",
+          "Draws the same six moments (close-up, two people talking, action, an empty place, strong coloured light, a "
+          "comic beat) twice with each model that could draw the series, with its own characters; you compare the "
+          "sheets and lock one look for the series.", accepts=("shots",), produces=("image",))
+def _look_test(ctx, params):
+    from .. import looktest
+    store = story_for(ctx, params)
+    folder = project_folder(ctx, params)
+    style = params.get("style") or store.story().get("style") or "manhwa"
+    models = params.get("models") or looktest.candidates(ctx.app, "panel", style)
+    if not models:
+        raise PlainError("No model on this PC can draw this series yet.", "no_model")
+    out = folder / "look-test" / time.strftime("%Y%m%d-%H%M%S")
+    try:
+        results = looktest.run(ctx, out, models, looktest.series_scenes(store, style))
+    finally:
+        ctx.app.check_models.release()
+    store.update_story({"look_test": {"made": time.time(), "folder": str(out.relative_to(folder)), "style": style,
+                                      "results": [{**r, "sheet": str(Path(r["sheet"]).relative_to(folder)),
+                                                   "files": {k: [str(Path(f).relative_to(folder)) for f in v]
+                                                             for k, v in r["files"].items()}} for r in results]}})
+    return {"files": [r["sheet"] for r in results], "models": [r["name"] for r in results]}

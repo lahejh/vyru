@@ -314,3 +314,51 @@ def nova_repaint(style_refs: int = 0, denoise: float = 0.6, steps: int = 28, cfg
         image = ["24", 0]
     g["25"] = _n("SaveImage", images=image, filename_prefix="vyru_panel")
     return g
+
+
+# ------------------------------------------------------------------ realistic models (from ComfyUI's own example workflows)
+ZIMAGE_UNET = "z_image_turbo_int8_convrot.safetensors"
+QWEN3_4B = "qwen_3_4b.safetensors"
+ZIMAGE_VAE = "ae.safetensors"
+KLEIN_UNET = "flux-2-klein-4b-fp8.safetensors"
+KLEIN_VAE = "flux2-vae.safetensors"
+
+
+def zimage_txt2img(steps: int = 8, shift: float = 3.0) -> dict:
+    """Z-Image Turbo, as ComfyUI's 'Z-Image Turbo int8' example: AuraFlow shift 3, 8 steps, CFG 1,
+    res_multistep/simple, the negative zeroed out."""
+    g = {
+        "1": _n("UNETLoader", unet_name=ZIMAGE_UNET, weight_dtype="default"),
+        "2": _n("ModelSamplingAuraFlow", model=["1", 0], shift=shift),
+        "3": _n("CLIPLoader", clip_name=QWEN3_4B, type="lumina2", device="default"),
+        "4": _n("VAELoader", vae_name=ZIMAGE_VAE),
+        "5": _n("CLIPTextEncode", "Positive", clip=["3", 0], text=PROMPT),
+        "6": _n("ConditioningZeroOut", "Negative (zeroed)", conditioning=["5", 0]),
+        "7": _n("EmptySD3LatentImage", "Size", width=1024, height=1024, batch_size=1),
+        "8": _n("KSampler", model=["2", 0], positive=["5", 0], negative=["6", 0], latent_image=["7", 0], seed=41,
+                steps=steps, cfg=1.0, sampler_name="res_multistep", scheduler="simple", denoise=1.0),
+        "9": _n("VAEDecode", samples=["8", 0], vae=["4", 0]),
+        "10": _n("SaveImage", images=["9", 0], filename_prefix="vyru_zimage"),
+    }
+    return g
+
+
+def klein_txt2img(width: int = 1024, height: int = 1024, steps: int = 4) -> dict:
+    """FLUX.2 klein 4B (distilled), as ComfyUI's 'FLUX.2 klein text to image' example: 4 steps, CFG 1, euler,
+    the FLUX.2 scheduler for the picture's size, the negative zeroed out."""
+    return {
+        "1": _n("UNETLoader", unet_name=KLEIN_UNET, weight_dtype="default"),
+        "2": _n("CLIPLoader", clip_name=QWEN3_4B, type="flux2", device="default"),
+        "3": _n("VAELoader", vae_name=KLEIN_VAE),
+        "4": _n("CLIPTextEncode", "Positive", clip=["2", 0], text=PROMPT),
+        "5": _n("ConditioningZeroOut", "Negative (zeroed)", conditioning=["4", 0]),
+        "6": _n("CFGGuider", model=["1", 0], positive=["4", 0], negative=["5", 0], cfg=1.0),
+        "7": _n("KSamplerSelect", sampler_name="euler"),
+        "8": _n("Flux2Scheduler", steps=steps, width=width, height=height),
+        "9": _n("RandomNoise", noise_seed=41),
+        "10": _n("EmptyFlux2LatentImage", "Size", width=width, height=height, batch_size=1),
+        "11": _n("SamplerCustomAdvanced", noise=["9", 0], guider=["6", 0], sampler=["7", 0], sigmas=["8", 0],
+                 latent_image=["10", 0]),
+        "12": _n("VAEDecode", samples=["11", 0], vae=["3", 0]),
+        "13": _n("SaveImage", images=["12", 0], filename_prefix="vyru_klein"),
+    }

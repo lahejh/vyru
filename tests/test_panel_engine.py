@@ -217,9 +217,18 @@ class PanelEngineTests(StoryTestCase):
         self.assertEqual((picks["picks"][0]["version"], picks["picks"][0]["picked_by_you"]), (2, True))
         sheets = engine.contact_sheets(self.store, folder, 1)
         self.assertTrue(sheets and sheets[0].is_file())
-        parts = [Path(f) for f in job["steps"][-1]["result"]["files"]]
-        page = engine.reader_page(self.store, folder, 1, parts)
+        export = job["steps"][-1]["result"]
+        page = Path(export["reader_page"])
         self.assertIn("max-width:390px", page.read_text(encoding="utf-8"))
+        self.assertIn("parts/001.jpg", page.read_text(encoding="utf-8"))
+        with Image.open(export["phone"]) as im:
+            self.assertEqual(im.width, 390)
+        view = route(self.app, "GET", f"/api/projects/{self.pid}/chapters/1/webtoon", {}, {})
+        self.assertEqual(view["reader_page"], str(page))
+        self.assertEqual(len(view["review"][0]["versions"]), 2)
+        route(self.app, "POST", f"/api/projects/{self.pid}/chapters/1/pick", {}, {"panel": 1, "version": 1})
+        self.assertTrue(self.store.storyboard(1)["panels"][1]["picked"])
+        self.assertTrue(route(self.app, "GET", f"/api/projects/{self.pid}/chapters/1/sheets", {}, {})["sheets"])
         tagged = [g for g in self.comfy.prompts.values() if any(x["class_type"] == "CheckpointLoaderSimple"
                                                                  for x in g.values())]
         text = json.dumps(tagged[0])
@@ -239,6 +248,45 @@ class PanelEngineTests(StoryTestCase):
         p = self.store.storyboard(1)["panels"][0]
         self.assertEqual(len(p["versions"]), before + 1)
         self.assertGreaterEqual(p["versions"][-1]["seed"], 43)
+
+
+class LookTestTests(StoryTestCase):
+    def test_series_look_test_draws_six_moments_twice_per_model_and_locks_the_pick(self):
+        """Each model draws the six moments with seeds 41 and 42 and gets a sheet; locking makes the series' panels
+        use that model, with chosen test pictures as style references"""
+        install(self.app, "moss", "anima", "nova")
+        self.write_one()
+        job = self.run_job(route(self.app, "POST", f"/api/projects/{self.pid}/look-test", {}, {"style": "manhwa"})["job"])
+        res = job["steps"][0]["result"]
+        self.assertEqual(res["models"], ["Anima layout + Nova repaint", "Nova Anime XL", "MOSS Image"])
+        test = self.store.story()["look_test"]
+        first = test["results"][0]
+        self.assertEqual(len(first["files"]), 6)
+        self.assertTrue(all(len(v) == 2 for v in first["files"].values()))
+        refs = [first["files"]["Close-up"][0], first["files"]["Action"][1]]
+        route(self.app, "POST", f"/api/projects/{self.pid}/look", {}, {"model": "nova", "style_refs": refs})
+        look = self.store.story()["look"]
+        self.assertEqual((look["engine"], look["locked"], len(look["style_refs"])), ("nova", True, 2))
+        from app.story.engine import engine_for
+        got = engine_for(self.app, self.store.story(), "manhwa")
+        self.assertEqual((got["id"], got["why"]), ("nova", "Locked for this series in its look test."))
+
+    def test_realistic_look_test_then_your_pick_is_used_for_realistic_pictures(self):
+        """Z-Image and FLUX.2 klein (tested) draw six made-up scenes; your pick then draws realistic pictures and
+        the result says which model and why"""
+        install(self.app, "moss", "zimage", "klein4b")
+        for cid in ("zimage", "klein4b"):
+            modelcards.record_test(self.app, cid, True)
+        job = self.run_job(route(self.app, "POST", "/api/models/look-test", {}, {})["job"])
+        self.assertEqual(job["steps"][0]["result"]["models"], ["moss", "zimage", "klein4b"])
+        route(self.app, "POST", "/api/models/look-pick", {}, {"model": "zimage"})
+        jid = self.app.jobs.create("Draw", [{"name": "Draw", "block": "image.draw", "params": {
+            "prompt": "a made-up fisherman mending a net", "style": "realistic", "checks": []}}], "standard")
+        res = self.run_job(jid)["steps"][0]["result"]
+        self.assertEqual(res["model"], "Z-Image Turbo")
+        self.assertIn("look test", res["why"])
+        last = list(self.comfy.prompts.values())[-1]
+        self.assertTrue(any(n["class_type"] == "ModelSamplingAuraFlow" for n in last.values()))
 
 
 if __name__ == "__main__":

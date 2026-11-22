@@ -87,7 +87,7 @@ def _comic_strip(ctx, params):
         ctx.safe_point()
         res = REGISTRY["image.draw"].run(ctx, {"prompt": p["scene"], "style": style, "shape": "square" if n > 1 else "landscape",
                                                "characters": params.get("characters"), "checks": params.get("checks"),
-                                               "poll": params.get("poll", 1.0)})
+                                               "poll": params.get("poll")})
         f = Path(res["files"][0])
         drawn.append(caption_panel(f, p.get("words", ""), f.with_name(f"panel_{k + 1}_{f.stem}.png")))
         ctx.progress((k + 1) / (len(panels) + 1))
@@ -179,7 +179,7 @@ def _character_variant(ctx, params):
     w, h = SHAPES["landscape"]
     got, recipe = run_comfy(ctx, moss_edit(1, size_from_image=False), prompt=prompt,
                             negative=MOSS_EDIT_NEGATIVE + ", text, letters, labels", width=w, height=h, images=[sheet],
-                            poll=params.get("poll", 1.0))
+                            poll=params.get("poll"))
     folder = ch.character_folder(ctx.app, item["id"])
     kept = ch.copy_into(got[0], folder, f"{kind}_{int(time.time())}.png")
     if params.get("add_to_character", True):
@@ -200,7 +200,7 @@ def _variations(ctx, params):
     if asked and asked.get("prompt"):
         p = {k: v for k, v in asked.items() if v not in (None, "")}
         p.pop("seed", None)
-        return REGISTRY["image.draw"].run(ctx, {**p, "count": count, "poll": params.get("poll", 1.0)})
+        return REGISTRY["image.draw"].run(ctx, {**p, "count": count, "poll": params.get("poll")})
     src = media.resolve_image(ctx.app, value)
     files, items = [], []
     for k in range(count):
@@ -208,7 +208,7 @@ def _variations(ctx, params):
         got, recipe = run_comfy(ctx, moss_edit(1, size_from_image=True),
                                 prompt="Make a variation of this picture: the same subject, style and colours, with "
                                        "small natural changes in pose, expression and details.",
-                                negative=MOSS_EDIT_NEGATIVE, images=[str(src)], poll=params.get("poll", 1.0))
+                                negative=MOSS_EDIT_NEGATIVE, images=[str(src)], poll=params.get("poll"))
         files += got
         items.append(ctx.app.library.add("result", f"Variation {k + 1}: {src.stem}"[:80], recipe={**recipe, "source": str(src)},
                                          files={"image": got}, tags=["made", "variation"]))
@@ -246,3 +246,19 @@ def _models_download(ctx, params):
     except PermissionError as e:
         raise PlainError(str(e), "internet_off") from None
     return {"files": files}
+
+
+@register("models.look_test", "Realistic look test", "Image", "heavy", "comfyui",
+          "Draws the same six made-up realistic scenes twice with each realistic model on this PC; you compare the "
+          "sheets and pick the one Vyru uses for realistic pictures.", produces=("image",))
+def _models_look_test(ctx, params):
+    import time as _time
+    from . import looktest
+    models = params.get("models") or looktest.candidates(ctx.app, "picture", "realistic")
+    out = ctx.app.paths.library / "look-tests" / _time.strftime("realistic-%Y%m%d-%H%M%S")
+    results = looktest.run(ctx, out, models, looktest.realistic_scenes())
+    for r in results:
+        ctx.app.library.add("result", f"Realistic look test: {r['name']}", recipe={"look_test": "realistic", "model": r["id"]},
+                            files={"image": [r["sheet"]] + [f for v in r["files"].values() for f in v]},
+                            tags=["look-test", "realistic"])
+    return {"files": [r["sheet"] for r in results], "models": [r["id"] for r in results]}

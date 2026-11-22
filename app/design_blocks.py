@@ -274,11 +274,11 @@ def _design_styled(ctx, params):
                      f"{prompts.object_style_words(style).rstrip('.') or style}" + (f", in {scene}" if scene else ", plain soft background")
                      + ". A thing, not a character: no face, eyes or mouth." + more + " No text.")
             got, recipe = run_comfy(ctx, moss_depth_control(), prompt=words, negative=neg, seed=seed,
-                                    images=[depth], poll=params.get("poll", 1.0))
+                                    images=[depth], poll=params.get("poll"))
             recipe["workflow"] = "moss_depth_control"
         else:
             got, recipe = run_comfy(ctx, moss_edit(1, size_from_image=True), prompt=prompt + more, negative=neg,
-                                    seed=seed, images=[render], poll=params.get("poll", 1.0))
+                                    seed=seed, images=[render], poll=params.get("poll"))
         return got, recipe
     # a check that the thing didn't get a face, with redraws (words alone didn't stop a cartoon mug smiling)
     from .checks import Request
