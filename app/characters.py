@@ -104,9 +104,41 @@ def resolve_style_kit(app, ref) -> dict | None:
             "family": item["data"].get("family")}
 
 
-def reference_plan(chars: list[dict], style_kit: dict | None = None) -> tuple[list[str], str]:
+def face_closeup(app, sheet: str | Path) -> Path | None:
+    """The head and shoulders of the biggest face on a reference sheet, saved beside Vyru's cache (made once per
+    sheet). Shown to MOSS next to the sheet for realistic pictures: on the whole sheet the face is small, and an
+    older face with glasses drifted (real checks: likeness 0.37-0.40 against a mark of 0.35)."""
+    try:
+        from .checks import measures as m
+        store = app.check_models
+        if not store.has("face_detect"):
+            return None
+        sheet = Path(sheet)
+        out = app.paths.cache / "faces" / f"{sheet.stem}-{int(sheet.stat().st_mtime)}.png"
+        if out.is_file():
+            return out
+        img = m.load_rgb(sheet)
+        found = m.faces(img, store)
+        if not found:
+            return None
+        f = max(found, key=lambda f: (f["box"][2] - f["box"][0]) * (f["box"][3] - f["box"][1]))
+        x0, y0, x1, y1 = f["box"]
+        w, h = x1 - x0, y1 - y0
+        if w < 64:
+            return None   # too small to help
+        box = (max(0, int(x0 - 0.6 * w)), max(0, int(y0 - 0.6 * h)), min(img.width, int(x1 + 0.6 * w)),
+               min(img.height, int(y1 + 0.9 * h)))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        img.crop(box).save(out)
+        return out
+    except Exception:  # noqa: BLE001 - without a close-up the sheet alone is used, as before
+        return None
+
+
+def reference_plan(chars: list[dict], style_kit: dict | None = None, faces: dict | None = None) -> tuple[list[str], str]:
     """Pictures to show MOSS and the sentence that tells it what each one is. One sheet per character
-    (the first reference), then one style frame, at most three pictures."""
+    (the first reference), then one style frame, at most three pictures. faces: {name: close-up} for realistic
+    pictures, shown after the sheets when there is room."""
     images, lines = [], []
     for c in chars:
         if c.get("references") and len(images) < MAX_REFERENCES:
@@ -119,6 +151,12 @@ def reference_plan(chars: list[dict], style_kit: dict | None = None) -> tuple[li
                          f"{c['name']} must look exactly like the character in Picture {len(images)}: the same face, "
                          f"skin tone, hairstyle, hair colour, eye colour, body shape and outfit"
                          + (f", always {', '.join(fixed)}" if fixed else "") + ". Show them only once.")
+    for c in chars:
+        close = (faces or {}).get(c["name"])
+        if close and len(images) < MAX_REFERENCES - (1 if style_kit and style_kit.get("samples") else 0):
+            images.append(str(close))
+            lines.append(f"Picture {len(images)} shows {c['name']}'s face up close: keep exactly this face, its age, "
+                         "its wrinkles and any glasses or facial hair.")
     if style_kit and style_kit.get("samples") and len(images) < MAX_REFERENCES:
         images.append(style_kit["samples"][0])
         lines.append(f"Draw everything in the same art style, line work and colours as Picture {len(images)}, "

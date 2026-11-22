@@ -324,9 +324,14 @@ def face_vector(img: Image.Image, kps, store) -> np.ndarray:
     import cv2
     m = _similarity(np.asarray(kps, dtype=np.float32), ARCFACE_DST)
     crop = cv2.warpAffine(np.asarray(img), m, (112, 112), borderValue=0.0).astype(np.float32)
-    x = ((crop - 127.5) / 127.5).transpose(2, 0, 1)[None]
+    # the face and its mirror image together: a steadier likeness (glasses and side light change one half of
+    # an older face more than the other; real checks: an older face with glasses sat at 0.37-0.40 vs 0.35)
+    x = np.concatenate([crop[None], crop[None, :, ::-1]]).astype(np.float32)
+    x = ((x - 127.5) / 127.5).transpose(0, 3, 1, 2)
     sess = store.session("face_embed")
-    v = sess.run(None, {sess.get_inputs()[0].name: x})[0][0]
+    name = sess.get_inputs()[0].name
+    out = [sess.run(None, {name: x[i:i + 1]})[0][0] for i in range(2)]   # one at a time: some exports take batch 1
+    v = out[0] / (np.linalg.norm(out[0]) + 1e-9) + out[1] / (np.linalg.norm(out[1]) + 1e-9)
     return v / (np.linalg.norm(v) + 1e-9)
 
 

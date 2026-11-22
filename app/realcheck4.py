@@ -135,4 +135,37 @@ def check_series_look(c: Check) -> None:
     c.keep("series-look", res.get("files"))
 
 
-CHECKS.update({"new_models": check_new_models, "webtoon": check_webtoon, "series_look": check_series_look})
+def check_older_face(c: Check) -> None:
+    """The made-up retired lighthouse keeper (seventies, round glasses) in three new realistic scenes, drawn with
+    her face up close beside the sheet and measured with the steadier face likeness (before: 0.37-0.40)."""
+    from .realcheck3 import CHARACTERS
+    name, style, description, trait, scenes = CHARACTERS[0]
+    hits = [i for i in c.app.library.search(kind="character", tag="realcheck") if i["name"] == name]
+    cid = hits[0]["id"] if hits and c.app.library.get(hits[0]["id"])["data"].get("state") == "ready" else None
+    if not cid:
+        job, res, secs = c.job(f"Real check: new character {name}", "character.create",
+                               {"description": description, "style": style, "fixed_traits": trait, "name": name})
+        cid = res.get("character")
+        if cid:
+            c.app.library.retag(cid, add=["realcheck"])
+            c.job(f"Real check: finish {name}", "character.finish", {"character": cid, "option": 1})
+    if not cid or c.app.library.get(cid)["data"].get("state") != "ready":
+        c.record(f"{name}: a ready sheet to draw from", False)
+        return
+    scores, made = [], []
+    for k, scene in enumerate(scenes):
+        job, res, secs = c.job(f"Real check: {name} scene {k + 1}", "image.draw",
+                               {"prompt": scene, "style": style, "shape": "landscape", "characters": [cid], "people": 1})
+        checks = (res.get("checks") or [{}])[0] or {}
+        score = next((r.get("score", {}).get(name) for r in checks.get("results") or []
+                      if r.get("check") == "character_match" and isinstance(r.get("score"), dict)), None)
+        scores.append(score)
+        made += res.get("files") or []
+    got = [s for s in scores if isinstance(s, (int, float))]
+    c.record(f"{name} (older, glasses): likeness in {len(got)} of {len(scenes)} scenes over the mark",
+             len(got) == len(scenes) and min(got) >= 0.35, f"likeness {scores} (before: 0.37-0.40, mark 0.35)")
+    c.keep("older-face-scenes", made)
+
+
+CHECKS.update({"new_models": check_new_models, "webtoon": check_webtoon, "series_look": check_series_look,
+               "older_face": check_older_face})

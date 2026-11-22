@@ -202,3 +202,32 @@ class LoraLogicTests(AppTestCase):
         self.assertEqual(len(images), 3)
         self.assertIn("C must look exactly like the character in Picture 3", words)
         self.assertNotIn("art style", words)   # no room left for the style frame
+
+    def test_realistic_faces_up_close_beside_the_sheet(self):
+        """For realistic pictures a character's face up close goes after the sheets when there is room (an older
+        face with glasses drifted from the whole sheet alone); the style frame keeps its place"""
+        one = [{"name": "Oren", "references": ["/x/oren.png"], "card": {}}]
+        images, words = ch.reference_plan(one, None, {"Oren": "/x/oren-face.png"})
+        self.assertEqual(images, ["/x/oren.png", "/x/oren-face.png"])
+        self.assertIn("Picture 2 shows Oren's face up close", words)
+        images, words = ch.reference_plan(one, {"samples": ["/x/style.png"]}, {"Oren": "/x/oren-face.png"})
+        self.assertEqual(images, ["/x/oren.png", "/x/oren-face.png", "/x/style.png"])
+        two = one + [{"name": "Mae", "references": ["/x/mae.png"], "card": {}}]
+        images, _ = ch.reference_plan(two, {"samples": ["/x/style.png"]}, {"Oren": "/x/oren-face.png"})
+        self.assertEqual(images, ["/x/oren.png", "/x/mae.png", "/x/style.png"])   # no room for the close-up
+
+    def test_face_closeup_is_cut_from_the_biggest_face(self):
+        from unittest import mock
+        from app.checks import measures as m
+        sheet = self.app.paths.cache / "made_up_sheet.png"
+        sheet.parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (1000, 600), "white").save(sheet)
+        small = {"box": [100, 100, 140, 140], "kps": []}
+        big = {"box": [600, 100, 760, 300], "kps": []}
+        with mock.patch.object(self.app.check_models, "has", return_value=True), \
+                mock.patch.object(m, "faces", return_value=[small, big]):
+            out = ch.face_closeup(self.app, sheet)
+        self.assertTrue(out and out.is_file())
+        with Image.open(out) as im:
+            self.assertGreater(im.width, 160)
+            self.assertLess(im.width, 400)

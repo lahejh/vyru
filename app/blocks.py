@@ -199,9 +199,16 @@ def _image_draw(ctx, params):
     request = Request.from_params({**params, "prompt": subject})
     # characters from the library are drawn from their reference sheets (MOSS image edit), not only from words
     from . import characters as ch
+    from .checks.marks import family
     chars = [] if sheet else ch.resolve_characters(ctx.app, params.get("characters"))
     kit = ch.resolve_style_kit(ctx.app, params.get("style_kit"))
-    refs, ref_words = ch.reference_plan(chars, kit) if (chars or kit) and not params.get("workflow") else ([], "")
+    faces = {}
+    if chars and family(style) == "realistic":   # realistic people: their face up close beside the sheet
+        for c in chars:
+            close = ch.face_closeup(ctx.app, c["references"][0]) if c.get("references") else None
+            if close:
+                faces[c["name"]] = close
+    refs, ref_words = ch.reference_plan(chars, kit, faces) if (chars or kit) and not params.get("workflow") else ([], "")
     if refs:
         from .graphs import MOSS_EDIT_NEGATIVE, moss_edit
         graph, workflow = moss_edit(len(refs), size_from_image=False), "moss_reference"

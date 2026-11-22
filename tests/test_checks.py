@@ -579,3 +579,30 @@ class StyleKindTests(unittest.TestCase):
         with mock.patch.object(m, "text_vectors", side_effect=vectors):
             self.assertEqual(m.style_kind_of("a 35mm photo", FakeStore()), "realistic")
             self.assertEqual(m.style_kind_of("90s anime screencap", FakeStore()), "anime")
+
+
+class FaceLikenessTests(unittest.TestCase):
+    def test_a_face_and_its_mirror_together(self):
+        """The face vector is the face and its mirror image together (a steadier likeness)"""
+        import numpy as np
+        seen = []
+
+        class Sess:
+            def get_inputs(self):
+                return [type("I", (), {"name": "input.1"})()]
+
+            def run(self, _, feeds):
+                x = feeds["input.1"]
+                seen.append(x.shape)
+                return [np.array([[x[0, 0, 0, :5].mean(), x[0, 0, 0, -5:].mean(), 1.0]])]
+
+        class Store:
+            def session(self, name):
+                return Sess()
+        img = Image.new("RGB", (200, 200), "white")
+        img.paste((0, 0, 0), (0, 0, 60, 200))   # a dark left side
+        kps = [[70, 80], [130, 80], [100, 110], [75, 140], [125, 140]]
+        v = m.face_vector(img, kps, Store())
+        self.assertEqual(seen, [(1, 3, 112, 112), (1, 3, 112, 112)])
+        self.assertAlmostEqual(float(np.linalg.norm(v)), 1.0, places=5)
+        self.assertAlmostEqual(float(v[0]), float(v[1]), places=5)   # mirrored halves even out
