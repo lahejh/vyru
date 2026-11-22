@@ -926,8 +926,23 @@ if __name__ == "__main__":
         _peek = json.loads(_note.read_text(encoding="utf-8")) if _note.exists() else {}
     except ValueError:
         _peek = {}
-    if isinstance(_peek, dict) and _peek.get("mode") in ("games", "comfy-templates", "sketchup", "marks"):  # fine while Vyru is open
+    if isinstance(_peek, dict) and _peek.get("mode") in ("games", "comfy-templates", "sketchup", "marks", "node-install",
+                                                        "node-details"):  # fine while Vyru is open
         _note.unlink()
+        if _peek["mode"] in ("node-install", "node-details"):
+            from .clients.comfy import ComfyClient
+            from .config import Settings
+            from .nodeinstall import install as install_node, node_details
+            _paths = Paths().ensure()
+            _comfy = ComfyClient(Settings(_paths.settings_file).get("comfy_url"))
+            if _peek["mode"] == "node-install":   # only a node you approved (app/nodeinstall.py APPROVED)
+                raise SystemExit(install_node(_comfy, str(_peek.get("id") or "comfyui-gguf"),
+                                              reboot=_peek.get("reboot", True) is not False))
+            _out = _paths.logs / "comfy-node-details.json"
+            _out.write_text(json.dumps(node_details(_comfy, [str(n) for n in _peek.get("names") or []]), indent=1),
+                            encoding="utf-8")
+            print(f"Saved {_out}")
+            raise SystemExit(0)
         if _peek["mode"] == "sketchup":   # the add-on into every SketchUp, then a check (asked for by you)
             from .sketchup_check import check as sketchup_check
             raise SystemExit(sketchup_check(build_in_open=_peek.get("build_in_open") is True,

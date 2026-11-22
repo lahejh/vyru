@@ -6,6 +6,7 @@ import shutil
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -271,3 +272,42 @@ class StarterMaterialTests(unittest.TestCase):
                 app.close()
         finally:
             shutil.rmtree(root, ignore_errors=True)
+
+
+class NodeInstallTests(unittest.TestCase):
+    """Only an approved custom node is installed, through ComfyUI Manager's queue, then ComfyUI restarts"""
+
+    class Comfy:
+        def __init__(self):
+            self.calls, self.nodes = [], {"KSampler"}
+
+        def node_types(self):
+            return set(self.nodes)
+
+        def get(self, path, timeout=None):
+            self.calls.append(("GET", path))
+            if path == "/v2/manager/version":
+                raise OSError("404")
+            if path.endswith("/queue/status"):
+                self.nodes |= {"UnetLoaderGGUF", "DualCLIPLoaderGGUF"}
+                return {"is_processing": False, "done_count": 1}
+            return {}
+
+        def post(self, path, body=None, timeout=None):
+            self.calls.append(("POST", path, body.get("id")))
+            return {}
+
+    def test_installs_the_approved_node_and_restarts(self):
+        from app import nodeinstall
+        c = self.Comfy()
+        with mock.patch.object(nodeinstall.time, "sleep"):
+            code = nodeinstall.install(c, "comfyui-gguf", say=lambda *_: None)
+        self.assertEqual(code, 0)
+        self.assertIn(("POST", "/api/v2/manager/queue/install", "comfyui-gguf"), c.calls)
+        self.assertIn(("GET", "/api/v2/manager/reboot"), c.calls)
+
+    def test_nothing_else_is_installed(self):
+        from app import nodeinstall
+        c = self.Comfy()
+        self.assertEqual(nodeinstall.install(c, "some-other-node", say=lambda *_: None), 2)
+        self.assertEqual(c.calls, [])
