@@ -37,9 +37,19 @@ class _Result(unittest.TestResult):
 
     @staticmethod
     def _why(err) -> str:
+        """The first line, and the test's own explanation (the part after ' : ' that unittest adds), so a
+        failure on another PC can be understood from the log alone."""
+        import traceback
         exc = err[1]
         text = str(exc).strip().splitlines()
-        return (f"{type(exc).__name__}: {text[0]}" if text else type(exc).__name__)[:300]
+        first = (f"{type(exc).__name__}: {text[0]}" if text else type(exc).__name__)[:300]
+        own = str(exc).rsplit(" : ", 1)[1].strip()[:1500] if " : " in str(exc) else ""
+        if not isinstance(exc, AssertionError):   # a crash: where it happened
+            tb = traceback.extract_tb(err[2])
+            if tb:
+                f = tb[-1]
+                own = (own + f" [at {Path(f.filename).name}:{f.lineno} {f.name}]").strip()
+        return first + (f" — {own}" if own else "")
 
     def addSuccess(self, test):
         super().addSuccess(test)
