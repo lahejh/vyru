@@ -927,7 +927,11 @@ if __name__ == "__main__":
                                             clear_vyru_parts=_peek.get("clear_vyru_parts") is True))
         if _peek["mode"] == "marks":
             raise SystemExit(marks_recheck())
-        raise SystemExit(games_now() if _peek["mode"] == "games" else comfy_templates())
+        if _peek["mode"] == "games":
+            raise SystemExit(games_now())
+        want = _peek.get("want")
+        raise SystemExit(comfy_templates(want=tuple(str(w) for w in want)) if isinstance(want, list) and want
+                         else comfy_templates())
     _lock = lock_for(Paths().ensure())
     if not _lock.acquire():  # a check and an open Vyru must not share the queue
         print("Vyru is open. Close Vyru (its window and the black window behind it), then run this check again.")
