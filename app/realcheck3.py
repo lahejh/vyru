@@ -489,6 +489,49 @@ def check_weak_try(c: Check) -> None:
             c.keep(f"weak-extend-{variant or 'now'}", res.get("files"))
 
 
+REPEAT_LABELS = [   # extensions from the wider test, looked at by Claude: True = something repeated beside the join
+    ("partscheck-20261122-1207", "edit-source-painted-interior-0.png", "painted-interior-extend-to-the-left-0.png", "left", True),
+    ("partscheck-20261122-1420", "edit-source-painted-interior-0.png", "painted-interior-extend-to-the-left-0.png", "left", True),
+    ("partscheck-20261122-1043", "edit-source-painted-interior-0.png", "painted-interior-extend-to-the-left-0.png", "left", False),
+    ("partscheck-20261122-1835", "weak-room-0.png", "weak-extend-now-0.png", "left", False),
+    ("partscheck-20261122-1835", "weak-room-0.png", "weak-extend-words-0.png", "left", False),
+    ("partscheck-20261122-1207", "edit-source-cartoon-landscape-0.png", "cartoon-landscape-extend-wider-0.png", "wider", False),
+    ("partscheck-20261122-1420", "edit-source-cartoon-landscape-0.png", "cartoon-landscape-extend-wider-0.png", "wider", False),
+    ("partscheck-20261122-1207", "edit-source-anime-scene-0.png", "anime-scene-extend-to-the-right-0.png", "right", False)]
+
+
+def check_weak_repeats(c: Check) -> None:
+    """The repeat check measured on earlier made-up extensions (and the newest pair from the weak-spot run)."""
+    from PIL import Image
+    from .checks import measures as m
+    from .checks.run import repeated_things
+    labels = list(REPEAT_LABELS)
+    newest = sorted(c.app.paths.logs.glob("partscheck-*/weak-extend-old_words-0.png"))
+    if newest:
+        f = newest[-1].parent.name
+        labels += [(f, "weak-room-0.png", "weak-extend-now-0.png", "left", True),
+                   (f, "weak-room-0.png", "weak-extend-old_words-0.png", "left", False)]
+    store = c.app.check_models
+    rep, plain = [], []
+    for folder, src, ext, way, repeated in labels:
+        a, b = c.app.paths.logs / folder / src, c.app.paths.logs / folder / ext
+        if not (a.is_file() and b.is_file()):
+            continue
+        with Image.open(a) as o:
+            w, h = o.size
+        img = m.load_rgb(b)
+        W, H = img.size
+        l = {"left": W - w, "right": 0, "wider": (W - w) // 2}[way]
+        pairs = repeated_things(img, (l / W, 0, (l + w) / W, 1), store)
+        top = pairs[0]["likeness"] if pairs else 0.0
+        (rep if repeated else plain).append(top)
+        c.note(f"Repeats {folder[-4:]} {ext}", f"{'repeated' if repeated else 'fine'}: {pairs[:3]}")
+    store.release()
+    if rep and plain:
+        c.record("The repeat check tells repeated things from fine extensions", min(rep) > max(plain),
+                 f"repeated {min(rep):.3f}..{max(rep):.3f}; fine {min(plain):.3f}..{max(plain):.3f}")
+
+
 CHECKS.update({"characters_more": check_characters_more, "edits_more": check_edits_more, "video_more": check_video_more,
                "timeline_more": check_timeline_more, "voices_more": check_voices_more, "design_more": check_design_more,
-               "cleanup_more": check_cleanup_more, "weak_try": check_weak_try})
+               "cleanup_more": check_cleanup_more, "weak_try": check_weak_try, "weak_repeats": check_weak_repeats})

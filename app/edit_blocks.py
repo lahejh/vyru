@@ -160,7 +160,7 @@ def _extend(ctx, params):
                    + ". Keep everything from Picture 1 exactly as it is. No new place, no borders, no frames, no blur."
                    + (f" {NOBODY}" if nobody and "person" not in note.lower() else ""))
     box = (sides["left"] / full_w, sides["top"] / full_h, (sides["left"] + w) / full_w, (sides["top"] + h) / full_h)
-    checks = ("blur", "seam") + (("count",) if nobody else ())
+    checks = ("blur", "seam", "repeats") + (("count",) if nobody else ())
     def original_back(edited: Path) -> Path:
         with Image.open(edited) as e, Image.open(src) as o:   # the original keeps its exact pixels
             e = e.convert("RGB").resize((w + sides["left"] + sides["right"], h + sides["top"] + sides["bottom"]))
@@ -247,9 +247,14 @@ def _region_redraw(ctx, params, src: Path, style: str, who: str, guard, nobody: 
             work = ctx.app.paths.cache / "edits" / f"{int(time.time() * 1000)}"
             work.mkdir(parents=True, exist_ok=True)
             state["map"] = media.region_map(src, work / "regions.png")
+            # Gemma's description of what is really there (the words a picture was made from leave the background
+            # out: a figure in front of a plain rainy sky came back in a busy street)
             item = ctx.app.library.get(str(params.get("image") or params.get("picture") or ""))
             words = str((((item or {}).get("recipe") or {}).get("asked") or {}).get("prompt") or "").strip()
-            state["words"] = words or _describe(ctx, src)
+            try:
+                state["words"] = _describe(ctx, src) or words
+            except PlainError:
+                state["words"] = words
         words = (prompts.LIGHT_AND_CAMERA_WORDS.sub("", prompts.object_style_words(style)).strip(" ,") if nobody
                  else prompts.restyle_words(style)) or style
         text = (f"{state['words'].rstrip('.')}." + (f" {who}" if who and not nobody else "")

@@ -19,7 +19,8 @@ from . import measures as m
 from .marks import Marks, family
 from .models import ModelMissing
 
-CHECK_ORDER = ("blur", "stray_text", "count", "prompt_match", "character_match", "layout_kept", "seam", "object_face")
+CHECK_ORDER = ("blur", "stray_text", "count", "prompt_match", "character_match", "layout_kept", "seam", "repeats",
+               "object_face")
 LATER = ("story",)
 QUOTED = re.compile(r"[\"“”«»](.+?)[\"“”«»]")
 
@@ -339,6 +340,41 @@ def check_seam(img, req, store, mark) -> dict:
                                               f"join, {scores[bad[0]][0]:.2f} / {scores[bad[0]][1]:.1f}).", score=scores, mark=mark)
 
 
+REPEAT_KINDS = {"chair", "couch", "bed", "potted plant", "vase", "clock", "tv", "dining table", "bench", "car",
+                "bicycle", "umbrella", "teddy bear", "toilet", "sink", "refrigerator", "oven", "laptop", "suitcase", "boat"}
+
+
+def repeated_things(img, box, store, conf: float = 0.45) -> list[dict]:
+    """Things of the same kind on both sides of an extension's join that look alike (SigLIP 2 likeness of the
+    two crops): an extended room had grown a second green armchair beside the first."""
+    found = [f for f in m.objects(img, store, conf) if f["label"] in REPEAT_KINDS]
+    W, H = img.size
+    x0, y0, x1, y1 = box[0] * W, box[1] * H, box[2] * W, box[3] * H
+
+    def inside(f):
+        cx, cy = (f["box"][0] + f["box"][2]) / 2, (f["box"][1] + f["box"][3]) / 2
+        return x0 <= cx <= x1 and y0 <= cy <= y1
+    old = [f for f in found if inside(f)]
+    new = [f for f in found if not inside(f)]
+    pairs = []
+    for a in new:
+        for b in old:
+            if a["label"] == b["label"]:
+                va, vb = m.image_vector(m.crop(img, a["box"]), store), m.image_vector(m.crop(img, b["box"]), store)
+                pairs.append({"kind": a["label"], "likeness": round(float(va @ vb), 3)})
+    return sorted(pairs, key=lambda p: -p["likeness"])
+
+
+def check_repeats(img, req, store, mark) -> dict:
+    if not req.keep_box:
+        return _skip("repeats", "Not an extended picture.")
+    pairs = repeated_things(img, req.keep_box, store)
+    worst = pairs[0] if pairs else None
+    ok = not worst or worst["likeness"] < mark["max_likeness"]
+    return _result("repeats", ok, "" if ok else f"The new part repeats a {worst['kind']} from the picture (likeness "
+                                                 f"{worst['likeness']:.2f}).", score=pairs[:3], mark=mark)
+
+
 def face_on_object(img, what: str, store) -> float:
     """How much more a drawing of a thing looks like a thing with a face than a plain thing (SigLIP 2; above 0
     leans to a face). Drawn as cartoons, a mug and a lamp came back with eyes and a smile."""
@@ -362,12 +398,12 @@ def check_object_face(img, req, store, mark) -> dict:
 
 CHECKS = {"blur": check_blur, "stray_text": check_stray_text, "count": check_count,
           "prompt_match": check_prompt_match, "character_match": check_character_match, "layout_kept": check_layout_kept,
-          "seam": check_seam, "object_face": check_object_face}
+          "seam": check_seam, "repeats": check_repeats, "object_face": check_object_face}
 
 
 def check_image(path, req: Request, store, marks: Marks | None = None) -> dict:
     marks = marks or Marks()
-    edit_only = {"layout_kept": req.source, "seam": req.keep_box, "object_face": req.kind == "object"}
+    edit_only = {"layout_kept": req.source, "seam": req.keep_box, "repeats": req.keep_box, "object_face": req.kind == "object"}
     wanted = [c for c in CHECK_ORDER if (req.checks is None and edit_only.get(c, True)) or c in (req.checks or ())]
     t_all = time.perf_counter()
     img = m.load_rgb(path)
@@ -410,6 +446,8 @@ FIXES = {
     "seam": {"prompt": "The new part continues the very same place seamlessly across the edge: the same walls, floor, "
                        "ground, objects, light and colours carry straight on. No new room, no new place.",
              "negative": "seam, visible join, split picture, collage, panel border, different room, different place"},
+    "repeats": {"prompt": "The new part shows other things than Picture 1: nothing in it is a second copy of something "
+                          "already there.", "negative": "duplicate furniture, repeated objects, second copy, mirrored copy, twin"},
     "object_face": {"prompt": "It is an ordinary thing, not a character: no face, no eyes, no mouth.",
                     "negative": "face, eyes, mouth, smile, cute face, kawaii, mascot, cartoon character, anthropomorphic"},
     "layout_kept": {"prompt": "Keep exactly the same place, background, objects and composition as Picture 1.",
@@ -442,4 +480,6 @@ def badness(report: dict) -> tuple:
     """For picking the best of several failed tries: fewer failed checks first, then the better prompt match."""
     sim = next((r.get("score") for r in report["results"] if r["check"] == "prompt_match"
                 and isinstance(r.get("score"), float)), 0.0)
-    return (len(report["failed"]), -sim)
+    kept = next((r.get("score") for r in report["results"] if r["check"] == "layout_kept"
+                 and isinstance(r.get("score"), float)), 0.0)   # of restyles that all moved the scene, the closest
+    return (len(report["failed"]), -sim, -kept)

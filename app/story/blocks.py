@@ -195,7 +195,7 @@ def draw_panel(ctx, store: StoryStore, folder: Path, n: int, i: int, style: str,
     wanted = list(checks) if isinstance(checks, list) else None
     if close:   # a face or a hand close up says little to the prompt model; Gemma's story check judges it
         from ..checks import CHECK_ORDER
-        wanted = [c for c in (wanted if wanted is not None else CHECK_ORDER) if c not in ("prompt_match", "layout_kept", "seam", "object_face")]
+        wanted = [c for c in (wanted if wanted is not None else CHECK_ORDER) if c not in ("prompt_match", "layout_kept", "seam", "repeats", "object_face")]
     request = Request(subject=_panel_subject(panel, [c[0] for c in cast]), style=style, people=people,
                       checks=wanted, kind="panel")
     graph, workflow = load_workflow(ctx, "moss_txt2img"), "moss_txt2img"
