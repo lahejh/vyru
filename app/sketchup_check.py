@@ -39,6 +39,20 @@ def running_pids() -> list[int]:
     return [int(m.group(1)) for m in re.finditer(r'"SketchUp\.exe","(\d+)"', out)]
 
 
+def _empty_model(exe: str) -> Path | None:
+    """A copy of one of SketchUp's own empty templates, opened as the model so no welcome window waits."""
+    from .paths import Paths
+    templates = sorted(Path(exe).parent.glob("resources/*/Templates/*.skp"))
+    pick = next((t for t in templates if "millimet" in t.name.lower()), templates[0] if templates else None)
+    if not pick:
+        return None
+    folder = Paths().logs / "sketchup-check"
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / "made-up-check.skp"
+    target.write_bytes(pick.read_bytes())
+    return target
+
+
 def _hello(port: int, wait: float, client_factory) -> dict | None:
     from .clients.http import ServiceDown
     end = time.time() + wait
@@ -92,7 +106,7 @@ def _try_design(client, say) -> bool:
 
 
 def check(say=print, appdata: str | None = None, roots: list[str] | None = None, port: int | None = None,
-          launch=None, pids=None, client_factory=None, wait: float = 150) -> int:
+          launch=None, pids=None, client_factory=None, wait: float = 180) -> int:
     from .clients.sketchup import SketchUpClient
     from .config import Settings
     from .paths import Paths
@@ -141,13 +155,24 @@ def check(say=print, appdata: str | None = None, roots: list[str] | None = None,
     if not exe:
         say("INFO  No SketchUp program found to start; it loads the add-on the next time it starts")
         return 1 if failed else 0
-    say(f"INFO  Starting {exe} on an empty model to check the add-on (closed again afterwards)")
-    proc = (launch or (lambda e: subprocess.Popen([e])))(exe)
+    log = Path(os.environ.get("TEMP") or os.environ.get("TMP") or ".") / "vyru_sketchup_addon.log"
+    log.unlink(missing_ok=True)
+    model = _empty_model(exe)
+    say(f"INFO  Starting {exe} on {'a copy of its empty template' if model else 'an empty model'} to check the add-on "
+        "(closed again afterwards)")
+    proc = (launch or (lambda e: subprocess.Popen([e] + ([str(model)] if model else []))))(exe)
     try:
         hello = _hello(port, wait, client_factory)
         if not hello:
-            say(f"FAIL  SketchUp started but the add-on didn't answer within {int(wait)} s (a welcome or licence "
-                "window may be waiting for a click)")
+            seen = log.read_text(encoding="utf-8", errors="replace").strip() if log.exists() else ""
+            if "listening" in seen or "not listening" in seen:
+                why = f"the add-on wrote: {seen.splitlines()[-1]}"
+            elif seen:
+                why = ("SketchUp found the add-on but didn't switch it on: it is probably asking whether to allow "
+                       "the unsigned extension 'Vyru' (Extension Manager)")
+            else:
+                why = "SketchUp didn't get as far as its add-ons (a welcome, sign-in or licence window may be waiting)"
+            say(f"FAIL  SketchUp started but the add-on didn't answer within {int(wait)} s: {why}")
             return 1
         say(f"PASS  The add-on answers inside SketchUp {hello.get('sketchup')} (add-on {hello.get('addon')})")
         try:

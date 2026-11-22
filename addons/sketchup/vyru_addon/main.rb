@@ -184,15 +184,27 @@ module Vyru
       client.close
     end
 
+    # One line about loading, for Vyru's check (in the Windows temp folder; nothing else is written).
+    def self.note(text)
+      dir = ENV['TEMP'] || ENV['TMP'] || Dir.pwd
+      File.open(File.join(dir, 'vyru_sketchup_addon.log'), 'a') do |f|
+        f.puts("#{Time.now.strftime('%Y-%m-%d %H:%M:%S')} SketchUp #{Sketchup.version}: #{text}")
+      end
+    rescue StandardError
+      nil
+    end
+
     def self.start
       return if @server
       begin
         @server = TCPServer.new('127.0.0.1', PORT)
-      rescue SystemCallError
+      rescue SystemCallError => e
         @server = nil   # another SketchUp already listens for Vyru; this one stays quiet
+        note("not listening (#{e.message})")
         return
       end
       @timer = UI.start_timer(0.2, true) { serve_once }
+      note("listening on 127.0.0.1:#{PORT}")
     end
 
     def self.stop
