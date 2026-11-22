@@ -110,3 +110,46 @@ def average_colour(path: Path) -> list[float]:
     with Image.open(path) as im:
         r, g, b = im.convert("RGB").resize((1, 1), Image.BOX).getpixel((0, 0))
     return [round(r / 255, 3), round(g / 255, 3), round(b / 255, 3)]
+
+
+# ------------------------------------------------------------------ the free starter set (ambientCG, CC0)
+STARTER = {   # asset id -> (name, finish, real size of one tile in mm, a guess you can change)
+    "Wood097": ("Wood, smooth", "satin", 1000), "Wood099": ("Wood, patterned", "satin", 1000),
+    "Marble012": ("Marble", "polished", 1000), "Travertine009": ("Travertine", "honed", 1000),
+    "Concrete034": ("Concrete", "matte", 2000), "Plaster001": ("Plaster", "matte", 2000),
+    "Bricks105": ("Bricks", "matte", 1500), "Tiles141": ("Tiles", "polished", 1000),
+    "Terrazzo013": ("Terrazzo", "honed", 1000), "Metal049A": ("Metal, clean silver", "satin", 1000),
+    "Fabric086": ("Fabric", "matte", 500), "Leather037": ("Leather", "satin", 500),
+    "Carpet016": ("Carpet, beige wool", "matte", 1000), "Wicker010A": ("Wicker", "matte", 500),
+}
+ROLES = {"Color": "albedo", "NormalGL": "normal", "Roughness": "roughness", "Metalness": "metalness",
+         "AmbientOcclusion": "occlusion", "Displacement": "height"}
+
+
+def import_starter(app) -> list[str]:
+    """Adds the downloaded starter materials (C:\\Vyru\\materials\\starter) to the library once each."""
+    base = Path(app.paths.root) / "materials" / "starter"
+    if not base.is_dir():
+        return []
+    have = {i["data"].get("asset") for i in app.library.search(kind="material", tag="starter", limit=200)}
+    added = []
+    for folder in sorted(base.iterdir()):
+        asset = folder.name.split("_")[0]
+        if not folder.is_dir() or asset in have or asset not in STARTER:
+            continue
+        files = {}
+        for f in folder.rglob("*.jpg"):
+            for key, role in ROLES.items():
+                if f.stem.endswith("_" + key):
+                    files[role] = [str(f)]
+        if "albedo" not in files:
+            continue
+        name, finish, size_mm = STARTER[asset]
+        mid = app.library.add("material", name, data={"size_mm": size_mm, "size_guess": True, "finish": finish,
+                                                      "source": "ambientCG (CC0)", "asset": asset,
+                                                      "colour": average_colour(Path(files["albedo"][0]))},
+                              tags=["material", "starter", finish])
+        for role, fs in {**files, "image": files["albedo"]}.items():
+            app.library.set_files(mid, role, fs)
+        added.append(mid)
+    return added

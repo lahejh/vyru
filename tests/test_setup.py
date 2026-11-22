@@ -243,3 +243,31 @@ class AlreadyHereTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StarterMaterialTests(unittest.TestCase):
+    def test_downloaded_starter_materials_join_the_library_once(self):
+        """The starter set's folders become library materials with their maps, finish and a size you can change"""
+        from tests.helpers import AppTestCase  # noqa: F401
+        from app.core import VyruApp
+        from app.materials import import_starter
+        from tests.helpers import temp_root, FakeSmi
+        root = temp_root()
+        try:
+            folder = Path(root) / "materials" / "starter" / "Wood097_2K-JPG"
+            folder.mkdir(parents=True)
+            from PIL import Image
+            for role in ("Color", "NormalGL", "Roughness"):
+                Image.new("RGB", (8, 8), (150, 110, 70)).save(folder / f"Wood097_2K-JPG_{role}.jpg")
+            app = VyruApp(root, smi_runner=FakeSmi(), ollama_url="http://127.0.0.1:9", comfy_url="http://127.0.0.1:9")
+            try:
+                mats = app.library.search(kind="material", tag="starter")
+                self.assertEqual(len(mats), 1)
+                m = mats[0]
+                self.assertEqual((m["name"], m["data"]["finish"], m["data"]["size_guess"]), ("Wood, smooth", "satin", True))
+                self.assertTrue(m["files"]["normal"] and m["files"]["roughness"])
+                self.assertEqual(import_starter(app), [])   # once
+            finally:
+                app.close()
+        finally:
+            shutil.rmtree(root, ignore_errors=True)

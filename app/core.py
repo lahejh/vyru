@@ -66,6 +66,13 @@ class VyruApp:
         self.session_token = secrets.token_urlsafe(16)
         self.started = time.time()
         self.log.write("start", version=VERSION)
+        try:   # the free starter materials, once they are downloaded (asked for 22 Nov 2026)
+            from .materials import import_starter
+            added = import_starter(self)
+            if added:
+                self.log.write("materials_imported", count=len(added))
+        except Exception as e:   # never stops Vyru from starting
+            self.log.write("materials_import_failed", error=type(e).__name__)
 
     # ------------------------------------------------------------ helpers used by blocks
     def guide_model(self) -> str:
