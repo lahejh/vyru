@@ -14,6 +14,8 @@ class BackupTests(AppTestCase):
     def setUp(self):
         super().setUp()
         self.app.settings.set("low_space_gb", 1)   # (the test machine's own drive may be nearly full)
+        # never the PC's other drives in a test (PC one has Google Drive as G:)
+        self.app.settings.set("backup_folder", str(self.app.paths.backups / "store"))
 
     def make_files(self):
         p = self.app.paths
@@ -125,3 +127,21 @@ class BackupTests(AppTestCase):
 
 
 import unittest.mock  # noqa: E402
+
+
+class DriveChoiceTests(unittest.TestCase):
+    def test_only_real_disks_inside_the_pc(self):
+        """A cloud drive that looks like a fixed drive (Google Drive's G:) is never chosen; a real second disk is"""
+        from types import SimpleNamespace
+        settings = SimpleNamespace(get=lambda k: {"backup_folder": "", "backup_limit_gb": 1}.get(k))
+        paths = SimpleNamespace(backups="/x/backups")
+        with mock.patch.object(backup, "_fixed_drives", return_value=[]):
+            self.assertEqual(str(backup.store_folder(paths, settings)).replace("\\\\", "/"), "/x/backups/store")
+        fake = Path(tempfile.mkdtemp())
+        with mock.patch.object(backup, "_fixed_drives", return_value=[fake]):
+            self.assertEqual(backup.store_folder(paths, settings), fake / backup.STORE_NAME)
+
+
+import tempfile  # noqa: E402
+from pathlib import Path  # noqa: E402
+from unittest import mock  # noqa: E402

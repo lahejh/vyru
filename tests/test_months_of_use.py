@@ -20,6 +20,7 @@ class MonthsOfUseTests(AppTestCase):
     def test_six_months_of_use(self):
         p = self.app.paths
         self.app.settings.set("low_space_gb", 1)
+        self.app.settings.set("backup_folder", str(p.backups / "store"))   # never the PC's other drives in a test
         start = time.time() - 182 * DAY
         made = []                                   # everything "you" made, which must all still be there
         store_sizes = []

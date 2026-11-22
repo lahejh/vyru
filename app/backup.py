@@ -34,8 +34,24 @@ STORE_NAME = "Vyru backups"
 
 # ------------------------------------------------------------------ where
 
+def _local_disk(letter: str) -> bool:
+    """A real disk inside this PC: Windows names it \\Device\\HarddiskVolumeN, and it is NTFS or ReFS. Cloud
+    drives that look like fixed drives (Google Drive's G:, for one, met on PC one) are not, so nothing is ever
+    backed up to a folder that syncs to the internet."""
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    buf = ctypes.create_unicode_buffer(1024)
+    if not k32.QueryDosDeviceW(f"{letter}:", buf, 1024) or not buf.value.startswith("\\Device\\HarddiskVolume"):
+        return False
+    fs = ctypes.create_unicode_buffer(64)
+    name = ctypes.create_unicode_buffer(261)
+    if not k32.GetVolumeInformationW(f"{letter}:\\", name, 261, None, None, None, fs, 64):
+        return False
+    return fs.value.upper() in ("NTFS", "REFS")
+
+
 def _fixed_drives() -> list[Path]:
-    """Other fixed drives of this PC (Windows), largest free space first."""
+    """Other disks inside this PC (Windows), largest free space first; never USB sticks, network or cloud drives."""
     if sys.platform != "win32":
         return []
     import ctypes
@@ -45,8 +61,11 @@ def _fixed_drives() -> list[Path]:
     for i, letter in enumerate(string.ascii_uppercase):
         if mask & (1 << i) and letter not in ("A", "B", "C"):
             root = f"{letter}:\\"
-            if ctypes.windll.kernel32.GetDriveTypeW(root) == 3:   # a fixed drive (not USB sticks, not network)
-                out.append(Path(root))
+            try:
+                if ctypes.windll.kernel32.GetDriveTypeW(root) == 3 and _local_disk(letter):
+                    out.append(Path(root))
+            except OSError:
+                continue
     return sorted(out, key=lambda p: -shutil.disk_usage(p).free)
 
 
@@ -59,6 +78,7 @@ def store_folder(paths, settings) -> Path:
     for drive in _fixed_drives():
         try:
             if shutil.disk_usage(drive).free > 2 * need:
+                (drive / STORE_NAME).mkdir(exist_ok=True)   # (a drive Vyru can't write to is passed over)
                 return drive / STORE_NAME
         except OSError:
             continue
