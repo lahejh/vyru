@@ -41,6 +41,29 @@ def hires_for(panel: dict) -> float | None:
     return None
 
 
+FIGHT_WORDS = ("punch", "kick", "strike", "slash", "swing", "block", "parry", "dodge", "grab", "grapple", "clash",
+               "fight", "hit", "attack", "tackle", "throw")
+CREATURE_WORDS = ("monster", "creature", "beast", "dragon", "golem", "demon", "wolf", "serpent", "spider", "giant",
+                  "slime", "undead", "skeleton")
+
+
+def special_kind(panel: dict, cards: list[dict]) -> str | None:
+    """fight (two people trading blows), monster (a creature that isn't a person) or shapes (exact shapes from
+    a flat sketch); None for an ordinary panel."""
+    import re
+    if panel.get("shapes"):
+        return "shapes"
+    action = (panel.get("action") or "").lower()
+    if len(cards) == 2 and any(re.search(rf"\b{w}", action) for w in FIGHT_WORDS):
+        return "fight"
+    for c in cards:
+        look = (c.get("appearance") or "").lower()
+        if c.get("kind") == "creature" or (any(w in look for w in CREATURE_WORDS)
+                                           and not re.search(r"\b(man|woman|boy|girl|person)\b", look)):
+            return "monster"
+    return None
+
+
 def engine_for(app, story: dict, style: str) -> dict:
     from ..modelcards import choose
     look = story.get("look") or {}
@@ -94,6 +117,7 @@ def draw_chain(ctx, store, folder: Path, n: int, todo: list[int], style: str, ch
         pos, neg = panel_tags(panel, cards, style_tags)
         w, h = SHAPES[SHAPE_OF.get(panel.get("shape"), "square")]
         plans[i] = {"sentences": sentences, "tags": pos, "negative": neg, "size": (w, h), "cards": cards,
+                    "kind": special_kind(panel, cards), "panel": panel,
                     "style": style_weight(cards, float(look.get("style", 1.0))), "hires": hires_for(panel),
                     "request": Request(subject=_panel_subject(panel, [c[0] for c in cast]), style=style,
                                        people=len(cast) or None, kind="panel",
@@ -110,17 +134,26 @@ def draw_chain(ctx, store, folder: Path, n: int, todo: list[int], style: str, ch
 
     def repaint(i, seed, layout_file, extra_negative=()):
         p = plans[i]
+        if p["kind"]:
+            return special(i, seed, extra_negative)
         g = nova_repaint(style_refs=len(refs), style=p["style"], hires=p["hires"])
         got, recipe = run_comfy(ctx, g, prompt=p["tags"], negative=", ".join([p["negative"], *extra_negative]),
                                 seed=seed, images=[str(layout_file)] + refs)
         return _keep(ctx, got, _version_file(folder, n, i, seed)), recipe
 
-    # stage 1: every layout (Anima loads once)
+    def special(i, seed, extra_negative=()):
+        p = plans[i]
+        work = folder / "panels" / f"chapter-{n:04d}" / "work"
+        got, recipe = draw_special(ctx, p["kind"], p["panel"], p["cards"], p["size"], seed, refs, work,
+                                   style=p["style"], extra_negative=list(extra_negative), style_tags=style_tags)
+        return _keep(ctx, got, _version_file(folder, n, i, seed)), recipe
+
+    # stage 1: every layout (Anima loads once); fights, monsters and exact shapes have their own first step
     layouts = {}
     for i in todo:
         for seed in planned[i]:
             ctx.safe_point()
-            layouts[(i, seed)] = layout(i, seed)
+            layouts[(i, seed)] = layout(i, seed) if not plans[i]["kind"] else None
             ctx.progress(None)
     ctx.app.comfy.free()
     # stage 2: every repaint (Nova loads once), each checked
@@ -142,7 +175,7 @@ def draw_chain(ctx, store, folder: Path, n: int, todo: list[int], style: str, ch
                 ctx.safe_point()
                 last = made[i][-1]
                 fixes = fixes_for(last["report"], plans[i]["request"], None)
-                lay = layout(i, seed, fixes["prompt"])
+                lay = layout(i, seed, fixes["prompt"]) if not plans[i]["kind"] else None
                 file, recipe = repaint(i, seed, lay, fixes["negative"])
                 report = ctx.app.check(str(file), plans[i]["request"])
                 made[i].append(_add_version(ctx, store, folder, n, i, file, seed, recipe, report, change, lay, plans[i],
@@ -168,7 +201,8 @@ def _add_version(ctx, store, folder, n, i, file: Path, seed, recipe, report, cha
                               files={"image": [str(file)]}, tags=tags, data={"checks": summ} if summ else None)
     if ctx.job.get("project_id"):
         ctx.app.library.use(iid, ctx.job["project_id"])
-    version = {"file": str(file.relative_to(folder)), "layout": str(Path(layout_file).relative_to(folder)),
+    version = {"file": str(file.relative_to(folder)),
+               "layout": str(Path(layout_file).relative_to(folder)) if layout_file else None, "kind": plan.get("kind"),
                "seed": seed, "note": change, "checks": summ, "story": None, "item": iid, "made": time.time(),
                "model": "anima_nova", "auto": auto}
     passed = bool(summ is None or summ["ok"])
@@ -187,6 +221,100 @@ def _add_version(ctx, store, folder, n, i, file: Path, seed, recipe, report, cha
         return sb
     store.update_storyboard(n, fn)
     return {"ok": bool(summ is None or summ["ok"]), "report": report, "file": str(file)}
+
+
+# ------------------------------------------------------------------ special panels (your earlier pipeline)
+
+def _person_tags(card: dict) -> str:
+    from .tags import character_tags, count_tags
+    t, _ = character_tags(card)
+    return ", ".join([count_tags([card])] + t)
+
+
+def draw_special(ctx, kind: str, panel: dict, cards: list[dict], size, seed, refs, work: Path, style: float = 1.0,
+                 extra_negative=(), style_tags: str = ""):
+    """fight: two stick figures (ControlNet 0.9, ending at 0.8) drawn by Nova, then each side repainted on its own
+    (mask, denoise 0.9, series style 0.4) with only that person's words. monster: Nova from words alone, no series
+    style, body plan in the tags and the negative, hires 1.75x at 0.5. shapes: a flat sketch of the exact shapes,
+    Nova over it (0.5 for small things, 0.65 for weapons and places), hires 1.5x at 0.4."""
+    from ..blocks import run_comfy
+    from ..graphs import NOVA_NEGATIVE, nova_repaint
+    from . import poses
+    from .tags import panel_tags
+    work.mkdir(parents=True, exist_ok=True)
+    w, h = size
+    pos, neg = panel_tags(panel, cards, style_tags)
+    neg = ", ".join([neg, *extra_negative])
+    tag = f"{seed}-{time.time_ns()}"
+    if kind == "fight":
+        action = panel.get("action") or ""
+        first = poses.pose_for(action, "punch")
+        second = "block" if first in ("punch", "kick", "swing") else poses.pose_for(action.split(".")[-1], "stand")
+        placement = panel.get("placement") or {}
+        left_first = (placement.get(cards[0].get("name"), {}) or {}).get("position") != "right"
+        pose_img, boxes = poses.fight((w, h), first if left_first else second, second if left_first else first)
+        pose_file = work / f"pose-{tag}.png"
+        pose_img.save(pose_file)
+        got, recipe = run_comfy(ctx, nova_repaint(style_refs=len(refs), from_image=False, width=w, height=h, pose=True,
+                                                  style=style, brightness=1.0),
+                                prompt=pos, negative=neg, seed=seed, width=w, height=h, images=[str(pose_file)] + list(refs))
+        current = got[0]
+        order = cards if left_first else list(reversed(cards))
+        for card, box in zip(order, boxes):   # each side repainted with only that person's words
+            mask_file = work / f"mask-{tag}-{len(card.get('name', ''))}.png"
+            poses.mask_for((w, h), box).save(mask_file)
+            g = nova_repaint(style_refs=len(refs), denoise=0.9, style=min(style, 0.4), mask=True, pose=True,
+                             brightness=1.0 if card is not order[-1] else 1.08)
+            got, recipe = run_comfy(ctx, g, prompt=", ".join([_person_tags(card), pos.split(", ")[0]]), negative=neg,
+                                    seed=seed, images=[current, str(mask_file), str(pose_file)] + list(refs))
+            Path(current).unlink(missing_ok=True)
+            current = got[0]
+        recipe["special"] = {"kind": "fight", "poses": [first, second]}
+        return [current], recipe
+    if kind == "monster":
+        body = ", ".join(c.get("body", "") for c in cards if c.get("body"))
+        g = nova_repaint(style_refs=0, from_image=False, width=w, height=h, hires=1.75, hires_denoise=0.5)
+        got, recipe = run_comfy(ctx, g, prompt=", ".join(x for x in (pos, body, "monster, creature, full body") if x),
+                                negative=", ".join([neg, "humanoid, human face"]), seed=seed, width=w, height=h)
+        recipe["special"] = {"kind": "monster"}
+        return got, recipe
+    if kind == "shapes":
+        sketch = work / f"sketch-{tag}.png"
+        shapes_sketch((w, h), panel.get("shapes") or []).save(sketch)
+        big = any(s.get("kind") in ("weapon", "place") for s in panel.get("shapes") or [])
+        g = nova_repaint(style_refs=len(refs) if big else 0, denoise=0.65 if big else 0.5, style=0.6 if big else 0.0,
+                         hires=1.5, hires_denoise=0.4)
+        got, recipe = run_comfy(ctx, g, prompt=pos, negative=neg, seed=seed, images=[str(sketch)] + (list(refs) if big else []))
+        recipe["special"] = {"kind": "shapes"}
+        return got, recipe
+    raise ValueError(kind)
+
+
+def shapes_sketch(size, shapes: list[dict]) -> Image.Image:
+    """Flat colour shapes (boxes as shares of the panel): rect, circle, triangle, arrow or polygon points."""
+    w, h = size
+    img = Image.new("RGB", size, (200, 200, 205))
+    d = ImageDraw.Draw(img)
+    for sh in shapes:
+        x0, y0, x1, y1 = (float(v) for v in sh.get("box", (0.4, 0.4, 0.6, 0.6)))
+        box = (x0 * w, y0 * h, x1 * w, y1 * h)
+        colour = sh.get("color") or "#7a6a5a"
+        kind = sh.get("shape", "rect")
+        if kind == "circle":
+            d.ellipse(box, fill=colour)
+        elif kind == "triangle":
+            d.polygon([((box[0] + box[2]) / 2, box[1]), (box[2], box[3]), (box[0], box[3])], fill=colour)
+        elif kind == "arrow":
+            mid = (box[1] + box[3]) / 2
+            t = (box[3] - box[1]) * 0.12
+            d.rectangle((box[0], mid - t, box[2] - (box[3] - box[1]) * 0.4, mid + t), fill=colour)
+            d.polygon([(box[2] - (box[3] - box[1]) * 0.45, box[1]), (box[2], mid), (box[2] - (box[3] - box[1]) * 0.45, box[3])],
+                      fill=colour)
+        elif kind == "polygon" and sh.get("points"):
+            d.polygon([(px * w, py * h) for px, py in sh["points"]], fill=colour)
+        else:
+            d.rectangle(box, fill=colour)
+    return img
 
 
 # ------------------------------------------------------------------ picks, contact sheets, reader page

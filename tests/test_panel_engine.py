@@ -250,6 +250,70 @@ class PanelEngineTests(StoryTestCase):
         self.assertGreaterEqual(p["versions"][-1]["seed"], 43)
 
 
+class SpecialPanelTests(StoryTestCase):
+    def setUp(self):
+        super().setUp()
+        install(self.app, "moss", "anima", "nova")
+        self.write_one()
+        self.store.update_story({"lengths": {"panels": "3-4"}})
+        self.run_job(route(self.app, "POST", f"/api/projects/{self.pid}/chapters/1/webtoon", {}, {"style": "manhwa"})["job"])
+
+    def redraw(self, change):
+        def fn(sb):
+            sb["panels"][0].update(change)
+            return sb
+        self.store.update_storyboard(1, fn)
+        before = len(self.comfy.prompts)
+        self.run_job(self.app.jobs.create("Redo", [{"name": "Draw", "block": "comic.draw_panels",
+                                                    "params": {"project": self.pid, "chapter": 1, "only": [0]}}],
+                                          "heavy", project_id=self.pid))
+        return list(self.comfy.prompts.values())[before:]
+
+    def test_a_fight_is_posed_then_each_side_repainted_alone(self):
+        """Stick figures (ControlNet 0.9 to 0.8), then two masked repaints at 0.9, each with one person's words"""
+        cast = self.store.cast()
+        cast.append({"name": "Oro", "appearance": "a 30-year-old man with a shaved head, wearing a grey vest"})
+        self.store.write_json("cast.json", cast)
+        graphs = self.redraw({"characters": ["Mira", "Oro"], "action": "Mira punches Oro, who blocks.",
+                              "placement": {"Mira": {"position": "left"}, "Oro": {"position": "right"}}})
+        first = graphs[0]
+        cn = next(n for n in first.values() if n["class_type"] == "ControlNetApplyAdvanced")["inputs"]
+        self.assertEqual((cn["strength"], cn["end_percent"]), (0.9, 0.8))
+        masked = [g for g in graphs if any(n["class_type"] == "SetLatentNoiseMask" for n in g.values())]
+        self.assertEqual(len(masked), 2)
+        texts = [next(n for n in g.values() if n["_meta"]["title"] == "Positive")["inputs"]["text"] for g in masked]
+        self.assertIn("red hair", texts[0])
+        self.assertNotIn("red hair", texts[1])
+        self.assertIn("1boy", texts[1])
+        rep = next(n for n in masked[0].values() if n["_meta"]["title"] == "Repaint")["inputs"]
+        self.assertEqual(rep["denoise"], 0.9)
+        self.assertEqual(self.store.storyboard(1)["panels"][0]["versions"][-1]["kind"], "fight")
+
+    def test_a_monster_is_drawn_from_words_with_a_big_hires_and_no_series_style(self):
+        """A creature: no layout, no style adapter, hires 1.75x at 0.5, 'humanoid' in the negative"""
+        cast = self.store.cast()
+        cast.append({"name": "Grath", "appearance": "a made-up stone golem creature with four arms", "body": "four arms"})
+        self.store.write_json("cast.json", cast)
+        graphs = self.redraw({"characters": ["Grath"], "action": "Grath rises from the harbour."})
+        g = graphs[0]
+        self.assertFalse(any(n["class_type"] in ("IPAdapterAdvanced", "UNETLoader") for n in g.values()))
+        scale = next(n for n in g.values() if n["class_type"] == "ImageScaleBy")["inputs"]["scale_by"]
+        self.assertEqual(scale, 1.75)
+        neg = next(n for n in g.values() if n["_meta"]["title"] == "Negative")["inputs"]["text"]
+        self.assertIn("humanoid", neg)
+
+    def test_exact_shapes_start_from_a_flat_sketch(self):
+        """A panel with shapes: a flat sketch is drawn and Nova paints over it"""
+        from app.story.engine import shapes_sketch
+        img = shapes_sketch((400, 300), [{"shape": "arrow", "box": [0.1, 0.4, 0.9, 0.6], "color": "#aa2222"}])
+        self.assertEqual(img.getpixel((200, 150)), (170, 34, 34))
+        graphs = self.redraw({"shapes": [{"shape": "triangle", "box": [0.3, 0.2, 0.7, 0.8], "kind": "item"}],
+                              "action": "A made-up arrowhead on a table."})
+        g = graphs[0]
+        self.assertEqual(next(n for n in g.values() if n["_meta"]["title"] == "Repaint")["inputs"]["denoise"], 0.5)
+        self.assertTrue(any(n["class_type"] == "ImageScaleBy" for n in g.values()))
+
+
 class LookTestTests(StoryTestCase):
     def test_series_look_test_draws_six_moments_twice_per_model_and_locks_the_pick(self):
         """Each model draws the six moments with seeds 41 and 42 and gets a sheet; locking makes the series' panels
