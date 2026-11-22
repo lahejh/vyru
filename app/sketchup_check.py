@@ -106,7 +106,9 @@ def _try_design(client, say) -> bool:
 
 
 def check(say=print, appdata: str | None = None, roots: list[str] | None = None, port: int | None = None,
-          launch=None, pids=None, client_factory=None, wait: float = 180) -> int:
+          launch=None, pids=None, client_factory=None, wait: float = 180, build_in_open: bool = False) -> int:
+    """build_in_open: only when you've opened a new, empty model for it — the made-up design is built in the
+    open SketchUp, then undone."""
     from .clients.sketchup import SketchUpClient
     from .config import Settings
     from .paths import Paths
@@ -145,7 +147,18 @@ def check(say=print, appdata: str | None = None, roots: list[str] | None = None,
     open_now = (pids or running_pids)()
     if open_now:
         hello = _hello(port, 4, client_factory)
-        if hello:
+        if hello and build_in_open:
+            say(f"PASS  The open SketchUp answers (SketchUp {hello.get('sketchup')}, add-on {hello.get('addon')})")
+            client = client_factory(port)
+            if client.call("list_parts"):
+                say("FAIL  The open model already has parts made by Vyru, so nothing was built in it")
+                return 1
+            try:
+                failed += not _try_design(client, say)
+            except Exception as e:  # noqa: BLE001
+                failed += 1
+                say(f"FAIL  The made-up design couldn't be built: {type(e).__name__}: {str(e)[:200]}")
+        elif hello:
             say(f"PASS  The open SketchUp answers (SketchUp {hello.get('sketchup')}, add-on {hello.get('addon')}); "
                 "your open model was not touched")
         else:

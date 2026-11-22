@@ -905,7 +905,7 @@ if __name__ == "__main__":
         _note.unlink()
         if _peek["mode"] == "sketchup":   # the add-on into every SketchUp, then a check (asked for by you)
             from .sketchup_check import check as sketchup_check
-            raise SystemExit(sketchup_check())
+            raise SystemExit(sketchup_check(build_in_open=_peek.get("build_in_open") is True))
         raise SystemExit(games_now() if _peek["mode"] == "games" else comfy_templates())
     _lock = lock_for(Paths().ensure())
     if not _lock.acquire():  # a check and an open Vyru must not share the queue

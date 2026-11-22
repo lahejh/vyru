@@ -59,3 +59,11 @@ class SketchUpCheckTests(unittest.TestCase):
         self.assertEqual(started, [])
         self.assertTrue(any("not touched" in x for x in self.out))
         self.assertEqual(self.su.parts, {})
+
+    def test_building_in_the_open_sketchup_only_when_asked_and_undone(self):
+        """With your OK (a new empty model open), the made-up design is built in it and undone again"""
+        code = self.run_check(pids=lambda: [4242], launch=lambda exe: None, build_in_open=True)
+        text = "\n".join(self.out)
+        self.assertEqual(code, 0, text)
+        self.assertIn("Built a made-up design", text)
+        self.assertEqual(self.su.parts, {})
