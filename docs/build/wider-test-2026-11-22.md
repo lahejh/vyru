@@ -44,16 +44,23 @@ objects and voices only. Runs 60–66 (`logs\partscheck-20261122-1043`, `-1140`,
 12. Webtoon close-ups made a tan-skinned heroine pale with red hair — close-ups keep the skin tone from her full
     look; in the next chapter she looked the same in every panel.
 
+## Weak spots fixed afterwards (runs 75–83)
+
+| Weak spot | Fix | Checked on the card (run 83, `logs\partscheck-20261122-1943`) |
+|---|---|---|
+| Anime → realistic moved the scene | the restyle check now also measures the place around the people (SigLIP 2; 15 real restyles: kept 0.83–0.97, moved 0.72–0.81); when it moves, the picture is drawn again from Gemma's description guided by a map of its regions; the number of people is kept | the train-platform picture came out realistic on the same platform (the rainy-sky one too, in run 78) |
+| Busy room extended repeated things | new extension wording (things cut by the edge are completed, nothing appears twice) and a repeat check for furniture the original has once (real extensions: a second armchair or table 0.82–0.87, fine ones none) | left and right extensions without a second armchair |
+| Cartoon mug got a face | objects are drawn as a flat illustration (the word "cartoon" brought faces) and a face check redraws (real drawings: faces +0.009..+0.028, plain −0.078..−0.045) | three mug drawings without a face, first try |
+| One person in a busy place | busy places count the main people; background people are wanted | passes first try with passengers behind |
+
+Tried and dropped: Gemma looking for repeated things (6 right, 5 wrong on extensions Claude had looked at); extending from the blurred canvas (the band came back blank).
+
 ## Known limits
 
 - No lip-sync: a character's mouth moves while talking, but not in time with a chosen voice line. The voice and
   subtitles are laid over the clip on the timeline.
-- Restyling an anime picture as realistic can fail for some pictures (a running figure in the rain became a
-  close-up portrait every time); the layout check catches it and the picture goes to the review tray.
-- Extending a busy room sideways can repeat things at the join (a second lamp or armchair); landscapes and plain
-  backgrounds extend well.
-- A cartoon drawing of a mug can still get a cute face; draw it again or pick another style.
+- The repeat check knows furniture, not lamps: an extended room can still show a second lamp (usually a different
+  one).
 - A mug's handle is a simple post (Vyru builds from boxes, cylinders, spheres and cones).
 - Realistic likeness for an older face with glasses is close to the mark (0.37–0.40 against 0.35); the scenes
   looked like the same person.
-- Asking for one person in a busy place (a train platform) still shows background people.
