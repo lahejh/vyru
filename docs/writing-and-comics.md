@@ -10,7 +10,7 @@ Write the premise (what the story is about), your writing rules (point of view, 
 Words per chapter and panels per chapter are ranges: pick Short, Normal or Long, type your own (for example 3000-4000), or tell Gemma in a request ("write 2 chapters of 3000 to 4000 words"). A length stays until you change it.
 
 ## Writing chapters
-Write now (or Queue for tonight) writes the next chapters. For each one Gemma plans the next stretch of the story, splits the chapter into scenes and writes it scene by scene, saving after every scene, so a stop or a game loses little. Then it updates the story memory and checks that update against the chapter before it is kept. Older chapter summaries are condensed into arcs so the memory stays small. If you imported or wrote chapters yourself, Gemma carries on from where your text stops.
+Write now (or Tonight) writes the next chapters. For each one Gemma plans the next stretch of the story, splits the chapter into scenes and writes it scene by scene, saving after every scene, so a stop or a game loses little. Then it updates the story memory and checks that update against the chapter before it is kept. Older chapter summaries are condensed into arcs so the memory stays small. If you imported or wrote chapters yourself, Gemma carries on from where your text stops.
 
 ## The story memory
 For every chapter: a summary, each character's current state (power, injuries, items, where they are, goals), new characters, and open plot threads with their payoffs. It is what keeps names, levels and promises straight over hundreds of chapters. Rewind to here goes back to how the memory stood after a chapter and removes the later chapters.

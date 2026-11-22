@@ -166,7 +166,7 @@ class VyruApp:
                 "paused": sorted(self.runner.pause_reasons), "jobs": counts, "thermal": self.thermal.summary(),
                 "mode": self.settings.get("mode"), "theme": self.settings.get("theme"),
                 "overnight": [self.settings.get("overnight_start"), self.settings.get("overnight_end")],
-                "game_pause": self.settings.get("game_pause")}
+                "game_pause": self.settings.get("game_pause"), "game_resume": self.settings.get("game_resume")}
 
     # ------------------------------------------------------------ the fixed action list
     def _build_actions(self) -> ActionList:

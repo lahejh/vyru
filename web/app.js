@@ -76,9 +76,10 @@ function started(res, what = "Started") {
 function openFolder(path) { api("open-folder", { path }).then((r) => { if (r.ok === false) toast("The folder is: " + r.folder); }).catch(() => {}); }
 
 // a heavy action: start it now, or let it wait for the overnight window
-function heavyButtons(label, run, primary = false) {
-  return [h("button", { class: "btn" + (primary ? " primary" : ""), onclick: () => run(false) }, label),
-    h("button", { class: "btn ghost", title: `Waits for the overnight window (${tonightAt()})`, onclick: () => run(true) }, `Tonight (${tonightAt()})`)];
+function heavyButtons(label, run, primary = false, disabled = false) {
+  return [h("span", { class: "split", role: "group", "aria-label": label },
+    h("button", { class: "btn" + (primary ? " primary" : ""), disabled, onclick: () => run(false) }, label),
+    h("button", { class: "btn", disabled, title: `Waits for the overnight window (${tonightAt()})`, "aria-label": `${label} tonight, at ${tonightAt()}`, onclick: () => run(true) }, `Tonight ${tonightAt()}`))];
 }
 
 // a file picker that looks like the rest of the page
@@ -122,6 +123,7 @@ function show(screen) {
   });
   $("screen-title").textContent = TITLES[screen];
   $("announce").textContent = TITLES[screen];
+  document.querySelector(".projpick")?.classList.toggle("hidden", screen === "project");   // the Project screen has its own
   // each visit draws into its own box: a slow screen that finishes after you moved on fills a box that is no
   // longer on the page, instead of adding its cards to the screen you are on now
   const c = h("div", { class: "screen" });
@@ -148,6 +150,8 @@ function commandCard(where, title, placeholder, hint) {
   return h("section", { class: "card" },
     where === "home" ? h("h2", { class: "big" }, title) : h("h3", {}, title),
     h("label", { class: "cmdbox", id: `cmdbox-${where}` }, input, h("button", { class: "btn primary", onclick: go }, "Plan it")),
+    state.templateHint && where !== "home" ? h("div", { class: "row small" }, h("span", { class: "chip on" }, "Template: " + state.templateHint.name),
+      h("button", { class: "btn ghost", onclick: () => { state.templateHint = null; show(state.screen); } }, "Any template")) : null,
     where === "home" ? h("div", { class: "row", id: "chips" }, h("span", { class: "muted small" }, "Or start from:"),
       HOME_CHIPS.map(([id, label]) => { const t = state.templates.find((x) => x.id === id); return t ? h("button", { class: "chip" + (state.templateHint && state.templateHint.id === id ? " on" : ""),
         onclick: () => { state.templateHint = t; show("home"); } }, label) : null; }),
@@ -177,12 +181,13 @@ async function homeLists() {
   const cards = [];
   if (working.length) cards.push(h("section", { class: "card" }, h("h3", {}, "Working on"), h("ul", { class: "list jobs" }, working.map(jobRow))));
   const rows = [...waiting.map(jobRow),
-    ...chars.map((ch) => h("li", {}, h("span", { class: "status warn" }, "Pick"),
-      h("div", { class: "grow" }, h("div", {}, ch.name), h("div", { class: "muted small" }, `${ch.options} sheet options: pick the one you like`)),
+    ...chars.map((ch) => h("li", {}, h("span", { class: "status warn" }, "Pick a sheet"),
+      h("div", { class: "grow" }, h("div", {}, ch.name), h("div", { class: "muted small" }, `${ch.options} sheet options: pick the one you like`)), h("span", { class: "barspace" }),
       h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => openItem(ch.id) }, "Pick a sheet")))),
-    ...review.map((i) => h("li", {}, thumb(i.id, "Picture that failed its checks"),
-      h("div", { class: "grow" }, h("div", {}, i.name), h("div", { class: "warn small" }, i.why.length ? i.why.join(" · ") : "Waiting for your look"),
-        h("div", { class: "muted small" }, `Drawn ${plural(i.tries, "time", "times")}`)),
+    ...review.map((i) => h("li", {}, h("span", { class: "status warn" }, "To look at"),
+      h("div", { class: "grow row" }, thumb(i.id, "Picture that failed its checks"), h("div", { class: "grow" }, h("div", {}, i.name),
+        h("div", { class: "warn small" }, i.why.length ? i.why.join(" · ") : "Waiting for your look"),
+        h("div", { class: "muted small" }, `Drawn ${plural(i.tries, "time", "times")}`))), h("span", { class: "barspace" }),
       h("div", { class: "acts" }, h("button", { class: "btn", onclick: () => { state.autoFix = i.id; openItem(i.id); } }, "Fix a spot"),
         i.can_redo ? h("button", { class: "btn", onclick: async () => { started(await api(`review/${i.id}/redo`, {}), "Drawing it again"); homeLists(); } }, "Draw again") : null,
         h("button", { class: "btn ghost", onclick: async () => { await api(`review/${i.id}/accept`, {}); toast("Kept."); homeLists(); } }, "Keep it anyway"))))];
@@ -226,7 +231,7 @@ function renderPlan(where) {
     h("p", { class: "muted small" }, [tpl ? OUTPUT[tpl.group] || "Makes something" : "", tpl ? DURATION[tpl.weight] : "",
       `saved to the Library${proj ? ` (project: ${proj.name})` : ""}`].filter(Boolean).join(" · ") + "."),
     h("div", { class: "row" },
-      p.weight === "heavy" ? heavyButtons("Start now", (ov) => doStart(ov), true).map((b) => { b.disabled = !p.ready; return b; })
+      p.weight === "heavy" ? heavyButtons("Start now", (ov) => doStart(ov), true, !p.ready)
         : h("button", { class: "btn primary", disabled: !p.ready, onclick: () => doStart(false) }, "Start"),
       !p.ready ? h("span", { class: "muted small" }, `Answer ${n === 1 ? "the question" : `the ${n} questions`} above to start.`) : null,
       h("button", { class: "btn ghost", onclick: () => { state.plans[where] = null; box.replaceChildren(); $("cmd").focus(); } }, "Change my words")));
@@ -329,7 +334,10 @@ async function projectScreen(c) {
         ch.panels ? h("button", { class: "btn", onclick: () => webtoonView(c, P, ch.number) }, "See the webtoon") : null,
         ...heavyButtons(ch.panels ? "Make it again" : "Make the webtoon", async (ov) => {
           if (!(ch.written && ch.memory)) return toast("Finish writing this chapter first.");
-          started(await api(`${P}/chapters/${ch.number}/webtoon`, { style: style.value, start_now: !ov, overnight: ov }), "Making the webtoon"); }),
+          const go = async () => started(await api(`${P}/chapters/${ch.number}/webtoon`, { style: style.value, start_now: !ov, overnight: ov }), "Making the webtoon");
+          if (!ch.panels) return go();
+          li.querySelector(".confirm")?.remove();
+          li.append(confirmRow(`Draw all ${ch.panels} panels of chapter ${ch.number} again? The ones you have stay in the Library.`, "Draw them again", go)); }),
         h("button", { class: "btn ghost", title: "Go back to how the story stood after this chapter", onclick: () => {
           li.querySelector(".confirm")?.remove();
           li.append(confirmRow(`Remove every chapter after ${ch.number} and go back to the story notes as they were then? This can't be undone.`, "Rewind", async () => {
@@ -475,13 +483,15 @@ function jobRow(j) {
   const status = { running: ["good", "Running"], queued: ["", "Up next"], waiting: ["warn", tonight ? "Tonight" : "Needs a yes"], paused: ["warn", "Paused"],
     failed: ["bad", "Failed"], stopped: ["", "Cancelled"], done: ["good", "Done"], dismissed: ["", "Dismissed"] }[j.state] || ["", j.state];
   const meta = [];
+  const pausing = running && state.status && (state.status.paused || []).length;
+  if (pausing) meta.push("stopping at the next safe point");
   if (running) { if (j.steps_total > 1) meta.push(`step ${Math.min(j.current_step + 1, j.steps_total)} of ${j.steps_total}${j.step_name ? ": " + j.step_name : ""}`);
     if (j.started) meta.push(`running ${minutes(Date.now() / 1000 - j.started)}`); }
   if (tonight) meta.push(`starts tonight at ${tonightAt()}`);
   if (j.state === "waiting" && !tonight) meta.push("long job: it starts when you say so");
   if (j.state === "done") meta.push(`finished ${timeText(j.updated)}`);
   if (j.weight === "heavy" && !tonight && j.state !== "waiting") meta.push("long job");
-  return h("li", { "data-id": j.id, "data-sig": `${j.state}|${Math.round((j.progress || 0) * 100)}|${j.step_name}|${(j.items || []).length}|${j.error_plain || ""}` },
+  return h("li", { "data-id": j.id, "data-sig": `${pausing ? "p" : ""}${j.state}|${Math.round((j.progress || 0) * 100)}|${j.step_name}|${(j.items || []).length}|${j.error_plain || ""}` },
     h("span", { class: "status " + status[0] }, status[1]),
     h("div", { class: "grow" }, h("div", {}, j.title), meta.length ? h("div", { class: "muted small" }, meta.join(" · ")) : null,
       j.error_plain ? h("div", { class: "bad small" }, j.error_plain) : null),
@@ -499,12 +509,12 @@ const QUEUE_GROUPS = [["Running", (j) => j.state === "running"], ["Up next", (j)
 function queueScreen(c) {
   const paused = state.status && state.status.paused.length;
   c.append(h("section", { class: "card" }, h("div", { class: "row between" }, h("h3", {}, "Jobs"),
-    paused ? h("button", { class: "btn primary", onclick: async () => { await api("resume-all", {}); refreshStatus(); } }, "Resume") : null),
-    paused ? h("p", { class: "warn" }, "Paused: " + state.status.paused.map(reasonText).join(", ")) : null,
+    paused && (state.status.paused.includes("user") || state.status.paused.includes("game_closed")) ? h("button", { class: "btn primary", onclick: async () => { await api("resume-all", {}); refreshStatus(); show("queue"); } }, "Resume") : null),
+    paused ? h("p", { class: "warn" }, pauseText(state.status.paused) + ".") : null,
     h("div", { id: "queue-groups", class: "screen" })));
   updateQueue();
   api("summary").then((s) => c.append(h("section", { class: "card" }, h("h3", {}, `Overnight summary · since ${timeText(s.since)}`),
-    h("p", {}, `${s.finished} finished · ${s.failed.length} failed · ${s.waiting_for_you.length} waiting for you · ${plural(s.heat_pauses, "pause", "pauses")} because the card was hot`),
+    h("p", {}, `${s.finished} finished · ${s.failed.length} failed · ${s.waiting_for_you.length} waiting for you · ${plural(s.heat_pauses, "pause", "pauses")} because the graphics card was hot`),
     s.dust_warning ? h("p", { class: "warn" }, "The graphics card keeps reaching its temperature limit — that usually means dust or poor airflow.") : null))).catch(() => {});
 }
 
@@ -756,7 +766,7 @@ async function itemPage(c, id) {
       h("div", { class: "row" }, h("button", { class: "btn", onclick: () => act("again") }, fc.video ? "Make it again" : "Draw it again"),
         fc.video ? null : h("button", { class: "btn", onclick: () => act("variations", { count: 3 }) }, "Make 3 variations"),
         fc.image && !fc.video && !it.tags.includes("review") ? h("button", { class: "btn ghost", title: "Not right after all: it waits on Home with the pictures to look at",
-          onclick: async () => { await api(`library/${id}/reject`, {}); toast("It waits on Home now."); itemPage(c, id); } }, "Send back to look at") : null)));
+          onclick: async () => { await api(`library/${id}/reject`, {}); toast("It waits on Home with the pictures to look at."); itemPage(c, id); } }, "Not right after all") : null)));
   }
   c.replaceChildren(...parts);
   if (state.autoFix === id) { state.autoFix = null; $("fix-spot")?.click(); }
@@ -882,7 +892,7 @@ function settingsForm(meta, values, keys) {
     let input;
     if (m.choices.length) input = h("select", { name: m.key }, m.choices.map((ch) => h("option", { value: ch, selected: ch === v }, cap(ch))));
     else if (typeof v === "boolean") input = h("select", { name: m.key }, h("option", { value: "true", selected: v }, "On"), h("option", { value: "false", selected: !v }, "Off"));
-    else if (/^\d\d:\d\d$/.test(String(v))) input = h("input", { name: m.key, value: v, type: "time" });
+    else if (/^\d\d:\d\d$/.test(String(v))) input = h("input", { name: m.key, value: v, inputmode: "numeric", pattern: "[0-2][0-9]:[0-5][0-9]", placeholder: "01:00", class: "num", "aria-label": `${m.label} (24-hour time, for example 01:00)` });
     else input = h("input", { name: m.key, value: v, type: typeof v === "number" ? "number" : "text" });
     form.append(h("label", { class: "field" }, h("strong", {}, m.label), input, h("span", { class: "muted small" }, m.help)));
   });
@@ -951,13 +961,13 @@ async function systemScreen(c) {
 
 async function gamesCard(box) {
   const g = await api("games");
-  const set = async (body) => { await api("games", body); gamesCard(box); refreshStatus(); };
+  const set = async (body) => { await api("games", body); toast("Saved."); gamesCard(box); refreshStatus(); };
   const pause = h("select", { "aria-label": "Pause for games" }, [["auto", "Automatic (recommended)"], ["off", "Off: only Pause everything"]].map(([v, l]) => h("option", { value: v, selected: v === g.pause }, l)));
   pause.addEventListener("change", () => set({ pause: pause.value }));
   const resume = h("select", { "aria-label": "After a game closes" }, [["auto", "Carry on by itself"], ["ask", "Ask me first"]].map(([v, l]) => h("option", { value: v, selected: v === g.resume }, l)));
   resume.addEventListener("change", () => set({ resume: resume.value }));
   const add = h("input", { "aria-label": "Program name", placeholder: "Program name, for example mygame.exe" });
-  const mark = (name, counts) => h("button", { class: "btn ghost", onclick: () => set({ name, counts }) }, counts === true ? "Count as a game" : counts === false ? "Not a game" : "Back to Vyru's rules");
+  const mark = (name, counts) => h("button", { class: "btn ghost", onclick: () => set({ name, counts }) }, counts === true ? "Mark as a game" : counts === false ? "Mark as not a game" : "Use Vyru's own rules");
   const choices = [...g.my_games.map((n) => [n, true]), ...g.not_games.map((n) => [n, false])];
   box.replaceChildren(h("h3", {}, "Games"),
     h("p", { class: "muted small" }, "When a game starts, Vyru stops at the next safe point and frees the graphics card, so the game runs smoothly. Mark a program here if Vyru gets it wrong."),
@@ -966,13 +976,13 @@ async function gamesCard(box) {
       h("label", { class: "field" }, h("strong", {}, "After a game closes"), resume)),
     g.paused_for_game ? h("p", { class: "warn" }, "Paused now: a game is running.") : null,
     h("h4", {}, "On the graphics card now"),
-    g.programs.length ? h("ul", { class: "list" }, g.programs.map((p) => h("li", {}, h("span", { class: "status " + (p.counts ? "warn" : "") }, p.counts ? "Game" : "Not a game"),
+    g.programs.length ? h("ul", { class: "list" }, g.programs.map((p) => h("li", {}, h("span", { class: "status " + (p.counts ? "warn" : "") }, p.counts ? "Counts as a game" : "Doesn't count"),
       h("div", { class: "grow" }, h("div", {}, p.name), h("div", { class: "muted small" }, p.why + (p.memory_mb ? ` · ${gb(p.memory_mb * 1e6)}` : ""))),
-      mark(p.name, !p.counts)))) : h("p", { class: "muted small" }, "Nothing else is using the card."),
-    choices.length ? [h("h4", {}, "Your choices"), h("ul", { class: "list" }, choices.map(([n, counts]) => h("li", {}, h("span", { class: "status " + (counts ? "warn" : "") }, counts ? "Game" : "Not a game"),
+      mark(p.name, !p.counts)))) : h("p", { class: "muted small" }, "Nothing else is using the graphics card."),
+    choices.length ? [h("h4", {}, "Your choices"), h("ul", { class: "list" }, choices.map(([n, counts]) => h("li", {}, h("span", { class: "status " + (counts ? "warn" : "") }, counts ? "Counts as a game" : "Doesn't count"),
       h("div", { class: "grow" }, n), mark(n, null))))] : null,
-    h("div", { class: "row" }, add, h("button", { class: "btn", onclick: () => add.value.trim() && set({ name: add.value.trim(), counts: true }) }, "It's a game"),
-      h("button", { class: "btn ghost", onclick: () => add.value.trim() && set({ name: add.value.trim(), counts: false }) }, "It's not a game")));
+    h("div", { class: "row" }, add, h("button", { class: "btn", onclick: () => add.value.trim() ? set({ name: add.value.trim(), counts: true }) : add.focus() }, "Mark as a game"),
+      h("button", { class: "btn ghost", onclick: () => add.value.trim() ? set({ name: add.value.trim(), counts: false }) : add.focus() }, "Mark as not a game")));
 }
 
 async function modelsCard(box) {
@@ -1061,7 +1071,7 @@ function renderTimeline(box, t) {
     lane.style.width = width + "px";
     lane.addEventListener("click", (e) => { if (e.target === lane) seek(e, lane); });
     for (const cl of tr.clips) {
-      const el = h("div", { class: "clip " + tr.kind + (sel === cl.id ? " on" : ""), title: cl.name, tabindex: 0, role: "button",
+      const el = h("div", { class: "clip " + tr.kind + (sel === cl.id ? " on" : ""), "data-id": cl.id, title: cl.name, tabindex: 0, role: "button",
         "aria-label": `${cl.name}, ${TRACK_NAMES[tr.kind]}, from ${cl.start.toFixed(1)} s. Arrow keys move it, Delete removes it.` },
         h("span", { class: "grip l" }), h("span", { class: "cname" }, cl.name), h("span", { class: "grip r" }));
       el.style.left = (cl.start * pps) + "px"; el.style.width = Math.max(14, (cl.out - cl.in) * pps) + "px";
@@ -1079,9 +1089,10 @@ function renderTimeline(box, t) {
         else op("trim", { clip: cl.id, in: Math.max(0, cl.in + dx).toFixed(2) }); });
       el.addEventListener("keydown", (e) => {
         if (e.key === "Enter" || e.key === " ") { e.preventDefault(); state.clip = cl.id; renderTimeline(box, t); setTimeout(() => box.querySelector(".clip.on")?.focus(), 0); }
-        else if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); state.clip = cl.id;
+        else if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); state.clip = cl.id; state.focusClip = cl.id;
           const d = (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 1 : 0.1); op("move", { clip: cl.id, start: Math.max(0, cl.start + d).toFixed(2) }); }
-        else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); state.clip = null; op("remove", { clip: cl.id }); }
+        else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); state.clip = null;
+          const next = tr.clips[tr.clips.indexOf(cl) + 1] || tr.clips[tr.clips.indexOf(cl) - 1]; state.focusClip = next ? next.id : null; op("remove", { clip: cl.id }); }
       });
       lane.append(el);
     }
@@ -1146,6 +1157,7 @@ function renderTimeline(box, t) {
       h("div", { class: "row" }, libPick, own),
       h("div", { class: "row" }, title, h("button", { class: "btn", onclick: () => title.value.trim() && op("text", { track: "titles", text: title.value.trim(), start: playhead.value, end: (+playhead.value + 3).toFixed(1), position: "middle" }) }, "Add a title at the playhead")),
       h("div", { class: "row" }, script, h("button", { class: "btn", onclick: () => script.value.trim() && op("subtitles", { text: script.value, start: playhead.value }) }, "Subtitles from the script"))));
+  if (state.focusClip) { box.querySelector(`.clip[data-id="${state.focusClip}"]`)?.focus(); state.focusClip = null; }
 }
 
 function watchJob(jid, done) {
@@ -1171,11 +1183,13 @@ function tour(step = 0) {
   $(target)?.classList.add("tourspot");
   $(target)?.scrollIntoView({ block: "center" });
   const next = h("button", { class: "btn primary", onclick: () => tour(step + 1) }, step === TOUR.length - 1 ? "Done" : "Next");
-  const box = h("div", { id: "tourbox", class: "tourbox", "aria-label": "Tour" },
+  const box = h("div", { id: "tourbox", class: "tourbox", role: "dialog", "aria-label": "Tour" },
     h("div", { class: "tag" }, `Tour ${step + 1} of ${TOUR.length}`), h("h3", {}, title), h("p", {}, text),
     h("div", { class: "row" }, step ? h("button", { class: "btn ghost", onclick: () => tour(step - 1) }, "Back") : null, next,
       h("button", { class: "btn ghost", onclick: () => tour(TOUR.length) }, "Skip the tour")));
-  dialog(box, next);
+  box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); tour(TOUR.length); } });
+  document.body.append(box);
+  next.focus();
 }
 
 // ------------------------------------------------------------------ 3D design and the material maker
@@ -1208,7 +1222,7 @@ async function design3dScreen(c) {
         ...heavyButtons("Turntable video", (ov) => act("turntable", { seconds: 6, overnight: ov }))),
       h("div", { class: "row" }, style, h("button", { class: "btn", onclick: () => act("styled", { style: style.value }) }, "Draw it in this style")),
       h("table", { class: "parts" }, h("caption", { class: "muted small" }, "Parts, in millimetres"), h("tr", {}, h("th", {}, "Part"), h("th", {}, "Shape"), h("th", {}, "Size (mm)"), h("th", {}, "Material")),
-        spec.parts.map((p) => h("tr", {}, h("td", {}, p.name), h("td", {}, cap(p.shape)), h("td", {}, p.size_mm.map((v) => Math.round(v * 10) / 10).join(" × ")), h("td", {}, p.material))))));
+        spec.parts.map((p) => h("tr", {}, h("td", {}, cap(p.name)), h("td", {}, cap(p.shape)), h("td", {}, p.size_mm.map((v) => Math.round(v * 10) / 10).join(" × ")), h("td", {}, p.material))))));
   }
   // material maker
   const photo = filePicker("Choose a photo…", "image/*");
@@ -1251,19 +1265,24 @@ function updateGpu(g) {
   $("gpu-text").textContent = holder + temp;
   const hot = g.temp_c != null && state.status && g.temp_c >= state.status.thermal.pause_c;
   $("gpu-led").className = "led " + (hot ? "bad" : g.holder ? "warn" : "good");
-  if (g.paused) showPaused(g.paused);
+  if (g.paused) { const was = (state.status && state.status.paused || []).join(); showPaused(g.paused); if (was !== g.paused.join()) refreshJobs(); }
+}
+
+function pauseText(reasons) {
+  if (reasons.includes("game")) return state.status && state.status.game_resume === "ask" ? "Paused while your game runs — then Vyru asks you" : "Paused while your game runs — Vyru carries on when it closes";
+  if (reasons.includes("heat")) return "Paused: the graphics card is hot — Vyru carries on when it cools";
+  if (reasons.includes("game_closed")) return "Your game closed — press Resume to carry on";
+  return "Paused by you";
 }
 
 function showPaused(reasons) {
   const pill = $("paused-pill"), btn = $("pause-all");
-  if (reasons.length) {
-    pill.textContent = "Paused: " + reasons.map(reasonText).join(", ");
-    pill.classList.remove("hidden");
-    btn.textContent = "Resume"; btn.classList.add("primary"); btn.dataset.paused = "1";
-  } else {
-    pill.classList.add("hidden");
-    btn.textContent = "Pause everything"; btn.classList.remove("primary"); btn.dataset.paused = "";
-  }
+  if (state.status) state.status.paused = reasons;
+  const yours = reasons.includes("user") || reasons.includes("game_closed");   // what Resume can lift
+  if (reasons.length) { pill.textContent = pauseText(reasons); pill.classList.remove("hidden"); } else pill.classList.add("hidden");
+  if (yours) { btn.textContent = "Resume"; btn.classList.add("primary"); btn.dataset.paused = "1"; }
+  else { btn.textContent = "Pause everything"; btn.classList.remove("primary"); btn.dataset.paused = ""; }
+  if (reasons.includes("game")) $("gpu-text").textContent = "Your game has the graphics card";
 }
 
 async function refreshStatus() {
@@ -1318,7 +1337,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("mode-simple").addEventListener("click", () => api("action", { action: "set_mode", params: { value: "simple" } }).then(refreshStatus));
   $("mode-advanced").addEventListener("click", () => api("action", { action: "set_mode", params: { value: "advanced" } }).then(refreshStatus));
   $("pause-all").addEventListener("click", async () => {
-    if ($("pause-all").dataset.paused) { await api("resume-all", {}); refreshStatus(); toast("Carrying on."); }
+    if ($("pause-all").dataset.paused) { await api("resume-all", {}); await refreshStatus(); toast(state.status.paused.length ? pauseText(state.status.paused) + "." : "Carrying on."); }
     else { await api("pause-all", {}); refreshStatus(); toast("Everything is paused and the graphics card is free."); }
   });
   $("project-pick").addEventListener("change", (e) => { setProject(e.target.value); if (["project", "home"].includes(state.screen)) show(state.screen); });

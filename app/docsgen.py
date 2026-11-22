@@ -60,28 +60,50 @@ class DocsIndex:
 
     def __init__(self, docs_dir: Path):
         self.sections: list[tuple[str, str, str]] = []  # (file, heading, text)
-        for path in sorted(Path(docs_dir).rglob("*.md")):
-            self._add(path)
+        root = Path(docs_dir)
+        for path in sorted(root.rglob("*.md")):
+            self._add(path, path.relative_to(root).as_posix())
 
-    def _add(self, path: Path) -> None:
+    def _add(self, path: Path, rel: str) -> None:
         heading, buf = path.stem, []
         for line in path.read_text(encoding="utf-8").splitlines():
             if line.startswith("#"):
-                if buf:
-                    self.sections.append((path.name, heading, "\n".join(buf).strip()))
+                if buf and "\n".join(buf).strip():
+                    self.sections.append((rel, heading, "\n".join(buf).strip()))
                 heading, buf = line.lstrip("# ").strip(), []
             elif not line.startswith("<!--"):
                 buf.append(line)
-        if buf:
-            self.sections.append((path.name, heading, "\n".join(buf).strip()))
+        if buf and "\n".join(buf).strip():
+            self.sections.append((rel, heading, "\n".join(buf).strip()))
 
-    def relevant(self, question: str, k: int = 3) -> list[str]:
-        words = {w for w in re.findall(r"\w+", question.lower()) if len(w) > 2}
+    def relevant(self, question: str, k: int = 3, user_only: bool = False) -> list[str]:
+        """The sections that best match. user_only: only the pages written for you (not the generated
+        reference tables or the build notes)."""
+        words = {_stem(w) for w in re.findall(r"\w+", question.lower()) if len(w) > 2} - STOP
         scored = []
         for file, heading, text in self.sections:
-            vocab = set(re.findall(r"\w+", (heading + " " + text).lower()))
-            score = len(words & vocab) + 2 * len(words & set(re.findall(r"\w+", heading.lower())))
+            if user_only and ("/" in file or file.startswith(("generated", "build"))):
+                continue
+            vocab = {_stem(w) for w in re.findall(r"\w+", (heading + " " + text).lower())}
+            score = len(words & vocab) + 2 * len(words & {_stem(w) for w in re.findall(r"\w+", heading.lower())})
             if score:
-                scored.append((score, f"{heading}\n{text[:1200]}"))
+                scored.append((score, f"{heading}\n{_whole(text, 1500)}"))
         scored.sort(key=lambda s: -s[0])
         return [s for _, s in scored[:k]]
+
+
+STOP = {"the", "and", "how", "what", "doe", "why", "where", "are", "can", "for", "with", "thi", "that", "you", "your", "make", "vyru"}
+
+
+def _stem(w: str) -> str:
+    """'characters' and 'character' are the same word for finding help."""
+    return w[:-1] if len(w) > 3 and w.endswith("s") else w
+
+
+def _whole(text: str, limit: int) -> str:
+    """Never cut a help answer in the middle of a word: end at the last full sentence that fits."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    end = max(cut.rfind(". "), cut.rfind(".\n"))
+    return cut[:end + 1] if end > limit // 3 else cut[:cut.rfind(" ")] + " …"

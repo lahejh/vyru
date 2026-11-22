@@ -285,7 +285,7 @@ def route(app, method: str, path: str, query: dict, body: dict):
         if parts == ["history"]:
             return app.history.list(q("scope", "global"))
         if parts == ["help"]:
-            return {"sections": app.docs.relevant(q("q"), k=5)}
+            return {"sections": app.docs.relevant(q("q"), k=3, user_only=app.settings.get("mode") != "advanced")}
         if parts == ["selfcheck", "latest"]:
             logs = sorted(app.paths.logs.glob("selfcheck-*.txt"))
             return {"log": logs[-1].read_text(encoding="utf-8") if logs else None}

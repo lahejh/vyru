@@ -3,7 +3,7 @@
   "name": "Character sheet",
   "group": "Characters",
   "weight": "standard",
-  "description": "A new library character: Gemma drafts the card, four sheet options are drawn, you pick one, then Vyru adds an expression sheet. The sheet is used whenever the character is drawn.",
+  "description": "A new library character: Gemma writes a short description, four sheet options are drawn, you pick one, then Vyru adds an expression sheet. The sheet is used whenever the character is drawn.",
   "keywords": [
     "character",
     "sheet",

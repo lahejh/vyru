@@ -1,6 +1,6 @@
 # Video, sound and the timeline
 
-## Clips
+## Making a video (clips)
 Animate turns a still into a clip of a few seconds with sound (MiniMax H3). Vyru looks at frames across the clip: if a face drifts, or someone appears who isn't in the picture, the clip is made again (once by default, setting Automatic video redraws). A clip that still fails is kept with a Review tag.
 Carry on starts a new clip from the end of a video and joins the two. With people in the picture, the last frame is first brought back to the original look so faces stay the same over many clips; a scene with nobody in it is carried on as it is.
 Long videos: describe the whole video and Gemma plans the shots; new shots are drawn, the rest carry on, and everything lands on a timeline.

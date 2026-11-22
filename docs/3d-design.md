@@ -7,7 +7,7 @@ The design is built in Blender in the background (and in SketchUp too when the V
 ## Changing one part
 "Make the knob 10 mm wider", "the top 2 cm thicker": simple size changes are worked out exactly by Vyru; other changes go through Gemma. Only that part changes; the design is rebuilt and rendered with a before and after. Undo brings the last version back.
 
-## Pictures and video of a design
+## Pictures and turntables of a design
 Draw in a style makes a picture of the design in any style while keeping its exact shapes. Turntable renders a short video around it in Blender.
 
 ## Materials from a photo
