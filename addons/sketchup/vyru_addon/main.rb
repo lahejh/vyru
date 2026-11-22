@@ -186,7 +186,12 @@ module Vyru
 
     def self.start
       return if @server
-      @server = TCPServer.new('127.0.0.1', PORT)
+      begin
+        @server = TCPServer.new('127.0.0.1', PORT)
+      rescue SystemCallError
+        @server = nil   # another SketchUp already listens for Vyru; this one stays quiet
+        return
+      end
       @timer = UI.start_timer(0.2, true) { serve_once }
     end
 

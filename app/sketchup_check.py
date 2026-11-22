@@ -24,8 +24,8 @@ def programs(roots: list[str] | None = None) -> list[dict]:
     for root in [r for r in roots if r]:
         for d in Path(root, "SketchUp").glob("SketchUp 20*"):
             m = re.search(r"(20\d\d)", d.name)
-            exe = d / "SketchUp.exe"
-            if m and exe.is_file():
+            exe = next((e for e in (d / "SketchUp.exe", d / "SketchUp" / "SketchUp.exe") if e.is_file()), None)
+            if m and exe:   # newer versions keep the program one folder deeper
                 found.setdefault(int(m.group(1)), str(exe))
     return [{"year": y, "exe": e} for y, e in sorted(found.items())]
 

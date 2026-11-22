@@ -16,6 +16,8 @@ class SketchUpCheckTests(unittest.TestCase):
         progs = self.root / "Program Files"
         for year in (2016, 2021, 2023):
             d = progs / "SketchUp" / f"SketchUp {year}"
+            if year == 2023:   # newer versions keep the program one folder deeper
+                d = d / "SketchUp"
             d.mkdir(parents=True)
             (d / "SketchUp.exe").write_bytes(b"made-up")
         (self.appdata / "SketchUp" / "SketchUp 2021" / "SketchUp" / "Plugins").mkdir(parents=True)
@@ -44,7 +46,7 @@ class SketchUpCheckTests(unittest.TestCase):
         for year in (2021, 2023):
             self.assertTrue((self.appdata / "SketchUp" / f"SketchUp {year}" / "SketchUp" / "Plugins" / "vyru_addon.rb").is_file())
         self.assertFalse((self.appdata / "SketchUp" / "SketchUp 2016").exists())
-        self.assertTrue(started[0].endswith("SketchUp 2023/SketchUp.exe") or started[0].endswith("SketchUp 2023\\SketchUp.exe"))
+        self.assertIn("SketchUp 2023", started[0])
         self.assertEqual(killed, [True])
         self.assertIn("cut-off cone", text)
         self.assertEqual(self.su.parts, {})            # undone: nothing left behind
