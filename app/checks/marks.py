@@ -47,9 +47,11 @@ DEFAULTS: dict[str, dict] = {
     # layout kept (edits that must keep the place): 0–1 likeness of brightness and outlines on a small grid.
     # Good restyles and outfit swaps scored 0.57–0.95; a restyle that moved the scene to a new place 0.40.
     "layout_kept": {"realistic": {"min_kept": 0.48}, "drawn": {"min_kept": 0.48}},
-    # seam (extended pictures): how well the brightness along each new edge lines up with the original's
-    # (-1–1). Extensions that carried the scene on scored 0.92–0.98; ones that drew a new place 0.65.
-    "seam": {"realistic": {"min_join": 0.8}, "drawn": {"min_join": 0.8}},
+    # seam (extended pictures): fails where the new part neither carries the scene on (brightness along the edge,
+    # -1–1) nor joins without a visible line (how much sharper the change is at the edge than around it). New
+    # places drawn beside the original: 0.65–0.67 with lines of 5.4–7.5; good extensions 0.86–0.98, or 0.24
+    # with no line (2.9).
+    "seam": {"realistic": {"min_join": 0.8, "max_line": 3.5}, "drawn": {"min_join": 0.8, "max_line": 3.5}},
 }
 
 

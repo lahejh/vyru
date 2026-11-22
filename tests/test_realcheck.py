@@ -281,3 +281,22 @@ class WiderChecksRehearsal(AppTestCase):
         code, out = self.run_parts(("voices_more", "design_more", "cleanup_more"))
         fails = [x for x in out if x.startswith("FAIL")]
         self.assertEqual(fails, [], " | ".join(x for x in out if x.startswith(("FAIL", "INFO")))[:2500])
+
+
+class EarlierScenesTests(AppTestCase):
+    def test_edits_can_reuse_scenes_of_the_made_up_characters(self):
+        """Run on their own, the wider edit checks use scenes drawn earlier with the made-up characters"""
+        from app.realcheck2 import Check
+        from app.realcheck3 import _earlier_scenes
+        from tests.test_characters import png
+        pic = self.root / "made_up_scene.png"
+        pic.write_bytes(png(64, 48))
+        real = self.app.library.add("character", "Made-up Odile", data={"style": "realistic"}, tags=["realcheck"])
+        anime = self.app.library.add("character", "Made-up Kenji", data={"style": "anime"}, tags=["realcheck"])
+        a = self.app.library.add("result", "scene", files={"image": [str(pic)]}, recipe={"asked": {"prompt": "x", "characters": [anime]}})
+        r = self.app.library.add("result", "scene", files={"image": [str(pic)]}, recipe={"asked": {"prompt": "x", "characters": [real]}})
+        self.app.library.add("result", "clip", files={"image": [str(pic)], "video": [str(pic)]},
+                             recipe={"asked": {"prompt": "x", "characters": [real]}})
+        c = Check.__new__(Check)
+        c.app = self.app
+        self.assertEqual(_earlier_scenes(c), [r, a])

@@ -104,8 +104,22 @@ def check_characters_more(c: Check) -> None:
 
 # ------------------------------------------------------------------ edits on different kinds of pictures
 
+def _earlier_scenes(c: Check) -> list[str]:
+    """Scenes drawn with the made-up real-check characters in an earlier run (realistic first, then anime), so
+    the edits can be checked again without drawing the characters again."""
+    chars = {i["id"]: i["data"].get("style") for i in c.app.library.search(kind="character", tag="realcheck", limit=50)}
+    found = {}
+    for item in c.app.library.search(kind="result", limit=400):
+        asked = (item.get("recipe") or {}).get("asked") or {}
+        cid = next((x for x in asked.get("characters") or [] if x in chars), None)
+        if (cid and chars[cid] in ("realistic", "anime") and chars[cid] not in found and item["files"].get("image")
+                and not item["files"].get("video") and asked.get("prompt")):
+            found[chars[cid]] = item["id"]
+    return [found[k] for k in ("realistic", "anime") if k in found]
+
+
 def check_edits_more(c: Check) -> None:
-    pictures = [i for i in c.made.get("character_scenes") or [] if i][:2]
+    pictures = [i for i in c.made.get("character_scenes") or [] if i][:2] or _earlier_scenes(c)
     _, land = _draw(c, "landscape to edit", "a made-up mountain lake with a wooden jetty at dawn, no people", "cartoon", people=0)
     _, room = _draw(c, "room to edit", "a made-up cosy reading room with a green armchair, a lamp and a bookshelf, no people", "painted", people=0)
     plan = []

@@ -276,18 +276,22 @@ def check_layout_kept(img, req, store, mark) -> dict:
 
 
 def join_scores(img, box) -> dict:
-    """How well an extended picture carries on across each edge of the original (1 = seamless). The brightness
-    along a band just inside the original is compared with a band just outside it. Real extends (22 Nov 2026):
-    continuing scenes 0.92–0.98; a cafe drawn beside a train carriage and a street beside a reading room 0.65."""
-    from PIL import Image
+    """How an extended picture meets the original along each new edge: {side: [carry_on, line]}.
+    carry_on: the brightness along a band just inside the original against a band just outside (1 = the scene
+    carries on); line: how much sharper the change is right at the edge than in the lines around it (1 = no
+    visible line). Real extends (22 Nov 2026): new places drawn beside the original (a cafe beside a train
+    carriage, a street beside a reading room, a blurred table front below a table) 0.65-0.67 with lines of
+    5.4-7.5; good ones carried on at 0.86-0.98, or showed new things at 0.24 with no line (2.9)."""
+    from PIL import Image, ImageFilter
     im = img if isinstance(img, Image.Image) else Image.fromarray(img)
     g = np.asarray(im.convert("L"), float)
+    soft = np.asarray(im.convert("L").filter(ImageFilter.GaussianBlur(1)), float)
     H, W = g.shape
-    x0, y0, x1, y1 = int(box[0] * W), int(box[1] * H), int(box[2] * W), int(box[3] * H)
+    x0, y0, x1, y1 = (int(round(box[0] * W)), int(round(box[1] * H)), int(round(box[2] * W)), int(round(box[3] * H)))
     b = max(4, int(0.12 * min(x1 - x0, y1 - y0)))
     out = {}
 
-    def corr(inner, outer, axis):
+    def carry(inner, outer, axis):
         pa, pb = inner.mean(axis), outer.mean(axis)
         n = np.linspace(0, len(pa) - 1, 64)
         pa, pb = np.interp(n, np.arange(len(pa)), pa), np.interp(n, np.arange(len(pb)), pb)
@@ -296,15 +300,25 @@ def join_scores(img, box) -> dict:
         if pa.std() < 1e-6 or pb.std() < 1e-6:
             return 0.0
         return round(float(np.corrcoef(pa, pb)[0, 1]), 3)
+
+    def line(changes, at):
+        near = [changes[at + d] for d in list(range(-14, -3)) + list(range(4, 15)) if 0 <= at + d < len(changes)]
+        return round(float(changes[at] / (np.median(near) + 1e-6)), 2) if near and 0 <= at < len(changes) else 0.0
+    cols = np.r_[0, np.abs(soft[y0:y1, 2:] - soft[y0:y1, :-2]).mean(0), 0]
+    rows = np.r_[0, np.abs(soft[2:, x0:x1] - soft[:-2, x0:x1]).mean(1), 0]
+    sides = []
     if x0 >= 4:
-        out["left"] = corr(g[y0:y1, x0:x0 + b], g[y0:y1, max(0, x0 - b):x0], 1)
+        sides.append(("left", carry(g[y0:y1, x0:x0 + b], g[y0:y1, max(0, x0 - b):x0], 1), line(cols, x0)))
     if W - x1 >= 4:
-        out["right"] = corr(g[y0:y1, x1 - b:x1], g[y0:y1, x1:min(W, x1 + b)], 1)
+        sides.append(("right", carry(g[y0:y1, x1 - b:x1], g[y0:y1, x1:min(W, x1 + b)], 1), line(cols, x1)))
     if y0 >= 4:
-        out["top"] = corr(g[y0:y0 + b, x0:x1], g[max(0, y0 - b):y0, x0:x1], 0)
+        sides.append(("top", carry(g[y0:y0 + b, x0:x1], g[max(0, y0 - b):y0, x0:x1], 0), line(rows, y0)))
     if H - y1 >= 4:
-        out["bottom"] = corr(g[y1 - b:y1, x0:x1], g[y1:min(H, y1 + b), x0:x1], 0)
-    return {k: v for k, v in out.items() if v is not None}
+        sides.append(("bottom", carry(g[y1 - b:y1, x0:x1], g[y1:min(H, y1 + b), x0:x1], 0), line(rows, y1)))
+    for side, c, ln in sides:
+        if c is not None:
+            out[side] = [c, ln]
+    return out
 
 
 def check_seam(img, req, store, mark) -> dict:
@@ -313,10 +327,12 @@ def check_seam(img, req, store, mark) -> dict:
     scores = join_scores(img, req.keep_box)
     if not scores:
         return _skip("seam", "The edges are plain, so there is nothing to line up.")
-    worst = min(scores, key=scores.get)
-    ok = scores[worst] >= mark["min_join"]
-    return _result("seam", ok, "" if ok else f"The new part on the {worst} doesn't carry on the scene (join "
-                                              f"{scores[worst]:.2f}, needs {mark['min_join']:.2f}).", score=scores, mark=mark)
+    # a seam is a new place AND a visible line: either alone is normal (new things appear; a faint line where
+    # the original's exact pixels go back)
+    bad = [s for s, (c, ln) in scores.items() if c < mark["min_join"] and ln > mark["max_line"]]
+    ok = not bad
+    return _result("seam", ok, "" if ok else f"The new part on the {bad[0]} doesn't carry on the scene (a visible "
+                                              f"join, {scores[bad[0]][0]:.2f} / {scores[bad[0]][1]:.1f}).", score=scores, mark=mark)
 
 
 CHECKS = {"blur": check_blur, "stray_text": check_stray_text, "count": check_count,

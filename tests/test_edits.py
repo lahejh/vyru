@@ -175,5 +175,12 @@ class SceneAwareEditTests(EditBase):
         bad_arr[:, 400:] = np.clip(255 - rows * 0.8 + np.cos(np.arange(400) / 4.0)[:, None] * 50, 0, 255)
         bad = Image.fromarray(bad_arr.astype("uint8")).convert("RGB")
         box = (0, 0, 400 / 600, 1)
-        self.assertGreater(join_scores(good, box)["right"], 0.9)
-        self.assertLess(join_scores(bad, box)["right"], 0.8)
+        from app.checks.marks import Marks
+        from app.checks.run import Request, check_seam
+        self.assertGreater(join_scores(good, box)["right"][0], 0.9)
+        carry, line = join_scores(bad, box)["right"]
+        self.assertLess(carry, 0.8)
+        self.assertGreater(line, 3.5)
+        mark = Marks().get("seam", "cartoon")
+        self.assertTrue(check_seam(good, Request(keep_box=box), None, mark)["ok"])
+        self.assertFalse(check_seam(bad, Request(keep_box=box), None, mark)["ok"])

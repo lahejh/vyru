@@ -23,9 +23,11 @@ def _source(ctx, params) -> Path:
 
 def _run_edit(ctx, params, src: Path, instruction: str, extra_images: list[str] | None = None, checks=("blur",),
               mask: Path | None = None, reference: Path | None = None, characters: list | None = None,
-              negative: list[str] | None = None, people: int | None = None, keep_box: tuple | None = None):
+              negative: list[str] | None = None, people: int | None = None, keep_box: tuple | None = None,
+              after=None):
     """One MOSS edit of src (Picture 1) with checks and automatic redraws; returns (file, recipe, report).
-    With a mask, only its white part may change (the sampler leaves the rest alone)."""
+    With a mask, only its white part may change (the sampler leaves the rest alone). after(path) -> path
+    finishes each try before it is checked (an extension gets its original pixels back first)."""
     from .checks import Request
     from .checks.redraw import draw_checked
     if mask:
@@ -47,6 +49,8 @@ def _run_edit(ctx, params, src: Path, instruction: str, extra_images: list[str] 
                                 poll=params.get("poll", 1.0))
         recipe.update({"workflow": "moss_edit_masked" if mask else "moss_edit", "instruction": instruction,
                        "source": str(src)})
+        if after and got:
+            got = [str(after(Path(got[0])))] + list(got[1:])
         return got, recipe
     try:
         if request.checks:
@@ -148,14 +152,18 @@ def _extend(ctx, params):
                    + (f" {NOBODY}" if nobody and "person" not in note.lower() else ""))
     box = (sides["left"] / full_w, sides["top"] / full_h, (sides["left"] + w) / full_w, (sides["top"] + h) / full_h)
     checks = ("blur", "seam") + (("count",) if nobody else ())
-    edited, recipe, report = _run_edit(ctx, params, canvas, instruction, mask=mask, reference=src, checks=checks,
-                                       negative=[NOBODY_NEGATIVE] if nobody else None, people=0 if nobody else None,
-                                       keep_box=box)
-    with Image.open(edited) as e, Image.open(src) as o:   # the original keeps its exact pixels
-        e = e.convert("RGB").resize((w + sides["left"] + sides["right"], h + sides["top"] + sides["bottom"]))
-        e.paste(o.convert("RGB"), (sides["left"], sides["top"]))
-        out = Path(edited).with_name(f"extended_{src.stem}.png")
-        e.save(out)
+    def original_back(edited: Path) -> Path:
+        with Image.open(edited) as e, Image.open(src) as o:   # the original keeps its exact pixels
+            e = e.convert("RGB").resize((w + sides["left"] + sides["right"], h + sides["top"] + sides["bottom"]))
+            e.paste(o.convert("RGB"), (sides["left"], sides["top"]))
+            out = edited.with_name(f"extended_{edited.stem}.png")
+            e.save(out)
+        edited.unlink(missing_ok=True)
+        return out
+    out, recipe, report = _run_edit(ctx, params, canvas, instruction, mask=mask, reference=src, checks=checks,
+                                    negative=[NOBODY_NEGATIVE] if nobody else None, people=0 if nobody else None,
+                                    keep_box=box, after=original_back)
+    out = Path(out)
     recipe["sides"] = sides
     return _finish(ctx, params, out, recipe, report, "extend")
 
