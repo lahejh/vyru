@@ -347,6 +347,7 @@ CHECKS = {"characters": check_characters, "edits": check_edits, "video": check_v
 
 def run(parts=ALL_PARTS, app: VyruApp | None = None, say=print) -> int:
     app = app or VyruApp()
+    app.sketchup_off = True   # made-up designs never go into a SketchUp you have open
     app.runner.tick(force=True)
     if "game" in app.runner.pause_reasons:
         say("A game is running; the check waits for another time.")

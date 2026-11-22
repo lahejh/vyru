@@ -63,6 +63,7 @@ class TempLog(threading.Thread):
 
 def run(out_dir: Path | None = None, say=print, ask=input, app: VyruApp | None = None) -> int:
     app = app or VyruApp()
+    app.sketchup_off = True   # made-up designs never go into a SketchUp you have open
     stamp = time.strftime("%Y%m%d-%H%M")
     out = out_dir or app.paths.logs / f"realcheck-{stamp}"
     out.mkdir(parents=True, exist_ok=True)
@@ -905,7 +906,8 @@ if __name__ == "__main__":
         _note.unlink()
         if _peek["mode"] == "sketchup":   # the add-on into every SketchUp, then a check (asked for by you)
             from .sketchup_check import check as sketchup_check
-            raise SystemExit(sketchup_check(build_in_open=_peek.get("build_in_open") is True))
+            raise SystemExit(sketchup_check(build_in_open=_peek.get("build_in_open") is True,
+                                            clear_vyru_parts=_peek.get("clear_vyru_parts") is True))
         raise SystemExit(games_now() if _peek["mode"] == "games" else comfy_templates())
     _lock = lock_for(Paths().ensure())
     if not _lock.acquire():  # a check and an open Vyru must not share the queue

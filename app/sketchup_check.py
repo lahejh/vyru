@@ -106,7 +106,8 @@ def _try_design(client, say) -> bool:
 
 
 def check(say=print, appdata: str | None = None, roots: list[str] | None = None, port: int | None = None,
-          launch=None, pids=None, client_factory=None, wait: float = 180, build_in_open: bool = False) -> int:
+          launch=None, pids=None, client_factory=None, wait: float = 180, build_in_open: bool = False,
+          clear_vyru_parts: bool = False) -> int:
     """build_in_open: only when you've opened a new, empty model for it — the made-up design is built in the
     open SketchUp, then undone."""
     from .clients.sketchup import SketchUpClient
@@ -147,6 +148,14 @@ def check(say=print, appdata: str | None = None, roots: list[str] | None = None,
     open_now = (pids or running_pids)()
     if open_now:
         hello = _hello(port, 4, client_factory)
+        if hello and clear_vyru_parts:   # with your OK: only the groups Vyru made are taken out (one undo step)
+            client = client_factory(port)
+            before = sorted(client.call("list_parts") or {})
+            client.call("build", parts=[], materials=[], replace=True)
+            after = sorted(client.call("list_parts") or {})
+            say(f"{'PASS' if not after else 'FAIL'}  Took out the {len(before)} part(s) Vyru had made in the open model "
+                f"({', '.join(before)[:300]}); your own drawing was left alone")
+            return 0 if not after else 1
         if hello and build_in_open:
             say(f"PASS  The open SketchUp answers (SketchUp {hello.get('sketchup')}, add-on {hello.get('addon')})")
             client = client_factory(port)
@@ -161,6 +170,11 @@ def check(say=print, appdata: str | None = None, roots: list[str] | None = None,
         elif hello:
             say(f"PASS  The open SketchUp answers (SketchUp {hello.get('sketchup')}, add-on {hello.get('addon')}); "
                 "your open model was not touched")
+            try:   # only looks: which parts made by Vyru are in the open model
+                parts = sorted(client_factory(port).call("list_parts") or {})
+                say(f"INFO  Parts made by Vyru in the open model: {len(parts)}" + (f" ({', '.join(parts)[:400]})" if parts else ""))
+            except Exception:  # noqa: BLE001
+                pass
         else:
             say("INFO  SketchUp is open, so it wasn't touched; it loads the add-on the next time it starts")
         return 1 if failed else 0

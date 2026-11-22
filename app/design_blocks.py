@@ -30,6 +30,8 @@ def sketchup(app):
     """The SketchUp add-on, if SketchUp is open with it; None otherwise (Blender then builds alone)."""
     from .clients.sketchup import SketchUpClient
     from .clients.http import ServiceDown
+    if getattr(app, "sketchup_off", False):   # real checks never build in your open SketchUp
+        return None
     client = SketchUpClient(int(app.settings.get("sketchup_port")), timeout=5)
     try:
         client.hello()
@@ -41,6 +43,21 @@ def sketchup(app):
 def _gemma(ctx):
     from .story.writer import Gemma
     return Gemma(ctx)
+
+
+def _in_sketchup(ctx, su, cmd: str, **args) -> str:
+    """Sends the design to SketchUp too, when it's open. Blender has already built it, so a problem on the
+    SketchUp side is reported, never a failed job (a part of the same name already in the open model, say)."""
+    if not su:
+        return ""
+    from .clients.http import ServiceDown
+    from .clients.sketchup import SketchUpError
+    try:
+        su.call(cmd, **args)
+        return ""
+    except (SketchUpError, ServiceDown, OSError, ValueError) as e:
+        ctx.app.log.write("sketchup_skipped", job=ctx.job["id"], error=type(e).__name__)
+        return f"Built in Blender only: SketchUp said {str(e)[:120]}"
 
 
 def build_and_render(ctx, spec: dict, out_dir: Path, stem: str, **job) -> dict:
@@ -148,10 +165,11 @@ def _design_build(ctx, params):
     ctx.app.library.set_files(did, "model", [files["blend"], files["glb"]])
     ctx.app.library.set_files(did, "guide", [files.get("depth", ""), files.get("outline", "")] if files.get("depth") else [])
     su = sketchup(ctx.app)
-    if su:
-        su.call("build", name=what[:60], parts=spec["parts"], materials=spec.get("materials", []))
+    su_note = _in_sketchup(ctx, su, "build", name=what[:60], parts=spec["parts"], materials=spec.get("materials", []))
+    if su_note:
+        su = None
     ctx.app.library.update(did, data={"built_in": "SketchUp and Blender" if su else "Blender", "parts": res.get("parts", []),
-                                      "checked": log})
+                                      "checked": log, **({"sketchup_note": su_note} if su_note else {})})
     if ctx.job.get("project_id"):
         ctx.app.library.use(did, ctx.job["project_id"])
     ctx.progress(1.0)
@@ -194,9 +212,8 @@ def _design_edit(ctx, params):
     lib.update(item["id"], data={"spec": new, "history": history[-20:], "last_change": what,
                                  "parts": res.get("parts", [])})
     su = sketchup(ctx.app)
-    if su:
-        su.call("build", name=item["data"].get("what", "design")[:60], parts=new["parts"], materials=new.get("materials", []),
-                replace=True)
+    _in_sketchup(ctx, su, "build", name=item["data"].get("what", "design")[:60], parts=new["parts"],
+                 materials=new.get("materials", []), replace=True)
     return {"files": files["stills"], "items": [item["id"]], "change": what, "before": before}
 
 

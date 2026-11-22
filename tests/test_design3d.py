@@ -393,3 +393,27 @@ class BackPanelTests(unittest.TestCase):
         settled, done = d.settle(spec)
         self.assertEqual(next(p for p in settled["parts"] if p["name"] == "back panel")["position_mm"][1], 282.0)
         self.assertEqual(d.problems(settled), [])
+
+
+class SketchUpSideTests(unittest.TestCase):
+    def test_a_sketchup_problem_never_fails_the_design(self):
+        """If SketchUp refuses the parts (one of the same name is already open there), Blender's design stands"""
+        from tests.helpers import AppTestCase  # noqa: F401  (the base sets a closed SketchUp port)
+        from app.design_blocks import _in_sketchup
+        from app.clients.sketchup import SketchUpError
+
+        class Refusing:
+            def call(self, cmd, **args):
+                raise SketchUpError("a part called top already exists")
+
+        class Ctx:
+            job = {"id": "made-up"}
+
+            class app:
+                class log:
+                    @staticmethod
+                    def write(*a, **k):
+                        pass
+        note = _in_sketchup(Ctx, Refusing(), "build", parts=[])
+        self.assertIn("Built in Blender only", note)
+        self.assertEqual(_in_sketchup(Ctx, None, "build"), "")

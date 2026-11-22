@@ -35,6 +35,15 @@ class Clock:
         return self.now
 
 
+def closed_port() -> int:
+    import socket
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
 class AppTestCase(unittest.TestCase):
     """Each test gets its own Vyru folder, nvidia-smi, Ollama and ComfyUI stand-ins."""
     ollama_responder = None
@@ -48,6 +57,9 @@ class AppTestCase(unittest.TestCase):
         self.clock = Clock()
         self.app = VyruApp(self.root, smi_runner=self.smi, ollama_url=self.ollama.url, comfy_url=self.comfy.url,
                            clock=self.clock, runner_poll=0.01, confirm_timeout=2)
+        # never the SketchUp that may be open on this PC: a port nothing listens on (tests that want SketchUp
+        # start the stand-in and set its port). The self-check on PC one once built made-up parts into an open model.
+        self.app.settings.set("sketchup_port", closed_port())
 
     def tearDown(self):
         self.app.close()

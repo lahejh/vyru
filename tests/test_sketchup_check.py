@@ -67,3 +67,14 @@ class SketchUpCheckTests(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertIn("Built a made-up design", text)
         self.assertEqual(self.su.parts, {})
+
+    def test_parts_vyru_made_are_listed_and_only_those_are_taken_out_when_asked(self):
+        """An open SketchUp: Vyru's parts are listed (only looking); with your OK only they are taken out"""
+        SketchUpClient(self.su.port).call("build", parts=[{"name": "made-up top", "shape": "box", "size_mm": [10, 10, 10],
+                                                            "position_mm": [0, 0, 0]}])
+        self.run_check(pids=lambda: [4242], launch=lambda exe: None)
+        self.assertTrue(any("Parts made by Vyru in the open model: 1" in x for x in self.out))
+        self.assertEqual(list(self.su.parts), ["made-up top"])
+        code = self.run_check(pids=lambda: [4242], launch=lambda exe: None, clear_vyru_parts=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.su.parts, {})
