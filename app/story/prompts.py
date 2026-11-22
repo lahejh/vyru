@@ -167,10 +167,10 @@ TASK: Write the character's cards.
 - role: one short phrase, like "main character", "rival", "mentor", "monster".
 - personality: for the writer. Motivation, goal, fear, flaw, one contradiction that makes them interesting, how they speak (voice and typical phrasing), and how they could change over the story. 80-150 words. (For a mindless monster: how it behaves.)
 - appearance: for the artist. Visual only, 50-90 words.
-  A person: start with the exact age and who they are, e.g. "a 24-year-old Korean man" (use the nationality the story implies). Then height and build, face, hair colour and shape, eye colour, and 2-3 distinctive visual hooks (a scar, a pendant). Describe the default outfit garment by garment as plain flat shapes with colours, e.g. "wearing plain dark-grey armour drawn as a few simple flat shapes, over a navy tunic".
+  A person: start with the exact age and who they are, e.g. "a 24-year-old Korean man" (use the nationality the story implies). Then height and build, skin tone, face, hair colour and shape, eye colour, and 2-3 distinctive visual hooks (a scar, a pendant). Describe the default outfit garment by garment as plain flat shapes with colours, e.g. "wearing plain dark-grey armour drawn as a few simple flat shapes, over a navy tunic".
   Not a person (a monster, golem, beast, spirit or object): describe its body, size, material and colours as simple flat shapes. Never give it a human age, nationality or clothes.
   No personality words.
-- face: for close-ups. One sentence. A person: the same age phrase, then face, hair, eyes and marks, and the collar or neckline of their usual outfit, e.g. "a 24-year-old Korean man with messy jet-black hair, dark almond-shaped eyes and a thin scar on his left cheek, the plain navy collar of his robe". Not a person: its head or face only.
+- face: for close-ups. One sentence, with the same words as the appearance for who they are (the same nationality, or none if the appearance gives none), skin tone and hair colour. A person: the same age phrase, then skin tone, face, hair, eyes and marks, and the collar or neckline of their usual outfit, e.g. "a 24-year-old Korean man with messy jet-black hair, dark almond-shaped eyes and a thin scar on his left cheek, the plain navy collar of his robe". Not a person: its head or face only.
 Keep everything the author's notes and the current cards say."""
     return [{"role": "system", "content": "You are a character designer for a webtoon."},
             {"role": "user", "content": user}]

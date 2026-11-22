@@ -114,6 +114,27 @@ def panel_negative(base, cast):
     return ", ".join(neg)
 
 
+_SKIN = re.compile(r"((?:[\w-]+,?\s+){1,3})skin\b", re.I)
+_NOT_SKIN_WORDS = {"with", "has", "have", "and", "a", "an", "the", "she", "he", "they", "her", "his", "their", "of"}
+
+
+def close_up_face(face: str, look: str) -> str:
+    """The close-up words keep the skin tone of the full look (a real check: a woman with warm, toasted-almond
+    skin came out pale in every close-up, because her face line didn't say it)."""
+    face = face.strip()
+    if not face or "skin" in face.lower():
+        return face
+    m = _SKIN.search(look or "")
+    if not m:
+        return face
+    words = m.group(1).split()
+    while words and words[0].strip(",").lower() in _NOT_SKIN_WORDS:
+        words.pop(0)
+    if not words:
+        return face
+    return face.rstrip(".") + f"; {' '.join(words)} skin."
+
+
 def cast_for(chars, panel):
     """Who is in a panel, as (name, look, place, age, face) for the prompt."""
     cast = []
@@ -125,7 +146,7 @@ def cast_for(chars, panel):
         if c and c.get("appearance"):
             look = re.sub(r"^\s*" + re.escape(c["name"]) + r"\s*[:\-–]\s*", "", c["appearance"])
             age = age_of(c["appearance"]) or age_of(c.get("face")) or age_of(c.get("description"))
-            cast.append((c["name"], look, place, age, (c.get("face") or "").strip()))
+            cast.append((c["name"], look, place, age, close_up_face(c.get("face") or "", look)))
         elif name:
             cast.append(("Unnamed person" if norm(name) in ("unnamed", "unknown", "extra") else name,
                          "a background character in plain clothes drawn as simple flat shapes", place, None, ""))

@@ -365,3 +365,13 @@ class LetteringTests(unittest.TestCase):
         self.assertEqual(strip.getpixel((400, 5)), (255, 255, 255))   # the bubbles are on white, not on the art
         self.assertEqual(script_of("바다"), "hangul")
         self.assertEqual(script_of("made-up"), "latin")
+
+
+class CloseUpSkinTests(unittest.TestCase):
+    def test_close_ups_keep_the_skin_tone_of_the_full_look(self):
+        """A close-up's face words get the skin tone from the full look when they don't say it"""
+        from app.story.panels import cast_for
+        chars = [{"name": "Made-up Nell", "appearance": "A 23-year-old woman. She has warm, toasted-almond skin and "
+                  "wavy mahogany hair.", "face": "A 23-year-old woman with wavy mahogany hair and amber eyes."}]
+        cast = cast_for(chars, {"characters": ["Made-up Nell"]})
+        self.assertTrue(cast[0][4].endswith("warm, toasted-almond skin."), cast[0][4])
