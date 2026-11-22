@@ -930,7 +930,9 @@ async function systemScreen(c) {
     if (miss.length) problems.push(`${plural(miss.length, "set of models is", "sets of models are")} missing files (see Models and updates).`); done.push(1); report(); }).catch(() => { done.push(1); report(); });
   cleanupCard(cleanup).then((cl) => { if (cl.advisor.low_space) problems.push(`Space is running low: ${cl.advisor.disk_free_gb} GB free.`); done.push(1); report(); }).catch(() => { done.push(1); report(); });
   api("sketchup").then((su) => {
-    const row = (v) => h("li", {}, h("span", { class: "status " + (v.installed ? "good" : "") }, v.installed ? "Installed" : "Not installed"), h("div", { class: "grow" }, `SketchUp ${v.year}`),
+    const row = (v) => h("li", {}, h("span", { class: "status " + (v.installed ? (v.update ? "warn" : "good") : "") }, v.installed ? (v.update ? "Update ready" : "Installed") : "Not installed"), h("div", { class: "grow" }, `SketchUp ${v.year}`),
+      v.update ? h("button", { class: "btn", onclick: async () => { const r = await api("sketchup/install", { year: v.year });
+        toast(r.note || "Updated: restart SketchUp to use curved parts."); show("system"); } }, "Update the add-on") : null,
       h("button", { class: "btn" + (v.installed ? " ghost" : ""), onclick: async () => { const r = await api(`sketchup/${v.installed ? "remove" : "install"}`, { year: v.year });
         toast(r.note || "Done."); show("system"); } }, v.installed ? "Remove the add-on" : "Install the add-on"));
     sketch.replaceChildren(h("h3", {}, "SketchUp add-on"),

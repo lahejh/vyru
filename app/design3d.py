@@ -16,7 +16,8 @@ import re
 
 from .engine.watchdog import PlainError
 
-SHAPES = ("box", "cylinder", "sphere", "cone")
+SHAPES = ("box", "cylinder", "sphere", "cone", "turned", "ring", "handle", "arch")
+BARS = ("ring", "handle", "arch")   # a round bar bent along a curve
 METAL_WORDS = re.compile(r"\b(brass|bronze|copper|steel|iron|chrome|aluminium|aluminum|gold|silver|metal|zinc|nickel|pewter)\b", re.I)
 SPEC_SCHEMA = {"type": "object", "properties": {
     "kind": {"type": "string"},
@@ -26,7 +27,8 @@ SPEC_SCHEMA = {"type": "object", "properties": {
         "position_mm": {"type": "array", "items": {"type": "number"}},
         "rotation_deg": {"type": "array", "items": {"type": "number"}},
         "material": {"type": "string"}, "group": {"type": "string"}, "round_mm": {"type": "number"},
-        "top_mm": {"type": "number"}},
+        "top_mm": {"type": "number"}, "bar_mm": {"type": "number"}, "wall_mm": {"type": "number"},
+        "profile_mm": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}}},
         "required": ["name", "shape", "size_mm", "position_mm"]}},
     "materials": {"type": "array", "items": {"type": "object", "properties": {
         "name": {"type": "string"}, "color": {"type": "array", "items": {"type": "number"}},
@@ -47,7 +49,13 @@ def spec_messages(what: str, sizes: dict, notes: str = "", materials: list[str] 
             "box, cylinder, sphere or cone with size_mm [width along x, depth along y, height along z] and "
             "position_mm [x, y, z] of its lowest, left, front corner; the object stands on z = 0. size_mm is the part's "
             "final size as it stands, so boxes need no rotation. A cone is widest at the bottom; give top_mm, its "
-            "width at the top (0 for a point, more for a lampshade or a cut-off cone). The whole object "
+            "width at the top (0 for a point, more for a lampshade or a cut-off cone). Curved parts: 'turned' is a "
+            "round solid turned on a lathe (vase, bottle, cup, bowl, lamp base, turned leg): give profile_mm, its "
+            "width at heights from the bottom up as [[width, height], ...], and wall_mm for a hollow one (a cup, a "
+            "bowl, a vase). 'ring' is a round bar bent into an upright loop, 'arch' a round bar bent into an "
+            "upside-down U standing on its two ends (a bag handle, an arch), 'handle' a round bar bent into a C that "
+            "is open towards x = 0, where it joins the part it is fixed to (a mug handle sits right of the mug); "
+            "for these three give bar_mm, the bar's thickness, and size_mm [width, bar thickness, height]. The whole object "
             "must fit exactly inside the overall size given. Give every part a clear name (for example 'left front "
             "leg', 'top', 'handle'), a material name and, for parts that belong together, a group. Use as few "
             "parts as make the design recognisable. Boards, panels, tops, shelves, doors and drawer fronts are "
@@ -104,7 +112,19 @@ def clean_spec(raw: dict, sizes_mm: dict | None) -> dict:
             part["round_mm"] = max(0.0, min(float(p["round_mm"]), min(size) / 2))
         if part["shape"] == "cone" and isinstance(p.get("top_mm"), (int, float)):
             part["top_mm"] = round(max(0.0, min(float(p["top_mm"]), min(size[0], size[1]))), 2)
-        if part["shape"] in ("cylinder", "cone", "sphere") and abs(size[0] - size[1]) <= 0.02 * max(size[0], size[1]):
+        if part["shape"] == "turned":
+            prof = _profile(p.get("profile_mm"))
+            if not prof:
+                part["shape"] = "cylinder"   # no usable profile: a plain round part of the same size
+            else:
+                part["profile"] = prof
+                if p.get("wall_mm"):
+                    part["wall_mm"] = round(max(0.0, min(float(p["wall_mm"]), min(size[0], size[2]) / 4)), 2)
+        if part["shape"] in BARS:
+            bar = float(p.get("bar_mm") or size[1])
+            part["bar_mm"] = round(max(1.0, min(bar, size[0] / 2, size[2] / 2)), 2)
+            part["size_mm"][1] = max(part["size_mm"][1], part["bar_mm"])
+        if part["shape"] in ("cylinder", "cone", "sphere", "turned") and abs(size[0] - size[1]) <= 0.02 * max(size[0], size[1]):
             part["round"] = True   # round as Gemma drew it: kept round (see problems)
         parts.append(part)
     if not parts:
@@ -132,6 +152,97 @@ def clean_spec(raw: dict, sizes_mm: dict | None) -> dict:
                     p["position_mm"][i] = round(p["position_mm"][i] * f, 2)
         _keep_round(spec)
     return spec
+
+
+def _profile(raw) -> list[list[float]] | None:
+    """[[width, height], ...] in mm -> the same shape as fractions of the widest width and the full height,
+    bottom to top (so scaling the part to your sizes scales its curve too)."""
+    try:
+        pts = sorted(((abs(float(w)), float(h)) for w, h in raw), key=lambda t: t[1])
+    except (TypeError, ValueError):
+        return None
+    pts = [t for t in pts if t[1] >= 0]
+    if len(pts) < 2:
+        return None
+    wmax, h0, h1 = max(w for w, _ in pts), pts[0][1], pts[-1][1]
+    if wmax <= 0 or h1 - h0 <= 0:
+        return None
+    return [[round(w / wmax, 4), round((h - h0) / (h1 - h0), 4)] for w, h in pts]
+
+
+def _smooth(profile: list[list[float]], n: int = 33) -> list[list[float]]:
+    """A smooth outline through the given widths (monotone cubic: no bulges the points don't ask for), so a
+    vase is curved, not a stack of cones; a corner given twice at one height stays a corner."""
+    zs = [z for _, z in profile]
+    if len(profile) < 3 or len(set(zs)) != len(zs):
+        return profile
+    import numpy as np
+    z = np.array(zs, float)
+    f = np.array([w for w, _ in profile], float)
+    hk = np.diff(z)
+    dk = np.diff(f) / hk
+    m = np.zeros_like(f)
+    m[0], m[-1] = dk[0], dk[-1]
+    for k in range(1, len(f) - 1):
+        if dk[k - 1] * dk[k] > 0:
+            w1, w2 = 2 * hk[k] + hk[k - 1], hk[k] + 2 * hk[k - 1]
+            m[k] = (w1 + w2) / (w1 / dk[k - 1] + w2 / dk[k])
+    out = []
+    for t in np.linspace(z[0], z[-1], n):
+        k = min(int(np.searchsorted(z, t, side="right") - 1), len(z) - 2)
+        s_ = (t - z[k]) / hk[k]
+        h00, h10, h01, h11 = 2 * s_**3 - 3 * s_**2 + 1, s_**3 - 2 * s_**2 + s_, -2 * s_**3 + 3 * s_**2, s_**3 - s_**2
+        out.append([float(h00 * f[k] + h10 * hk[k] * m[k] + h01 * f[k + 1] + h11 * hk[k] * m[k + 1]), float(t)])
+    return out
+
+
+def geometry(part: dict) -> dict:
+    """What the builders (Blender and the SketchUp add-on) draw for a curved part, in mm inside the part's box
+    (0..width, 0..depth, 0..height): a turned part's outline from its axis (r, z), a bent bar's path and radius."""
+    import math
+    w, d, h = (float(v) for v in part["size_mm"])
+    shape = part["shape"]
+    if shape == "turned":
+        r_max = min(w, d) / 2
+        outer = [[f * r_max, z * h] for f, z in _smooth(part.get("profile") or [[1, 0], [1, 1]])]
+        wall = float(part.get("wall_mm") or 0)
+        if wall <= 0:
+            poly = [[0.0, 0.0]] + outer + [[0.0, h]]
+        else:   # hollow: up the outside, over the rim, down the inside to a floor one wall thick
+            inner = [[max(r - wall, 0.0), max(z, wall)] for r, z in outer][::-1]
+            inner = [pt for pt in inner if pt[1] >= wall]
+            poly = [[0.0, 0.0]] + outer + inner + [[0.0, wall]]
+        clean = []
+        for pt in poly:
+            pt = [round(pt[0], 3), round(pt[1], 3)]
+            if not clean or pt != clean[-1]:
+                clean.append(pt)
+        return {"profile_local_mm": clean, "axis_mm": [w / 2, d / 2]}
+    if shape in BARS:
+        r = float(part.get("bar_mm") or d) / 2
+        n = 48
+        if shape == "ring":
+            pts = [[w / 2 + (w / 2 - r) * math.cos(2 * math.pi * k / n), d / 2, h / 2 + (h / 2 - r) * math.sin(2 * math.pi * k / n)]
+                   for k in range(n)]
+            closed = True
+        elif shape == "arch":
+            pts = [[w / 2 + (w / 2 - r) * math.cos(math.pi * (1 - k / n)), d / 2, (h - r) * math.sin(math.pi * (1 - k / n))]
+                   for k in range(n + 1)]
+            closed = False
+        else:   # handle: leaves x = 0 at the top, reaches out to x = width, comes back at the bottom
+            pts = [[(w - r) * math.cos(math.pi / 2 - math.pi * k / n), d / 2,
+                    h / 2 + (h / 2 - r) * math.sin(math.pi / 2 - math.pi * k / n)] for k in range(n + 1)]
+            closed = False
+        return {"path_local_mm": [[round(v, 3) for v in pt] for pt in pts], "bar_r_mm": round(r, 3), "closed": closed}
+    return {}
+
+
+def for_builders(spec: dict) -> dict:
+    """The spec as the builders get it: curved parts carry their drawn outline or path."""
+    out = copy.deepcopy(spec)
+    for p in out["parts"]:
+        p.update(geometry(p))
+    return out
 
 
 def _keep_round(spec: dict) -> None:
@@ -215,6 +326,17 @@ def _inside_solid(p: dict, pts, tol: float):
         return np.all((pts >= lo - tol) & (pts <= hi + tol), axis=1)
     c = (lo + hi) / 2
     r = (hi - lo) / 2
+    if shape in BARS:   # near the bar's path
+        g = geometry(p)
+        path = np.array(g["path_local_mm"]) + lo
+        dist = np.sqrt(((pts[:, None, :] - path[None, :, :]) ** 2).sum(axis=2)).min(axis=1)
+        return dist <= g["bar_r_mm"] + tol + 0.5 * max(1.0, float(np.linalg.norm(path[1] - path[0])))
+    if shape == "turned":   # inside the outline at that height
+        prof = p.get("profile") or [[1, 0], [1, 1]]
+        t = np.clip((pts[:, 2] - lo[2]) / max(hi[2] - lo[2], 1e-6), 0, 1)
+        f = np.interp(t, [z for _, z in prof], [w for w, _ in prof])
+        rr = min(r[0], r[1]) * f + tol
+        return inz & ((pts[:, 0] - c[0]) ** 2 + (pts[:, 1] - c[1]) ** 2 <= rr ** 2)
     if shape == "sphere":
         return (((pts - c) / (r + tol)) ** 2).sum(axis=1) <= 1.0
     scale = np.ones(len(pts))
@@ -228,6 +350,7 @@ def _inside_solid(p: dict, pts, tol: float):
 
 def _points(p: dict, n: int = 11):
     import numpy as np
+    n = n if p["shape"] in ("box", "cylinder", "sphere", "cone") else 17   # thin bent bars need a finer grid
     lo, hi = _box(p)
     axes = [np.linspace(lo[i], hi[i], n) for i in range(3)]
     grid = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
@@ -353,8 +476,8 @@ FRONT_PARTS = re.compile(r"\b(knob|handle|pull|grip)s?\b", re.I)
 def _faces_front(p: dict, parts: list[dict] | None = None) -> bool:
     """A knob or handle on the front (furniture). One that reaches out past the side of everything else is a
     side handle (a mug's, a pan's) and is left where it is."""
-    if not FRONT_PARTS.search(p["name"]) or p.get("rotation_deg"):
-        return False
+    if not FRONT_PARTS.search(p["name"]) or p.get("rotation_deg") or p["shape"] in BARS:
+        return False   # (a bent handle opens towards the part beside it: a side handle)
     others = [q for q in parts or [] if q is not p and not FRONT_PARTS.search(q["name"])]
     if others:
         lo = min(q["position_mm"][0] for q in others)

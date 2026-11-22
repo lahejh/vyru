@@ -69,10 +69,80 @@ def material(spec: dict, cache: dict):
     return m
 
 
+def turned_mesh(name: str, profile_mm, axis_mm, size_m, segments: int = 64):
+    """A part turned on a lathe: its outline (r, z in mm from the axis) swept round the axis. Built centred on
+    the part's box, like the other shapes."""
+    import bmesh
+    bm = bmesh.new()
+    cx, cy = axis_mm[0] / 1000.0 - size_m[0] / 2, axis_mm[1] / 1000.0 - size_m[1] / 2
+    rows = []
+    for r_mm, z_mm in profile_mm:
+        r, z = r_mm / 1000.0, z_mm / 1000.0 - size_m[2] / 2
+        if r < 1e-6:
+            rows.append([bm.verts.new((cx, cy, z))] * segments)   # on the axis: one point
+        else:
+            rows.append([bm.verts.new((cx + r * math.cos(2 * math.pi * k / segments),
+                                       cy + r * math.sin(2 * math.pi * k / segments), z)) for k in range(segments)])
+    for i in range(len(rows)):
+        a, b = rows[i], rows[(i + 1) % len(rows)]
+        for k in range(segments):
+            quad = [a[k], b[k], b[(k + 1) % segments], a[(k + 1) % segments]]
+            face = [v for j, v in enumerate(quad) if v is not quad[j - 1]]
+            if len(set(face)) >= 3:
+                try:
+                    bm.faces.new(face)
+                except ValueError:
+                    pass   # (a face already there)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    for poly in mesh.polygons:
+        poly.use_smooth = True
+    ob = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(ob)
+    return ob
+
+
+def bar_mesh(name: str, path_mm, radius_mm: float, closed: bool, size_m):
+    """A round bar bent along a path (mm inside the part's box), built centred on the part's box."""
+    cu = bpy.data.curves.new(name, "CURVE")
+    cu.dimensions = "3D"
+    cu.bevel_depth = radius_mm / 1000.0
+    cu.bevel_resolution = 6
+    cu.use_fill_caps = True
+    sp = cu.splines.new("POLY")
+    sp.points.add(len(path_mm) - 1)
+    for i, (x, y, z) in enumerate(path_mm):
+        sp.points[i].co = (x / 1000.0 - size_m[0] / 2, y / 1000.0 - size_m[1] / 2, z / 1000.0 - size_m[2] / 2, 1.0)
+    sp.use_cyclic_u = bool(closed)
+    ob = bpy.data.objects.new(name, cu)
+    bpy.context.scene.collection.objects.link(ob)
+    for other in bpy.context.selected_objects:
+        other.select_set(False)
+    ob.select_set(True)
+    bpy.context.view_layer.objects.active = ob
+    bpy.ops.object.convert(target="MESH")
+    ob = bpy.context.active_object
+    for poly in ob.data.polygons:
+        poly.use_smooth = True
+    return ob
+
+
 def add_part(p: dict, materials: dict, cache: dict):
     s = [float(v) / 1000.0 for v in p["size_mm"]]          # width (x), depth (y), height (z), metres
     pos = [float(v) / 1000.0 for v in p.get("position_mm", [0, 0, 0])]   # its min corner
     shape = p.get("shape", "box")
+    if p.get("profile_local_mm") or p.get("path_local_mm"):   # curved parts: drawn at their true size
+        if p.get("profile_local_mm"):
+            ob = turned_mesh(p["name"], p["profile_local_mm"], p["axis_mm"], s)
+        else:
+            ob = bar_mesh(p["name"], p["path_local_mm"], float(p["bar_r_mm"]), p.get("closed"), s)
+        ob.name = p["name"]
+        ob.location = (pos[0] + s[0] / 2, pos[1] + s[1] / 2, pos[2] + s[2] / 2)
+        rot = p.get("rotation_deg") or [0, 0, 0]
+        ob.rotation_euler = tuple(math.radians(float(r)) for r in rot)
+        return _finish_part(ob, p, materials, cache)
     if shape == "cylinder":
         bpy.ops.mesh.primitive_cylinder_add(vertices=48, radius=0.5, depth=1.0)
     elif shape == "sphere":
@@ -93,6 +163,10 @@ def add_part(p: dict, materials: dict, cache: dict):
         mod = ob.modifiers.new("round", "BEVEL")
         mod.width = float(p["round_mm"]) / 1000.0
         mod.segments = 4
+    return _finish_part(ob, p, materials, cache)
+
+
+def _finish_part(ob, p: dict, materials: dict, cache: dict):
     mspec = materials.get(p.get("material") or "") or {"name": p.get("material") or "default", "color": p.get("color")}
     ob.data.materials.append(material(mspec, cache))
     if p.get("group"):

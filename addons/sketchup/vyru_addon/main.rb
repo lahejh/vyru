@@ -49,8 +49,34 @@ module Vyru
       m
     end
 
+    # a part turned on a lathe: its outline (r, z in mm from the axis) swept round the axis
+    def self.turned(entities, part)
+      cx, cy = part['axis_mm'].map { |v| v.to_f * MM }
+      points = part['profile_local_mm'].map { |r, z| [cx + r.to_f * MM, cy, z.to_f * MM] }
+      points = points.each_with_index.reject { |pt, i| i > 0 && pt == points[i - 1] }.map(&:first)
+      r = points.map { |pt| pt[0] - cx }.max
+      path = entities.add_circle([cx, cy, 0], Z_AXIS, r + 0.01, 48)
+      profile = entities.add_face(points)
+      profile.followme(path)
+      entities.erase_entities(path.select(&:valid?))
+    end
+
+    # a round bar bent along a path (mm inside the part's box)
+    def self.bar(entities, part)
+      pts = part['path_local_mm'].map { |x, y, z| Geom::Point3d.new(x.to_f * MM, y.to_f * MM, z.to_f * MM) }
+      pts << pts.first if part['closed']
+      path = entities.add_curve(pts)
+      normal = pts[0].vector_to(pts[1])
+      circle = entities.add_circle(pts[0], normal, part['bar_r_mm'].to_f * MM, 16)
+      face = entities.add_face(circle)
+      face.followme(path)
+      entities.erase_entities(path.select(&:valid?))
+    end
+
     def self.solid(entities, part)
       w, d, h = part['size_mm'].map { |v| v.to_f * MM }
+      return turned(entities, part) if part['profile_local_mm']
+      return bar(entities, part) if part['path_local_mm']
       case part['shape']
       when 'cylinder'
         circle = entities.add_circle([w / 2, d / 2, 0], Z_AXIS, [w, d].min / 2, 48)
@@ -107,7 +133,7 @@ module Vyru
     def self.run(cmd, args)
       case cmd
       when 'hello'
-        { 'sketchup' => Sketchup.version, 'addon' => '1.1', 'units' => 'mm' }
+        { 'sketchup' => Sketchup.version, 'addon' => '1.2', 'units' => 'mm' }
       when 'build'
         model.start_operation('Vyru: build', true)
         begin

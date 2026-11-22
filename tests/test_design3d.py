@@ -325,7 +325,7 @@ class WiderCheckDesignTests(unittest.TestCase):
             {"name": "mug body", "shape": "cylinder", "size_mm": [90, 90, 100], "position_mm": [0, 0, 0], "round": True},
             {"name": "handle", "shape": "cylinder", "size_mm": [22, 22, 50], "position_mm": [84, 0, 25]}]}
         found = d.problems(spec)
-        self.assertTrue(any("handle" in f and "doesn't touch" in f for f in found), found)
+        self.assertTrue(any("'handle'" in f for f in found), found)   # it hangs in the air
         settled, done = d.settle(spec)
         self.assertEqual(d.problems(settled), [])
         self.assertTrue(any("onto 'mug body'" in x for x in done), done)
@@ -417,3 +417,93 @@ class SketchUpSideTests(unittest.TestCase):
         note = _in_sketchup(Ctx, Refusing(), "build", parts=[])
         self.assertIn("Built in Blender only", note)
         self.assertEqual(_in_sketchup(Ctx, None, "build"), "")
+
+
+class CurvedShapeTests(unittest.TestCase):
+    """Curved parts: turned on a lathe (vases, cups), and round bars bent into a ring, an arch or a C handle"""
+    MUG = {"kind": "made-up mug", "parts": [
+        {"name": "body", "shape": "turned", "size_mm": [90, 90, 100], "position_mm": [0, 0, 0],
+         "profile_mm": [[80, 0], [88, 10], [90, 60], [92, 100]], "wall_mm": 5, "material": "glaze"},
+        {"name": "handle", "shape": "handle", "size_mm": [35, 12, 70], "position_mm": [88, 39, 15], "bar_mm": 12,
+         "material": "glaze"}], "materials": [{"name": "glaze", "color": [0.2, 0.4, 0.7]}]}
+
+    def test_a_turned_part_keeps_its_outline_as_it_scales(self):
+        spec = d3.clean_spec(self.MUG, {"width": 252, "depth": 184, "height": 200})   # twice the size
+        body = spec["parts"][0]
+        self.assertEqual(body["profile"][0], [round(80 / 92, 4), 0.0])
+        self.assertTrue(all(abs(a - b) < 1 for a, b in zip(body["size_mm"], [184, 184, 200])), body["size_mm"])
+        self.assertEqual(body["profile"][-1], [1.0, 1.0])
+        g = d3.geometry(body)
+        prof = g["profile_local_mm"]
+        self.assertEqual(prof[0], [0.0, 0.0])                       # starts on the axis at the bottom
+        self.assertAlmostEqual(max(r for r, _ in prof), min(body["size_mm"][:2]) / 2, places=1)
+        self.assertAlmostEqual(max(z for _, z in prof), body["size_mm"][2], places=1)
+        self.assertEqual(prof[-1], [0.0, body["wall_mm"]])          # hollow: ends on a floor one wall thick
+        self.assertTrue(body.get("round"))
+
+    def test_a_smooth_outline_through_the_given_widths(self):
+        part = {"shape": "turned", "size_mm": [120, 120, 260], "profile": [[0.58, 0], [1, 0.31], [0.5, 0.77], [0.67, 1]]}
+        prof = d3.geometry(part)["profile_local_mm"]
+        self.assertGreater(len(prof), 30)
+        self.assertLessEqual(max(r for r, _ in prof), 60.01)         # no bulge past the widest width
+
+    def test_bent_bars_stay_inside_their_box(self):
+        for shape in ("ring", "arch", "handle"):
+            part = {"shape": shape, "size_mm": [60, 10, 80], "bar_mm": 10}
+            g = d3.geometry(part)
+            pts = np.array(g["path_local_mm"])
+            r = g["bar_r_mm"]
+            self.assertGreaterEqual(pts[:, 0].min() + (0 if shape == "handle" else -r), -0.01, shape)
+            self.assertLessEqual(pts[:, 0].max() + r, 60.01, shape)
+            self.assertLessEqual(pts[:, 2].max() + r, 80.01, shape)
+            self.assertEqual(g["closed"], shape == "ring")
+        handle = np.array(d3.geometry({"shape": "handle", "size_mm": [35, 12, 70], "bar_mm": 12})["path_local_mm"])
+        self.assertAlmostEqual(handle[0][0], 0, places=3)            # joins the mug at x = 0, top and bottom
+        self.assertAlmostEqual(handle[-1][0], 0, places=3)
+
+    def test_a_side_handle_touching_the_body_is_fine_and_one_in_the_air_is_not(self):
+        spec = d3.clean_spec(self.MUG, None)
+        self.assertEqual(d3.problems(spec), [])
+        away = json.loads(json.dumps(self.MUG))
+        away["parts"][1]["position_mm"] = [140, 39, 15]
+        found = d3.problems(d3.clean_spec(away, None))
+        self.assertTrue(any("'handle'" in f for f in found), found)   # it hangs in the air
+
+    def test_builders_get_the_outline_and_an_old_addon_is_named(self):
+        from app.design_blocks import _in_sketchup
+        from app.clients.sketchup import SketchUpClient
+
+        class Ctx:
+            job = {"id": "made-up"}
+
+            class app:
+                class log:
+                    @staticmethod
+                    def write(*a, **k):
+                        pass
+        spec = d3.clean_spec(self.MUG, None)
+        self.assertTrue(d3.for_builders(spec)["parts"][0]["profile_local_mm"])
+        self.assertNotIn("profile_local_mm", spec["parts"][0])   # the saved spec stays plain
+        for addon, says in (("1.1", True), ("1.2", False)):
+            su = FakeSketchUp(addon=addon)
+            try:
+                note = _in_sketchup(Ctx, SketchUpClient(su.port, timeout=5), "build", name="mug", parts=spec["parts"],
+                                    materials=[])
+            finally:
+                su.server.shutdown()
+            self.assertEqual("curved parts show as boxes" in note, says, note)
+            self.assertTrue(su.received[1]["path_local_mm"])
+
+    def test_installed_addon_versions(self):
+        import tempfile
+        from app import sketchup_install as si
+        root = Path(tempfile.mkdtemp())
+        plugins = root / "SketchUp" / "SketchUp 2024" / "SketchUp" / "Plugins"
+        plugins.mkdir(parents=True)
+        (plugins / "vyru_addon.rb").write_text("ex.version = '1.1'\n", encoding="utf-8")
+        [v] = si.plugin_folders(str(root))
+        self.assertEqual((v["version"], v["update"]), ("1.1", True))
+        si.install(str(plugins))
+        [v] = si.plugin_folders(str(root))
+        self.assertFalse(v["update"])
+        self.assertTrue(si.draws_curves(v["version"]))

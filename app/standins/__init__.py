@@ -346,9 +346,10 @@ class _ComfyHandler(_Handler):
 class FakeSketchUp:
     """Speaks the add-on's protocol and keeps a simple model of named parts (sizes in mm)."""
 
-    def __init__(self, version: str = "21.0"):
+    def __init__(self, version: str = "21.0", addon: str = "standin"):
         import socketserver
-        self.version = version
+        self.version, self.addon = version, addon
+        self.received: list[dict] = []   # the parts as the add-on got them
         self.parts: dict[str, dict] = {}
         self.undo_stack: list[dict] = []
         owner = self
@@ -375,8 +376,9 @@ class FakeSketchUp:
     def handle(self, cmd, args):
         import copy
         if cmd == "hello":
-            return {"sketchup": self.version, "addon": "standin"}
+            return {"sketchup": self.version, "addon": self.addon}
         if cmd == "build":
+            self.received = copy.deepcopy(args["parts"])
             self.undo_stack.append(copy.deepcopy(self.parts))
             if args.get("replace"):
                 self.parts = {}

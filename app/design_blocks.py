@@ -52,9 +52,22 @@ def _in_sketchup(ctx, su, cmd: str, **args) -> str:
         return ""
     from .clients.http import ServiceDown
     from .clients.sketchup import SketchUpError
+    note = ""
+    if isinstance(args.get("parts"), list):   # curved parts carry their drawn outline or path
+        from .design3d import geometry
+        args["parts"] = [{**p, **geometry(p)} for p in args["parts"]]
+        if any(p.get("profile_local_mm") or p.get("path_local_mm") for p in args["parts"]):
+            from .sketchup_install import draws_curves
+            try:
+                version = (su.hello() or {}).get("addon")
+            except (SketchUpError, ServiceDown, OSError, ValueError):
+                version = None
+            if version and version != "standin" and not draws_curves(version):
+                note = (f"SketchUp's Vyru add-on is version {version}: curved parts show as boxes there until you "
+                        "update it (Settings → SketchUp → Install).")
     try:
         su.call(cmd, **args)
-        return ""
+        return note
     except (SketchUpError, ServiceDown, OSError, ValueError) as e:
         ctx.app.log.write("sketchup_skipped", job=ctx.job["id"], error=type(e).__name__)
         return f"Built in Blender only: SketchUp said {str(e)[:120]}"
@@ -65,8 +78,9 @@ def build_and_render(ctx, spec: dict, out_dir: Path, stem: str, **job) -> dict:
     ctx.safe_point()
     ctx.acquire_gpu("blender")
     t0 = time.time()
+    from .design3d import for_builders
     res = blender(ctx.app).run(Path(__file__).with_name("blender_script.py"),
-                               {"spec": spec, "out_dir": str(out_dir), "stem": stem, **job},
+                               {"spec": for_builders(spec), "out_dir": str(out_dir), "stem": stem, **job},
                                timeout=job.get("timeout", 3 * 3600))
     ctx.app.log.write("blender_run", ok=res.get("ok"), secs=round(time.time() - t0, 1), device=res.get("device", "-"))
     ctx.progress(None)

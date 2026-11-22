@@ -10,6 +10,27 @@ import shutil
 from pathlib import Path
 
 ADDON = Path(__file__).resolve().parents[1] / "addons" / "sketchup"
+CURVED_FROM = (1, 2)   # the add-on version that draws curved parts (turned, ring, handle, arch)
+
+
+def addon_version(rb: Path) -> str | None:
+    """The version written in an add-on's loader file (ex.version = '1.2')."""
+    try:
+        m = re.search(r"ex\.version\s*=\s*'([\d.]+)'", Path(rb).read_text(encoding="utf-8"))
+        return m.group(1) if m else None
+    except OSError:
+        return None
+
+
+def _tuple(v) -> tuple:
+    try:
+        return tuple(int(x) for x in str(v).split("."))
+    except ValueError:
+        return (0,)
+
+
+def draws_curves(version) -> bool:
+    return _tuple(version) >= CURVED_FROM
 
 
 def plugin_folders(appdata: str | None = None) -> list[dict]:
@@ -21,8 +42,10 @@ def plugin_folders(appdata: str | None = None) -> list[dict]:
             m = re.search(r"(20\d\d)", d.name)
             plugins = d / "SketchUp" / "Plugins"
             if m:
-                out.append({"year": int(m.group(1)), "plugins": str(plugins),
-                            "installed": (plugins / "vyru_addon.rb").is_file()})
+                have = addon_version(plugins / "vyru_addon.rb")
+                ours = addon_version(ADDON / "vyru_addon.rb")
+                out.append({"year": int(m.group(1)), "plugins": str(plugins), "installed": have is not None,
+                            "version": have, "update": bool(have and ours and _tuple(have) < _tuple(ours))})
     return out
 
 

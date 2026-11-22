@@ -167,5 +167,30 @@ def check_older_face(c: Check) -> None:
     c.keep("older-face-scenes", made)
 
 
+CURVED = [("a made-up ceramic coffee mug, a round cup with a curved C-shaped handle on its right side",
+           {"width": "12 cm", "depth": "8.5 cm", "height": "10 cm"}),
+          ("a made-up tall clay vase with a round belly, a narrow neck and a flared lip",
+           {"width": "14 cm", "depth": "14 cm", "height": "30 cm"}),
+          ("a made-up brass towel ring: a round ring hanging from a small round wall plate",
+           {"width": "18 cm", "depth": "6 cm", "height": "22 cm"})]
+
+
+def check_curved(c: Check) -> None:
+    """Curved parts from words: turned outlines, a C handle, a ring (built in Blender, never in your SketchUp)."""
+    for k, (what, sizes) in enumerate(CURVED, 1):
+        job, res, secs = c.job(f"Real check: curved design {k}", "design3d.build", {"what": what, **sizes})
+        did = res.get("design")
+        item = c.app.library.get(did) if did else None
+        shapes = [p["shape"] for p in (item or {}).get("data", {}).get("spec", {}).get("parts", [])]
+        curved = [s_ for s_ in shapes if s_ in ("turned", "ring", "handle", "arch")]
+        checked = res.get("checked") or {}
+        c.record(f"Curved design {k}: {what.split(',')[0].replace('a made-up ', '')} has curved parts and is built",
+                 job["state"] == "done" and bool(curved) and not checked.get("left"),
+                 f"{secs} s; shapes {shapes}; left {checked.get('left') or 'none'}")
+        if item:
+            c.app.library.retag(did, add=["realcheck"])
+            c.keep(f"curved{k}-views", item["files"].get("view", []))
+
+
 CHECKS.update({"new_models": check_new_models, "webtoon": check_webtoon, "series_look": check_series_look,
-               "older_face": check_older_face})
+               "older_face": check_older_face, "curved": check_curved})
