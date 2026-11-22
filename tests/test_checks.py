@@ -396,17 +396,40 @@ class InstalledModelTests(unittest.TestCase):
 
 
 class RepeatCheckTests(unittest.TestCase):
-    """The repeat check compares pieces of the picture (no list of kinds of things). Here a made-up "picture model"
-    sees colours: each piece's vector is its average colour, so a red square is like another red square."""
+    """The repeat check finds the things the picture's own words name (no list of kinds of things) and compares a
+    thing in the new part with the one such thing in the original. Here a made-up "thing finder" finds red
+    boxes ('red chair') and a made-up "picture model" sees colours."""
 
     @staticmethod
-    def colour_vectors(imgs, store):
+    def colour_vector(img, store):
         import numpy as np
-        v = np.array([np.asarray(i.convert("RGB"), float).reshape(-1, 3).mean(0) + 1.0 for i in imgs])
-        v = v - v.mean(1, keepdims=True) * 0.9   # colour, not brightness
-        return v / (np.linalg.norm(v, axis=1, keepdims=True) + 1e-9)
+        v = np.asarray(img.convert("RGB"), float).reshape(-1, 3).mean(0) + 1.0
+        v = v - v.mean() * 0.9   # colour, not brightness
+        return v / (np.linalg.norm(v) + 1e-9)
 
-    def picture(self, new_has_red: bool, original_reds: int, red_by_join: bool = False):
+    @staticmethod
+    def red_things(img, phrases, store, box_threshold=0.35, text_threshold=0.25):
+        import numpy as np
+        if "red chair" not in phrases:
+            return []
+        a = np.asarray(img.convert("RGB"), int)
+        red = (a[..., 0] > 150) & (a[..., 1] < 80)
+        cols = np.where(red.any(0))[0]
+        out, run = [], []
+        for x in cols:
+            if run and x != run[-1] + 1:
+                out.append(run)
+                run = []
+            run.append(x)
+        if run:
+            out.append(run)
+        found = []
+        for r in out:
+            rows = np.where(red[:, r[0]:r[-1] + 1].any(1))[0]
+            found.append({"label": "red chair", "score": 0.6, "box": [float(r[0]), float(rows[0]), float(r[-1] + 1), float(rows[-1] + 1)]})
+        return found
+
+    def picture(self, new_has_red: bool, original_reds: int, red_by_join: bool = False, big_red: bool = False):
         from PIL import ImageDraw
         img = Image.new("RGB", (1000, 500), (200, 200, 200))   # the original is the right 60 % (x 400-1000)
         d = ImageDraw.Draw(img)
@@ -414,33 +437,51 @@ class RepeatCheckTests(unittest.TestCase):
             d.rectangle((x, 180, x + 110, 300), fill=(200, 30, 30))
         if red_by_join:   # a red thing cut by the join, completed on the new side
             d.rectangle((330, 180, 470, 300), fill=(200, 30, 30))
+        if big_red:       # a red floor across the whole original, carried on into the new part
+            d.rectangle((0, 420, 1000, 500), fill=(200, 30, 30))
         if new_has_red:
             d.rectangle((60, 180, 170, 300), fill=(200, 30, 30))
         return img
 
-    def check(self, img):
+    def check(self, img, things=("red chair",)):
         from app.checks.marks import Marks
         from app.checks.run import Request, check_repeats
-        with mock.patch.object(m, "image_vectors", side_effect=self.colour_vectors):
-            return check_repeats(img, Request(keep_box=(0.4, 0, 1, 1)), FakeStore(), Marks().get("repeats", "painted"))
+        with mock.patch.object(m, "find_things", side_effect=self.red_things), \
+                mock.patch.object(m, "image_vector", side_effect=self.colour_vector):
+            return check_repeats(img, Request(keep_box=(0.4, 0, 1, 1), things=list(things)), FakeStore(),
+                                 Marks().get("repeats", "painted"))
 
     def test_a_copy_of_a_one_of_a_kind_thing_fails(self):
-        """A red thing that appears once in the original, copied into the new part: fails, and says where"""
+        """A red chair that appears once in the original, copied into the new part: fails, and says where"""
         res = self.check(self.picture(new_has_red=True, original_reds=1))
         self.assertFalse(res["ok"], res)
-        self.assertLess(res["where"][0][2], 0.4)   # the copy is in the new part
+        self.assertIn("red chair", res["why"])
+        self.assertLess(res["found"][0]["where"][0][2], 400)   # the copy is in the new part
 
     def test_a_plain_extension_passes(self):
         """New part with only the background: passes"""
         self.assertTrue(self.check(self.picture(new_has_red=False, original_reds=1))["ok"])
 
     def test_a_thing_the_original_already_repeats_may_come_back(self):
-        """The original already has three red things in a row: one more in the new part is fine"""
+        """The original already has three red chairs in a row: one more in the new part is fine"""
         self.assertTrue(self.check(self.picture(new_has_red=True, original_reds=3))["ok"])
 
     def test_a_thing_cut_by_the_join_may_be_completed(self):
-        """A red thing on both sides of the join (completed, not copied): passes"""
+        """A red chair on both sides of the join (completed, not copied): passes"""
         self.assertTrue(self.check(self.picture(new_has_red=False, original_reds=0, red_by_join=True))["ok"])
+
+    def test_a_part_of_the_place_carries_on(self):
+        """Something as wide as the place (a floor, mountains) carries on into the new part: passes"""
+        self.assertTrue(self.check(self.picture(new_has_red=False, original_reds=0, big_red=True))["ok"])
+
+    def test_skipped_when_the_words_name_nothing(self):
+        res = self.check(self.picture(new_has_red=True, original_reds=1), things=())
+        self.assertIsNone(res["ok"], res)   # skipped: says why, fails nothing
+
+    def test_things_come_from_the_pictures_own_words(self):
+        from app.checks.run import things_in
+        self.assertEqual(things_in("a made-up cosy reading room with a green armchair, a standing lamp and a bookshelf, "
+                                   "no people"), ["reading room", "green armchair", "standing lamp", "bookshelf"])
 
 
 class PlaceKeptTests(unittest.TestCase):

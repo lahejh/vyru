@@ -25,6 +25,7 @@ FILES = {
     "prompt_image": ("prompt", "vision_model_fp16.onnx", 9),
     "prompt_text": ("prompt", "text_model_fp16.onnx", 9),
     "objects": ("dfine", "model.onnx", 11),
+    "things": ("gdino", "model.onnx", 27),   # any kind of thing, named in words (Grounding DINO tiny)
 }
 PROMPT_TOKENIZER = ("prompt", "tokenizer.json")
 
@@ -110,6 +111,16 @@ class ModelStore:
                 self.load_seconds[name] = round(time.perf_counter() - t0, 2)
             return self._sessions[name]
 
+    def gdino_tokenizer(self):
+        with self._lock:
+            if getattr(self, "_gdino_tok", None) is None:
+                path = self.folder / "gdino" / "tokenizer.json"
+                if not path.is_file():
+                    raise ModelMissing("things")
+                from tokenizers import Tokenizer
+                self._gdino_tok = Tokenizer.from_file(str(path))
+            return self._gdino_tok
+
     def tokenizer(self):
         with self._lock:
             if self._tokenizer is None:
@@ -138,6 +149,7 @@ class ModelStore:
         with self._lock:
             self._sessions.clear()
             self._ocr = None
+            self._gdino_tok = None
             self._tokenizer = None
             self.cache.clear()
         gc.collect()

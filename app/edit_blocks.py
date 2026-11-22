@@ -24,7 +24,7 @@ def _source(ctx, params) -> Path:
 def _run_edit(ctx, params, src: Path, instruction: str, extra_images: list[str] | None = None, checks=("blur",),
               mask: Path | None = None, reference: Path | None = None, characters: list | None = None,
               negative: list[str] | None = None, people: int | None = None, keep_box: tuple | None = None,
-              after=None, instead=None):
+              after=None, instead=None, things: list[str] | None = None):
     """One MOSS edit of src (Picture 1) with checks and automatic redraws; returns (file, recipe, report).
     With a mask, only its white part may change (the sampler leaves the rest alone). after(path) -> path
     finishes each try before it is checked (an extension gets its original pixels back first)."""
@@ -40,7 +40,8 @@ def _run_edit(ctx, params, src: Path, instruction: str, extra_images: list[str] 
     # (fix a spot, extend, outfit swap) measures with the style the picture was made in
     style = params.get("style") or _made_in_style(ctx, params)
     request = Request(subject="", style=style, characters=list(characters or []), people=people, keep_box=keep_box,
-                      checks=list(checks) if params.get("checks") != [] else [], source=str(src if not mask else reference or src))
+                      checks=list(checks) if params.get("checks") != [] else [], source=str(src if not mask else reference or src),
+                      things=list(things or []))
 
     def draw(fixes, seed):
         if instead and (instead[0] in fixes.get("reasons", []) or params.get("_force_instead")):   # another way to draw once this check has failed
@@ -161,6 +162,16 @@ def _extend(ctx, params):
                    + (f" {NOBODY}" if nobody and "person" not in note.lower() else ""))
     box = (sides["left"] / full_w, sides["top"] / full_h, (sides["left"] + w) / full_w, (sides["top"] + h) / full_h)
     checks = ("blur", "seam", "repeats") + (("count",) if nobody else ())
+    # the things the picture's own words name, for the repeat check (no list of kinds): Vyru's own words when it
+    # made the picture, else Gemma's description of it
+    from .checks.run import things_in
+    words = scene
+    if not words and "repeats" in checks and params.get("checks") != []:
+        try:
+            words = _describe(ctx, src)
+        except Exception:  # noqa: BLE001 - without a description the repeat check is skipped
+            words = ""
+    things = things_in(words)
     def original_back(edited: Path) -> Path:
         with Image.open(edited) as e, Image.open(src) as o:   # the original keeps its exact pixels
             e = e.convert("RGB").resize((w + sides["left"] + sides["right"], h + sides["top"] + sides["bottom"]))
@@ -178,7 +189,7 @@ def _extend(ctx, params):
     out, recipe, report = _run_edit(ctx, params, canvas, instruction, mask=mask,
                                     reference=None if variant.startswith("canvas") else src, checks=checks,
                                     negative=[NOBODY_NEGATIVE] if nobody else None, people=0 if nobody else None,
-                                    keep_box=box, after=original_back)
+                                    keep_box=box, after=original_back, things=things)
     out = Path(out)
     recipe["sides"] = sides
     return _finish(ctx, params, out, recipe, report, "extend")

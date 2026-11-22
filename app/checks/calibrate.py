@@ -24,7 +24,7 @@ def _box(orig_size, ext_size, way):
 def _measure(item: dict, folder: Path, store):
     """(score, passes with the mark?) for one labelled item."""
     from PIL import Image
-    from .run import face_on_object, join_scores, place_similarity, repeat_score
+    from .run import face_on_object, join_scores, place_similarity
     marks = Marks()
     files = [folder / "images" / f for f in item["files"]]
     if item["kind"] == "object_face":
@@ -36,8 +36,10 @@ def _measure(item: dict, folder: Path, store):
         return score, score >= marks.get("layout_kept", "drawn")["min_place"]
     box = _box(a.size, b.size, item.get("way"))
     if item["kind"] == "repeats":
-        found = repeat_score(b, box, store)
-        return found["lift"], found["lift"] <= marks.get("repeats", "drawn")["max_lift"]
+        from .run import repeated_things
+        pairs = repeated_things(b, box, item.get("things") or [], store, original=a.convert("RGB"))
+        score = pairs[0]["likeness"] if pairs else 0.0
+        return score, score < marks.get("repeats", "drawn")["max_likeness"]
     if item["kind"] == "seam":
         mark = marks.get("seam", "drawn")
         sides = join_scores(b, box)

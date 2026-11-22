@@ -320,3 +320,81 @@ def crop(img: Image.Image, box, pad: float = 0.05) -> Image.Image:
     x0, y0, x1, y1 = box
     px, py = (x1 - x0) * pad, (y1 - y0) * pad
     return img.crop((max(0, int(x0 - px)), max(0, int(y0 - py)), min(img.width, int(x1 + px)), min(img.height, int(y1 + py))))
+
+
+# ---------------------------------------------------------------- any kind of thing, named in words (Grounding DINO)
+
+def find_things(img: Image.Image, phrases: list[str], store, box_threshold: float = 0.35,
+                text_threshold: float = 0.25) -> list[dict]:
+    """Boxes of the things the words name, whatever they are (not only the 80 kinds the object detector knows):
+    [{"label": phrase, "score", "box": [x0, y0, x1, y1] in pixels}]."""
+    phrases = [p.strip().lower().rstrip(".") for p in phrases if p and p.strip()][:20]
+    if not phrases:
+        return []
+    if len(phrases) > 1:
+        # one phrase at a time: with several, the saved model scores the later ones far too low (measured:
+        # a bookshelf 0.72 alone, 0.20 after "lamp ."), so each thing gets a pass of its own
+        out = []
+        for phrase in dict.fromkeys(phrases):
+            out += find_things(img, [phrase], store, box_threshold, text_threshold)
+        return sorted(out, key=lambda f: -f["score"])
+    sess = store.session("things")
+    tok = store.gdino_tokenizer()
+    text = " . ".join(phrases) + " ."
+    enc = tok.encode(text)
+    ids = np.array([enc.ids[:256]], dtype=np.int64)
+    # each phrase is scored by its last word (the thing itself: "lamp" in "table lamp", so a table doesn't
+    # count as a table lamp - a real check found that), from the tokens inside that word's letters
+    heads, at = [], 0
+    for phrase in phrases:
+        start = text.index(phrase, at)
+        last = phrase.rsplit(" ", 1)[-1]
+        h0 = start + len(phrase) - len(last)
+        heads.append([k for k, (a, b) in enumerate(enc.offsets[:256]) if b > a and a >= h0 and b <= start + len(phrase)])
+        at = start + len(phrase)
+    W, H = img.size
+    side = 800   # the model was saved for 800×800: the picture is fitted in and the rest masked out
+    scale = side / max(W, H)
+    w, h = max(1, int(round(W * scale))), max(1, int(round(H * scale)))
+    x = np.zeros((side, side, 3), np.float32)
+    x[:h, :w] = np.asarray(img.convert("RGB").resize((w, h), Image.BILINEAR), dtype=np.float32) / 255.0
+    x = ((x - np.array([0.485, 0.456, 0.406], np.float32)) / np.array([0.229, 0.224, 0.225], np.float32))
+    x = x.transpose(2, 0, 1)[None].astype(np.float32)
+    mask = np.zeros((1, side, side), dtype=np.int64)
+    mask[0, :h, :w] = 1
+    feeds = {"pixel_values": x, "input_ids": ids, "attention_mask": np.ones_like(ids),
+             "token_type_ids": np.zeros_like(ids), "pixel_mask": mask}
+    names = {i.name for i in sess.get_inputs()}
+    outs = dict(zip([o.name for o in sess.get_outputs()], sess.run(None, {k: v for k, v in feeds.items() if k in names})))
+    logits, boxes = outs["logits"][0], outs["pred_boxes"][0]
+    probs = 1 / (1 + np.exp(-logits))
+    found = []
+    for q in range(probs.shape[0]):
+        best, label = 0.0, None
+        for phrase, head in zip(phrases, heads):
+            s_ = float(probs[q, head].max()) if head else 0.0
+            if s_ > best:
+                best, label = s_, phrase
+        if label is None or best < max(box_threshold, text_threshold):
+            continue
+        cx, cy, bw, bh = boxes[q]
+        found.append({"label": label, "score": round(best, 3),
+                      "box": [float((cx - bw / 2) * W), float((cy - bh / 2) * H), float((cx + bw / 2) * W), float((cy + bh / 2) * H)]})
+    out = []
+    for label in {f["label"] for f in found}:
+        group = [f for f in found if f["label"] == label]
+        keep = nms(np.array([f["box"] for f in group]), np.array([f["score"] for f in group]), 0.5)
+        kept = []
+        for f in sorted((group[k] for k in keep), key=lambda f: -f["score"]):
+            # a part of a thing found again inside it (a bookshelf's lower shelves) is the same thing
+            if not any(_inside(f["box"], g["box"]) > 0.7 for g in kept):
+                kept.append(f)
+        out += kept
+    return sorted(out, key=lambda f: -f["score"])
+
+
+def _inside(a, b) -> float:
+    """How much of box a lies inside box b (0-1)."""
+    w = min(a[2], b[2]) - max(a[0], b[0])
+    h = min(a[3], b[3]) - max(a[1], b[1])
+    return max(0.0, w) * max(0.0, h) / max(1e-6, (a[2] - a[0]) * (a[3] - a[1]))

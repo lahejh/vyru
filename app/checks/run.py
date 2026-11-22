@@ -11,6 +11,7 @@ from __future__ import annotations
 import difflib
 import re
 import time
+from pathlib import Path
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -39,6 +40,7 @@ class Request:
     kind: str | None = None                              # "panel" for webtoon panels (their own marks)
     source: str | None = None                            # the picture an edit started from (layout check)
     keep_box: tuple | None = None                        # where the original sits in an extended picture (0-1)
+    things: list = field(default_factory=list)           # the things the picture's own words name (repeat check)
 
     @classmethod
     def from_params(cls, params: dict) -> "Request":
@@ -366,81 +368,111 @@ def check_seam(img, req, store, mark) -> dict:
                                               f"join, {scores[bad[0]][0]:.2f} / {scores[bad[0]][1]:.1f}).", score=scores, mark=mark)
 
 
-def _tiles(x0, y0, x1, y1, side, step):
-    """Squares of `side` pixels covering a rectangle (the last row and column moved in to end at its edge)."""
-    if x1 - x0 < side or y1 - y0 < side:
+_SPLIT = re.compile(r",|;|\.|\band\b|\bwith\b|\bbeside\b|\bnext to\b|\bnear\b|\bunder\b|\bon\b|\bin\b|"
+                    r"\bat\b|\bby\b|\bof\b|\bwhile\b|\bwhere\b", re.I)
+_LEAD = re.compile(r"^(?:a|an|the|some|two|three|four|several|many|its|their|his|her|made-up|cosy|cozy)\s+", re.I)
+
+
+def things_in(words: str, limit: int = 12) -> list[str]:
+    """Short phrases for the things a picture's own words name ('a green armchair, a standing lamp and a
+    bookshelf' -> ['green armchair', 'standing lamp', 'bookshelf']), with no list of kinds of things."""
+    out = []
+    for chunk in _SPLIT.split(words or ""):
+        chunk = chunk.strip()
+        while _LEAD.match(chunk):
+            chunk = _LEAD.sub("", chunk, count=1)
+        n = len(chunk.split())
+        if 1 <= n <= 4 and not re.search(r"\d|light|style|shot|view|picture|scene|no people|nobody", chunk, re.I):
+            low = chunk.lower()
+            if low not in out:
+                out.append(low)
+    return out[:limit]
+
+
+def _across(a, b, keep, W, H) -> bool:
+    """A thing of the original cut by the join and its other half in the new part: both reach the join."""
+    tol_x, tol_y = 0.02 * W, 0.02 * H
+    for edge, horizontal in ((keep[0], True), (keep[2], True), (keep[1], False), (keep[3], False)):
+        tol = tol_x if horizontal else tol_y
+        i0, i1 = (0, 2) if horizontal else (1, 3)
+        if abs(b[i0] - edge) < tol or abs(b[i1] - edge) < tol:          # the original's thing touches this join
+            if abs(a[i0] - edge) < tol or abs(a[i1] - edge) < tol:      # and so does the new one
+                j0, j1 = (1, 3) if horizontal else (0, 2)
+                shared = min(a[j1], b[j1]) - max(a[j0], b[j0])
+                if shared > 0.5 * min(a[j1] - a[j0], b[j1] - b[j0]):
+                    return True
+    return False
+
+
+def repeated_things(img, box, things: list[str], store, original=None, threshold: float = 0.25) -> list[dict]:
+    """Near-copies beside an extension's join, for any kind of thing the picture's words name. The things are
+    found by their words (Grounding DINO) in the original and, separately, in each new strip (so they are not
+    too small to find). A thing in a new strip that has exactly one thing of the same words in the original, and
+    is not that thing carried on across the join, is compared with it (SigLIP 2 likeness of the two crops)."""
+    if not things:
         return []
-    xs = list(range(int(x0), int(x1 - side) + 1, max(1, int(step))))
-    ys = list(range(int(y0), int(y1 - side) + 1, max(1, int(step))))
-    if xs[-1] + side < x1 - 1:
-        xs.append(int(x1 - side))
-    if ys[-1] + side < y1 - 1:
-        ys.append(int(y1 - side))
-    return [(x, y, x + side, y + side) for y in ys for x in xs]
-
-
-def repeat_score(img, box, store, sizes=(0.25, 0.4)) -> dict:
-    """Near-copies in an extended picture, with no list of kinds of things: every square piece of the new part is
-    compared with every piece of the original (SigLIP 2 likeness), at two sizes. A piece of the original that
-    already looks like other pieces of the original (sky, a wall, a row of trees, shelves of books) may come
-    back; a one-of-a-kind piece (the one armchair, the one standing lamp) may not. The lift of a new piece is
-    how much closer it is to an original piece than anything else in the original is to that piece. Pieces right
-    across the join from each other are left out: that is a thing cut by the edge being completed.
-    Returns {"lift": highest lift, "where": [new piece box, original piece box] as shares of the picture}."""
     W, H = img.size
-    x0, y0, x1, y1 = box[0] * W, box[1] * H, box[2] * W, box[3] * H
-    ow, oh = x1 - x0, y1 - y0
-    best = {"lift": 0.0, "where": None, "likeness": 0.0}
-    strips = [r for r in ((0, 0, x0, H), (x1, 0, W, H), (x0, 0, x1, y0), (x0, y1, x1, H))
-              if r[2] - r[0] >= 16 and r[3] - r[1] >= 16]
-    for share in sizes:
-        side = int(share * min(ow, oh))
-        if side < 24:
+    kx0, ky0, kx1, ky1 = box[0] * W, box[1] * H, box[2] * W, box[3] * H
+    keep = (kx0, ky0, kx1, ky1)
+    if original is None:
+        original = img.crop(tuple(int(v) for v in keep))
+    sx, sy = (kx1 - kx0) / original.width, (ky1 - ky0) / original.height
+    old = []
+    for f in m.find_things(original, things, store, box_threshold=threshold):
+        # a place's own parts (mountains, sky, a rug, the floor) carry on and may come back; only things of
+        # a size that is one of a kind count (measured: a mountain range 0.90 alike in a wider landscape)
+        bw, bh = (f["box"][2] - f["box"][0]) / original.width, (f["box"][3] - f["box"][1]) / original.height
+        if bw * bh > 0.25 or bw > 0.6:
             continue
-        old = _tiles(x0, y0, x1, y1, side, side / 2)
-        new = []
-        for r in strips:
-            s = min(side, int(r[2] - r[0]), int(r[3] - r[1]))
-            if s >= 0.6 * side:
-                new += _tiles(*r, s, s / 2)
-        if len(old) < 3 or not new:
-            continue
-        vo = m.image_vectors([img.crop(t) for t in old], store)
-        vn = m.image_vectors([img.crop(t) for t in new], store)
-        self_sim = vo @ vo.T
-        far = np.array([[abs((a[0] + a[2]) - (b[0] + b[2])) >= 1.5 * side or abs((a[1] + a[3]) - (b[1] + b[3])) >= 1.5 * side
-                         for b in old] for a in old])
-        alike_elsewhere = np.where(far, self_sim, -1.0).max(1)          # how common each original piece is
-        sim = vn @ vo.T
-
-        def by_join(a, b):
-            """Both pieces touch the join from either side, facing each other."""
-            gap = side * 0.75
-            if a[2] <= x0 + 1 or a[0] >= x1 - 1:     # new piece left or right of the original
-                near_a = min(abs(a[2] - x0), abs(a[0] - x1)) < gap
-                near_b = min(abs(b[0] - x0), abs(b[2] - x1)) < gap
-                return near_a and near_b and abs((a[1] + a[3]) - (b[1] + b[3])) / 2 < side
-            near_a = min(abs(a[3] - y0), abs(a[1] - y1)) < gap
-            near_b = min(abs(b[1] - y0), abs(b[3] - y1)) < gap
-            return near_a and near_b and abs((a[0] + a[2]) - (b[0] + b[2])) / 2 < side
-        for i, a in enumerate(new):
-            for j, b in enumerate(old):
-                lift = float(sim[i, j] - alike_elsewhere[j])
-                if lift > best["lift"] and not by_join(a, b):
-                    best = {"lift": round(lift, 3), "likeness": round(float(sim[i, j]), 3),
-                            "where": [[round(a[0] / W, 3), round(a[1] / H, 3), round(a[2] / W, 3), round(a[3] / H, 3)],
-                                      [round(b[0] / W, 3), round(b[1] / H, 3), round(b[2] / W, 3), round(b[3] / H, 3)]]}
-    return best
+        b = f["box"]
+        old.append({**f, "box": [kx0 + b[0] * sx, ky0 + b[1] * sy, kx0 + b[2] * sx, ky0 + b[3] * sy]})
+    margin_x, margin_y = 0.12 * (kx1 - kx0), 0.12 * (ky1 - ky0)
+    strips = [s for s in ((0, 0, kx0 + margin_x, H), (kx1 - margin_x, 0, W, H),
+                          (0, 0, W, ky0 + margin_y), (0, ky1 - margin_y, W, H))
+              if (s[2] - s[0]) * (s[3] - s[1]) > 0 and ((s[0] < kx0 - 2 and s[2] < kx1) or (s[2] > kx1 + 2 and s[0] > kx0)
+                                                         or (s[1] < ky0 - 2 and s[3] < ky1) or (s[3] > ky1 + 2 and s[1] > ky0))]
+    counts = {}
+    for o in old:
+        counts[o["label"]] = counts.get(o["label"], 0) + 1
+    single = [t for t in dict.fromkeys(o["label"] for o in old) if counts[t] == 1]
+    old = [o for o in old if o["label"] in single]
+    new = []
+    for s in strips if single else []:
+        part = img.crop(tuple(int(v) for v in s))
+        for f in m.find_things(part, single, store, box_threshold=threshold):
+            b = [f["box"][0] + s[0], f["box"][1] + s[1], f["box"][2] + s[0], f["box"][3] + s[1]]
+            if m._inside(b, keep) <= 0.5:                    # mostly in the new part
+                new.append({**f, "box": b})
+    pairs = []
+    for a in new:
+        b = next(o for o in old if o["label"] == a["label"])   # (kinds the original has several of may come back)
+        if m._inside(b["box"], a["box"]) > 0.3 or m._inside(a["box"], b["box"]) > 0.3 or _across(a["box"], b["box"], keep, W, H):
+            continue   # the same thing, carried on across the join
+        va, vb = m.image_vector(m.crop(img, a["box"]), store), m.image_vector(m.crop(img, b["box"]), store)
+        pairs.append({"kind": a["label"], "likeness": round(float(va @ vb), 3),
+                      "where": [[int(v) for v in a["box"]], [int(v) for v in b["box"]]]})
+    best = {}
+    for p in sorted(pairs, key=lambda p: -p["likeness"]):
+        best.setdefault(tuple(p["where"][0]), p)
+    return sorted(best.values(), key=lambda p: -p["likeness"])
 
 
 def check_repeats(img, req, store, mark) -> dict:
     if not req.keep_box:
         return _skip("repeats", "Not an extended picture.")
-    found = repeat_score(img, req.keep_box, store)
-    ok = found["lift"] <= mark["max_lift"]
-    return _result("repeats", ok, "" if ok else f"The new part repeats something that appears only once in the picture "
-                                                 f"(lift {found['lift']:.2f}, allowed up to {mark['max_lift']:.2f}).",
-                   score=found["lift"], where=found["where"], mark=mark)
+    things = req.things or things_in(req.subject)
+    if not things:
+        return _skip("repeats", "The picture's words name no things to compare.")
+    try:
+        original = m.load_rgb(req.source) if req.source and Path(req.source).exists() else None
+        pairs = repeated_things(img, req.keep_box, things, store, original=original)
+    except ModelMissing:
+        return _skip("repeats", "The thing finder (Grounding DINO) isn't installed yet.")
+    worst = pairs[0] if pairs else None
+    ok = not worst or worst["likeness"] < mark["max_likeness"]
+    return _result("repeats", ok, "" if ok else f"The new part repeats the {worst['kind']} from the picture (likeness "
+                                                 f"{worst['likeness']:.2f}).", score=worst["likeness"] if worst else 0.0,
+                   found=pairs[:3], mark=mark)
 
 
 def face_on_object(img, what: str, store) -> float:
