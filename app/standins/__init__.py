@@ -235,7 +235,9 @@ class FakeComfy(_Server):
                                          "FrameInterpolationModelLoader", "FrameInterpolate",
                                          "ImageToMask", "VAEEncode", "SetLatentNoiseMask", "ModelSamplingAuraFlow",
                                          "TemporalScoreRescaling", "MOSSImageControl", "EmptyLatentImage", "SamplerER_SDE",
-                                         "SamplerCustom"]
+                                         "SamplerCustom", "CLIPSetLastLayer", "IPAdapterModelLoader", "CLIPVisionLoader",
+                                         "IPAdapterAdvanced", "PrepImageForClipVision", "ImageBatch", "ControlNetLoader",
+                                         "ControlNetApplyAdvanced", "LoadImageMask", "ImageScaleBy", "AdjustBrightness"]
         super().__init__(_ComfyHandler)
 
     def _run(self, pid: str, graph: dict):

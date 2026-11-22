@@ -1,0 +1,278 @@
+"""The webtoon panel engine and the panel review, from your earlier manhwa pipeline (asked for 22 Nov 2026).
+
+Each panel gets two versions (seeds 41 and 42). With the Anima + Nova chain the work runs in stages so each model
+loads once: first every layout (Anima Turbo, plain sentences: who is where), then the card is freed, then every
+repaint (Nova Anime XL, Danbooru tags, the series' style copied from its reference panels, hires for small faces
+and wide places, brightness 1.08). A panel whose versions both fail the checks is drawn again with seeds 43 and up.
+Nothing is ever overwritten: every version keeps its own file; you pick, and the picks are saved in a file.
+
+Review: contact sheets in reading order (every version of every panel, your pick marked) and a reader page at
+phone width (390 px).
+"""
+from __future__ import annotations
+
+import html
+import json
+import time
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+SEEDS = (41, 42)
+FIRST_REDRAW = 43
+PHONE_WIDTH = 390
+
+
+def cards_for(store, panel: dict) -> list[dict]:
+    from .panels import find_character
+    out = []
+    for name in panel.get("characters", []):
+        c = find_character(store.cast(), name)
+        if c:
+            out.append(c)
+    return out
+
+
+def hires_for(panel: dict) -> float | None:
+    """Small faces (wide and full shots), monsters and detailed places get the hires pass."""
+    shot = (panel.get("shot") or "").lower()
+    if any(w in shot for w in ("wide", "full", "bird", "establishing")) or panel.get("hires"):
+        return 1.5
+    return None
+
+
+def engine_for(app, story: dict, style: str) -> dict:
+    from ..modelcards import choose
+    look = story.get("look") or {}
+    return choose(app, "panel", style, wanted=story.get("panel_model"),
+                  locked=look.get("engine") if look.get("locked") else None)
+
+
+def _version_file(folder: Path, n: int, i: int, seed: int, kind: str = "panel") -> Path:
+    d = folder / "panels" / f"chapter-{n:04d}"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / f"p{i + 1:03d}-{kind}-s{seed}-{time.time_ns()}.png"
+
+
+def _keep(ctx, got: list[str], target: Path) -> Path:
+    """Move ComfyUI's result to its own version file (never over an earlier one)."""
+    import shutil
+    shutil.move(str(got[0]), str(target))
+    for extra in got[1:]:
+        Path(extra).unlink(missing_ok=True)
+    return target
+
+
+def seeds_for(panel: dict) -> tuple:
+    """Two versions for a new panel (41, 42); a panel drawn before gets one more, with the next free seed (43 up)."""
+    used = [v.get("seed") for v in panel.get("versions") or [] if isinstance(v.get("seed"), int)]
+    return SEEDS if not used else (max(max(used) + 1, FIRST_REDRAW),)
+
+
+def draw_chain(ctx, store, folder: Path, n: int, todo: list[int], style: str, checks=None, change: str = "",
+               auto: bool = False) -> dict:
+    """Anima layouts for every panel and seed, then Nova repaints; checks; redraws for panels with no good version."""
+    from .. import prompts
+    from ..blocks import SHAPES, run_comfy
+    from ..checks import Request
+    from ..checks.redraw import summary
+    from ..graphs import ANIMA_NEGATIVE, anima_layout, nova_repaint
+    from .blocks import SHAPE_OF, _panel_subject
+    from .panels import cast_for, panel_prompt
+    from .tags import anima_sentences, panel_tags, style_weight
+    sb = store.storyboard(n)
+    story = store.story()
+    look = story.get("look") or {}
+    refs = [p for p in look.get("style_refs", []) if Path(p).is_file()][:4]
+    style_tags = look.get("style_tags", "")
+    plans = {}
+    for i in todo:
+        panel = sb["panels"][i]
+        cast = cast_for(store.cast(), panel)
+        cards = cards_for(store, panel)
+        sentences = anima_sentences(panel_prompt(prompts.style_words(style), panel, cast, change), cards, panel)
+        pos, neg = panel_tags(panel, cards, style_tags)
+        w, h = SHAPES[SHAPE_OF.get(panel.get("shape"), "square")]
+        plans[i] = {"sentences": sentences, "tags": pos, "negative": neg, "size": (w, h), "cards": cards,
+                    "style": style_weight(cards, float(look.get("style", 1.0))), "hires": hires_for(panel),
+                    "request": Request(subject=_panel_subject(panel, [c[0] for c in cast]), style=style,
+                                       people=len(cast) or None, kind="panel",
+                                       checks=[c for c in (checks if isinstance(checks, list) else
+                                                           ["blur", "stray_text", "count", "prompt_match"])])}
+    made = {i: [] for i in todo}
+    planned = {i: seeds_for(sb["panels"][i]) for i in todo}
+
+    def layout(i, seed, fixes=()):
+        p = plans[i]
+        got, recipe = run_comfy(ctx, anima_layout(), prompt=" ".join([p["sentences"], *fixes]), negative=ANIMA_NEGATIVE,
+                                seed=seed, width=p["size"][0], height=p["size"][1])
+        return _keep(ctx, got, _version_file(folder, n, i, seed, "layout"))
+
+    def repaint(i, seed, layout_file, extra_negative=()):
+        p = plans[i]
+        g = nova_repaint(style_refs=len(refs), style=p["style"], hires=p["hires"])
+        got, recipe = run_comfy(ctx, g, prompt=p["tags"], negative=", ".join([p["negative"], *extra_negative]),
+                                seed=seed, images=[str(layout_file)] + refs)
+        return _keep(ctx, got, _version_file(folder, n, i, seed)), recipe
+
+    # stage 1: every layout (Anima loads once)
+    layouts = {}
+    for i in todo:
+        for seed in planned[i]:
+            ctx.safe_point()
+            layouts[(i, seed)] = layout(i, seed)
+            ctx.progress(None)
+    ctx.app.comfy.free()
+    # stage 2: every repaint (Nova loads once), each checked
+    try:
+        for i in todo:
+            for seed in planned[i]:
+                ctx.safe_point()
+                file, recipe = repaint(i, seed, layouts[(i, seed)])
+                report = ctx.app.check(str(file), plans[i]["request"])
+                made[i].append(_add_version(ctx, store, folder, n, i, file, seed, recipe, report, change,
+                                            layouts[(i, seed)], plans[i], auto))
+        # stage 3: panels with no good version are drawn again (seeds 43 and up), layout then repaint
+        from ..checks.run import fixes_for
+        tries = int(ctx.app.settings.get("max_redraws") or 2)
+        for i in todo:
+            seed = max(planned[i][-1] + 1, FIRST_REDRAW)
+            start = seed
+            while not any(v["ok"] for v in made[i]) and seed < start + tries:
+                ctx.safe_point()
+                last = made[i][-1]
+                fixes = fixes_for(last["report"], plans[i]["request"], None)
+                lay = layout(i, seed, fixes["prompt"])
+                file, recipe = repaint(i, seed, lay, fixes["negative"])
+                report = ctx.app.check(str(file), plans[i]["request"])
+                made[i].append(_add_version(ctx, store, folder, n, i, file, seed, recipe, report, change, lay, plans[i],
+                                            auto))
+                seed += 1
+    finally:
+        ctx.app.check_models.release()
+    review = [i for i in todo if not any(v["ok"] for v in made[i])]
+    write_picks(store, folder, n)
+    return {"panels": len(todo), "versions": sum(len(v) for v in made.values()), "review": review,
+            "summary": {i: [v["ok"] for v in made[i]] for i in todo}}
+
+
+def _add_version(ctx, store, folder, n, i, file: Path, seed, recipe, report, change, layout_file, plan,
+                 auto: bool = False) -> dict:
+    from ..checks.redraw import summary
+    summ = summary(report)
+    recipe = {**recipe, "panel": {"chapter": n, "index": i}, "model": "anima_nova", "prompt": plan["tags"],
+              "layout_prompt": plan["sentences"], "negative": plan["negative"], "style_weight": plan["style"],
+              "hires": plan["hires"], "seed": seed}
+    tags = ["panel", f"chapter-{n}"] + (["review"] if summ and not summ["ok"] else [])
+    iid = ctx.app.library.add("result", f"Chapter {n} panel {i + 1} (seed {seed})", recipe=recipe,
+                              files={"image": [str(file)]}, tags=tags, data={"checks": summ} if summ else None)
+    if ctx.job.get("project_id"):
+        ctx.app.library.use(iid, ctx.job["project_id"])
+    version = {"file": str(file.relative_to(folder)), "layout": str(Path(layout_file).relative_to(folder)),
+               "seed": seed, "note": change, "checks": summ, "story": None, "item": iid, "made": time.time(),
+               "model": "anima_nova", "auto": auto}
+    passed = bool(summ is None or summ["ok"])
+
+    def fn(sb):
+        pn = sb["panels"][i]
+        before = len(pn.get("versions") or [])
+        pn.setdefault("versions", []).append(version)
+        if pn.get("picked"):
+            return sb   # your pick stands
+        ok = [k for k, v in enumerate(pn["versions"]) if (v.get("checks") or {}).get("ok", True)]
+        if before and passed and (change or auto):   # a redraw with a fix replaces the shown version
+            pn["chosen"] = len(pn["versions"]) - 1
+        elif not before or not ok or pn.get("chosen", 0) not in ok:   # the first version that passed is shown
+            pn["chosen"] = ok[0] if ok else 0
+        return sb
+    store.update_storyboard(n, fn)
+    return {"ok": bool(summ is None or summ["ok"]), "report": report, "file": str(file)}
+
+
+# ------------------------------------------------------------------ picks, contact sheets, reader page
+
+def pick(store, folder: Path, n: int, i: int, version: int) -> None:
+    """Your pick for a panel (kept in the storyboard and in the picks file)."""
+    def fn(sb):
+        pn = sb["panels"][i]
+        if not 0 <= version < len(pn.get("versions", [])):
+            raise IndexError(f"Panel {i + 1} has no version {version + 1}.")
+        pn["chosen"], pn["picked"] = version, True
+        return sb
+    store.update_storyboard(n, fn)
+    write_picks(store, folder, n)
+
+
+def write_picks(store, folder: Path, n: int) -> Path:
+    sb = store.storyboard(n)
+    rows = []
+    for k, pn in enumerate(sb.get("panels", [])):
+        vs = pn.get("versions") or []
+        if vs:
+            v = vs[pn.get("chosen", 0)]
+            rows.append({"panel": k + 1, "id": pn.get("id"), "version": pn.get("chosen", 0) + 1, "seed": v.get("seed"),
+                         "file": v["file"], "picked_by_you": bool(pn.get("picked")), "versions": len(vs)})
+    out = folder / "panels" / f"chapter-{n:04d}" / "picks.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"chapter": n, "picks": rows}, indent=1), encoding="utf-8")
+    return out
+
+
+def _font(size: int):
+    for name in ("DejaVuSans-Bold.ttf", "arialbd.ttf", "Arial Bold.ttf"):
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def contact_sheets(store, folder: Path, n: int, per_sheet: int = 8, thumb: int = 300) -> list[Path]:
+    """Every version of every panel in reading order, one row per panel, your pick framed in green."""
+    sb = store.storyboard(n)
+    panels = [(k, pn) for k, pn in enumerate(sb.get("panels", [])) if pn.get("versions")]
+    out_dir = folder / "panels" / f"chapter-{n:04d}" / "sheets"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for old in out_dir.glob("sheet-*.jpg"):
+        old.unlink()
+    files, f = [], _font(18)
+    for s in range(0, len(panels), per_sheet):
+        chunk = panels[s:s + per_sheet]
+        cols = max(len(pn["versions"]) for _, pn in chunk)
+        sheet = Image.new("RGB", (60 + cols * (thumb + 12), len(chunk) * (thumb + 40) + 10), (245, 245, 245))
+        d = ImageDraw.Draw(sheet)
+        for r, (k, pn) in enumerate(chunk):
+            y = 10 + r * (thumb + 40)
+            d.text((8, y + thumb // 2), f"{k + 1}", fill=(20, 20, 20), font=f)
+            for c, v in enumerate(pn["versions"]):
+                x = 60 + c * (thumb + 12)
+                try:
+                    with Image.open(folder / v["file"]) as im:
+                        im.thumbnail((thumb, thumb))
+                        sheet.paste(im, (x + (thumb - im.width) // 2, y + (thumb - im.height) // 2))
+                except OSError:
+                    d.rectangle((x, y, x + thumb, y + thumb), outline=(180, 0, 0))
+                ok = (v.get("checks") or {}).get("ok", True)
+                label = f"v{c + 1} · seed {v.get('seed')}" + ("" if ok else " · check failed")
+                d.text((x, y + thumb + 6), label, fill=(20, 20, 20) if ok else (170, 0, 0), font=f)
+                if c == pn.get("chosen", 0):
+                    d.rectangle((x - 4, y - 4, x + thumb + 4, y + thumb + 4), outline=(0, 150, 60), width=5)
+        path = out_dir / f"sheet-{s // per_sheet + 1:02d}.jpg"
+        sheet.save(path, quality=85)
+        files.append(path)
+    return files
+
+
+def reader_page(store, folder: Path, n: int, strip_files: list[Path]) -> Path:
+    """A page that shows the chapter's lettered parts at phone width (390 px), to read as a reader would."""
+    out = folder / "exports" / f"chapter-{n:04d}-reader.html"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    imgs = "\n".join(f'<img src="{html.escape(Path(p).relative_to(out.parent).as_posix())}" alt="part {k + 1}">'
+                     for k, p in enumerate(strip_files))
+    out.write_text(f"""<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Chapter {n}</title>
+<style>body{{margin:0;background:#222}}main{{max-width:{PHONE_WIDTH}px;margin:0 auto;background:#fff}}
+img{{display:block;width:100%;height:auto}}</style></head><body><main>
+{imgs}
+</main></body></html>""", encoding="utf-8")
+    return out

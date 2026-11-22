@@ -23,22 +23,21 @@ from pathlib import Path
 
 from .downloads import Item
 
-INSTALLED = [
-    {"id": "moss", "name": "MOSS image (pictures and edits)", "files": ["moss_image_sft_int8_convrot.safetensors",
-     "qwen3.5_9b_w4a8_gptq.safetensors", "flux2-vae_small.safetensors", "moss_image_edit_lora_rank_64_bf16.safetensors"],
-     "used_by": "Draw, character sheets, every edit, webtoon panels", "fits_12gb": True},
-    {"id": "minimax_h3", "name": "MiniMax H3 (video with sound)", "files": ["minimax_h3_fl2va_pruned_int8_convrot.safetensors",
-     "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", "minimax_h3_video_vae_int8_convrot.safetensors",
-     "minimax_h3_audio_vae_fp32.safetensors", "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors"],
-     "used_by": "Animate, carry on a video, long videos", "fits_12gb": True},
-    {"id": "anima", "name": "Anima (anime, light)", "files": ["anima-turbo-v1.1.safetensors"], "used_by": "Workflows you add", "fits_12gb": True},
-    {"id": "novaanime", "name": "NovaAnime XL (anime, SDXL)", "files": ["NovaAnimeXL_IL_v19.safetensors"], "used_by": "Workflows you add", "fits_12gb": True},
+UTILITIES = [
     {"id": "upscalers", "name": "Upscalers (Real-ESRGAN)", "files": ["RealESRGAN_x4plus.pth", "RealESRGAN_x4plus_anime_6B.pth"],
      "used_by": "Upscale, upscale for print", "fits_12gb": True},
     {"id": "birefnet", "name": "Background removal (BiRefNet)", "files": ["birefnet.safetensors"], "used_by": "Remove background", "fits_12gb": True},
-    {"id": "sfx", "name": "Stable Audio 3 small (sound effects)", "files": ["stable_audio_3_small_sfx.safetensors", "t5gemma_b_b_ul2.safetensors"],
-     "used_by": "Sound effects", "fits_12gb": True},
 ]
+
+
+def _installed_sets() -> list[dict]:
+    """The model sets Vyru was built with (from the model cards) and the helper models."""
+    from .modelcards import CARDS
+    return [{"id": c.id, "name": c.name, "files": list(c.files), "used_by": c.used_by, "fits_12gb": c.fits != "too big"}
+            for c in CARDS if c.base] + UTILITIES
+
+
+INSTALLED = _installed_sets()
 
 SUGGESTED = {
     "frame_interpolation": {"name": "Frame smoothing (FILM)", "purpose": "Smoother video: adds in-between frames.",
@@ -66,7 +65,9 @@ def model_status(app) -> dict:
         suggested.append({"id": sid, "name": s["name"], "purpose": s["purpose"], "size": s["size"], "fits_12gb": s["fits_12gb"],
                           "used_by": s["used_by"], "licence": s["item"].licence, "source": f"huggingface.co/{s['item'].repo}",
                           "files": files, "installed": all(index.has(f) for f in files)})
-    return {"installed": installed, "suggested": suggested, "models_dir": str(index.dir or ""),
+    from .modelcards import new_models, overview
+    return {"installed": installed, "suggested": suggested, "cards": overview(app), "new_models": new_models(app),
+            "models_dir": str(index.dir or ""),
             "internet_allowed": bool(app.settings.get("internet_allowed"))}
 
 

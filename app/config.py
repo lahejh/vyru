@@ -35,7 +35,7 @@ LABELS = {
     "temp_resume_c": "Carry on under (°C)", "temp_sustain_s": "Hot for (seconds)", "game_resume": "After a game",
     "game_list": "My games", "not_games": "Not games", "game_pause": "Pause for games", "overnight_start": "Overnight from", "overnight_end": "Overnight until",
     "stall_seconds": "Stuck after (seconds)", "question_level": "Questions before starting",
-    "max_redraws": "Automatic redraws", "check_device": "Checks run on",
+    "max_redraws": "Automatic redraws", "check_device": "Checks run on", "look_picks": "Look-test picks",
     "low_space_gb": "Low-space warning (GB)", "budget_total_gb": "Total budget (GB)",
     "budget_project_gb": "Budget per project (GB)", "update_check": "Update check", "internet_allowed": "Internet use",
     "mode": "Mode", "theme": "Theme", "storyboard_previews": "Storyboard previews",
@@ -70,6 +70,8 @@ SETTINGS: list[Setting] = [
     # guide
     Setting("question_level", "normal", "How many questions Gemma asks before starting.", choices=("fewer", "normal", "more")),
     Setting("max_redraws", 3, "Automatic redraws of a picture that fails the checks, before it waits for you.", minimum=0, maximum=10),
+    Setting("look_picks", {}, "The model you picked in a look test, per kind of picture (for example the realistic "
+            "look test); Vyru then uses it for that kind of picture until you change it."),
     Setting("check_device", "cpu", "Where the quality checks' measuring models run: the processor keeps the card free for "
             "ComfyUI between redraws; the card (DirectML) is faster but shares memory with ComfyUI.", choices=("cpu", "gpu")),
     # video and audio

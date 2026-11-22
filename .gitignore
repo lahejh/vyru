@@ -13,3 +13,5 @@ __pycache__/
 *.pyc
 inbox/
 calibration/
+materials/
+fonts/

@@ -177,7 +177,19 @@ def _panel_subject(panel: dict, cast_names: list[str]) -> str:
 
 def draw_panel(ctx, store: StoryStore, folder: Path, n: int, i: int, style: str, checks, change: str = "",
                auto: bool = False) -> dict:
-    """Draw (and check, and redraw) one panel; the kept picture becomes the panel's chosen version."""
+    """Draw (and check, and redraw) one panel; the kept picture becomes the panel's chosen version. With the
+    Anima + Nova chain, one more version is drawn by the panel engine."""
+    from .engine import draw_chain, engine_for
+    if engine_for(ctx.app, store.story(), style).get("id") == "anima_nova":
+        got = draw_chain(ctx, store, folder, n, [i], style, checks, change, auto=auto)
+        pn = store.storyboard(n)["panels"][i]
+        v = pn["versions"][pn.get("chosen", 0)]
+        return {"file": str(folder / v["file"]), "item": v["item"], "ok": i not in got["review"]}
+    return _draw_panel_moss(ctx, store, folder, n, i, style, checks, change, auto)
+
+
+def _draw_panel_moss(ctx, store: StoryStore, folder: Path, n: int, i: int, style: str, checks, change: str = "",
+                     auto: bool = False) -> dict:
     from .. import prompts
     from ..checks import Request
     from ..checks.redraw import draw_checked, summary
@@ -262,11 +274,19 @@ def _draw_panels(ctx, params):
         store.update_story({"style": style})
     only = params.get("only")
     todo = [i for i, p in enumerate(sb["panels"]) if (i in only if only else not p.get("versions"))]
+    from .engine import draw_chain, engine_for
+    engine = engine_for(ctx.app, store.story(), style)
+    ctx.app.log.write("panel_model", n=n, model=engine.get("id"), why=engine.get("why"))
+    if engine.get("id") == "anima_nova" and todo:
+        got = draw_chain(ctx, store, folder, n, todo, style, params.get("checks"), str(params.get("change") or ""))
+        ctx.app.log.write("panels_drawn", n=n, drawn=got["versions"], review=len(got["review"]))
+        return {"chapter": n, "versions": got["versions"], "review_panels": [i + 1 for i in got["review"]],
+                "model": engine["name"], "why": engine["why"], "files": []}
     files, review = [], []
     try:
         for k, i in enumerate(todo):
             ctx.safe_point()
-            got = draw_panel(ctx, store, folder, n, i, style, params.get("checks"), str(params.get("change") or ""))
+            got = _draw_panel_moss(ctx, store, folder, n, i, style, params.get("checks"), str(params.get("change") or ""))
             files.append(got["file"])
             if not got["ok"]:
                 review.append(got["item"])
@@ -274,7 +294,8 @@ def _draw_panels(ctx, params):
     finally:
         ctx.app.check_models.release()
     ctx.app.log.write("panels_drawn", n=n, drawn=len(files), review=len(review))
-    return {"chapter": n, "files": files, "review": review}
+    return {"chapter": n, "files": files, "review": review, "model": engine.get("name") or "MOSS Image",
+            "why": engine.get("why", "")}
 
 
 def _thumb_b64(path: Path, side: int = 1024) -> str:

@@ -201,3 +201,116 @@ def frame_smoothing(model_name: str, multiplier: int = 2) -> dict:
         "5": _n("CreateVideo", images=["4", 0], audio=["2", 1], fps=float(H3_FPS * multiplier)),
         "6": _n("SaveVideo", video=["5", 0], filename_prefix="video/vyru_smooth", **SAVE_VIDEO),
     }
+
+
+# ------------------------------------------------------------------ the webtoon panel engine (your earlier pipeline)
+# Anima Turbo places the people (sentences), Nova Anime XL repaints it in clean line art (Danbooru tags), with the
+# series' style copied from up to four reference panels; hires for small faces, monsters and detailed places.
+
+ANIMA_UNET = "anima-turbo-v1.1.safetensors"
+ANIMA_CLIP = "qwen_3_06b_base.safetensors"
+ANIMA_VAE = "qwen_image_vae.safetensors"
+NOVA_CKPT = "NovaAnimeXL_IL_v19.safetensors"
+NOVA_IPADAPTER = "noobIPAMARK1_mark1.safetensors"
+NOVA_CLIP_VISION = "CLIP-ViT-bigG-14-laion2B-39B-b160k.safetensors"
+NOVA_OPENPOSE = "noob_openpose_pre.safetensors"
+ANIMA_QUALITY = ("masterpiece, best quality. One single full-frame illustration of one moment, with no panel borders "
+                 "and no split frames. Thin clean lines, smooth soft gradient cel shading.")
+ANIMA_NEGATIVE = "worst quality, low quality, blurry, jpeg artifacts, speech bubble, text"
+NOVA_QUALITY = "masterpiece, best quality, amazing quality, very aesthetic, absurdres, newest"
+NOVA_NEGATIVE = ("worst quality, low quality, lowres, bad anatomy, bad hands, extra digits, jpeg artifacts, watermark, "
+                 "signature, speech bubble, text")
+
+
+def anima_layout(steps: int = 10, cfg: float = 1.0, shift: float = 3.0, from_sketch: bool = False,
+                 denoise: float = 0.8) -> dict:
+    """Anima Turbo: the layout pass (who is where). from_sketch: start from a flat colour sketch (true-scale
+    layouts, exact shapes) at the given denoise instead of from noise."""
+    g: dict[str, dict] = {}
+    if from_sketch:
+        g["20"] = _n("LoadImage", "Sketch", image="vyru_sketch.png")
+    g["1"] = _n("UNETLoader", unet_name=ANIMA_UNET, weight_dtype="default")
+    g["2"] = _n("ModelSamplingAuraFlow", model=["1", 0], shift=shift)
+    g["3"] = _n("CLIPLoader", clip_name=ANIMA_CLIP, type="stable_diffusion", device="default")
+    g["4"] = _n("VAELoader", vae_name=ANIMA_VAE)
+    g["5"] = _n("CLIPTextEncode", "Positive", clip=["3", 0], text=PROMPT)
+    g["6"] = _n("CLIPTextEncode", "Negative", clip=["3", 0], text=NEGATIVE)
+    if from_sketch:
+        g["7"] = _n("VAEEncode", "Sketch to latent", pixels=["20", 0], vae=["4", 0])
+    else:
+        g["7"] = _n("EmptyLatentImage", "Size", width=832, height=1216, batch_size=1)
+    g["8"] = _n("KSampler", model=["2", 0], positive=["5", 0], negative=["6", 0], latent_image=["7", 0], seed=41,
+                steps=steps, cfg=cfg, sampler_name="euler", scheduler="simple", denoise=denoise if from_sketch else 1.0)
+    g["9"] = _n("VAEDecode", samples=["8", 0], vae=["4", 0])
+    g["10"] = _n("SaveImage", images=["9", 0], filename_prefix="vyru_layout")
+    return g
+
+
+def nova_repaint(style_refs: int = 0, denoise: float = 0.6, steps: int = 28, cfg: float = 5.5, style: float = 1.0,
+                 hires: float | None = None, hires_denoise: float = 0.4, brightness: float = 1.08,
+                 from_image: bool = True, pose: bool = False, pose_strength: float = 0.9, pose_end: float = 0.8,
+                 mask: bool = False, width: int = 832, height: int = 1216) -> dict:
+    """Nova Anime XL: img2img over a layout (or a sketch, or from noise when from_image is False), with up to four
+    reference panels for the series' style (IP-Adapter, 'style transfer precise', averaged), an optional pose
+    (OpenPose stick figure, ControlNet), an optional mask (repaint one person only), an optional hires pass, and
+    the brightness finish. Image inputs, in order: layout, [mask], [pose], style references."""
+    if not 0 <= style_refs <= 4:
+        raise ValueError("Nova takes up to four style references")
+    g: dict[str, dict] = {}
+    if from_image:
+        g["20"] = _n("LoadImage", "Layout", image="vyru_layout.png")
+    if mask:
+        g["21"] = _n("LoadImageMask", "Repaint here", image="vyru_mask.png", channel="red")
+    if pose:
+        g["22"] = _n("LoadImage", "Pose", image="vyru_pose.png")
+    for i in range(style_refs):
+        g[f"3{i}"] = _n("LoadImage", f"Style reference {i + 1}", image=f"vyru_style_{i + 1}.png")
+        g[f"4{i}"] = _n("PrepImageForClipVision", f"Style reference {i + 1} for the adapter", image=[f"3{i}", 0],
+                        interpolation="LANCZOS", crop_position="center", sharpening=0.0)
+    g["1"] = _n("CheckpointLoaderSimple", ckpt_name=NOVA_CKPT)
+    g["2"] = _n("CLIPSetLastLayer", "Clip skip 2", clip=["1", 1], stop_at_clip_layer=-2)
+    model = ["1", 0]
+    if style_refs and style > 0:
+        refs = ["40", 0]
+        for i in range(1, style_refs):   # one batch of references, averaged by the adapter
+            g[f"5{i}"] = _n("ImageBatch", image1=refs, image2=[f"4{i}", 0])
+            refs = [f"5{i}", 0]
+        g["6"] = _n("IPAdapterModelLoader", ipadapter_file=NOVA_IPADAPTER)
+        g["7"] = _n("CLIPVisionLoader", clip_name=NOVA_CLIP_VISION)
+        g["8"] = _n("IPAdapterAdvanced", "Series style", model=model, ipadapter=["6", 0], image=refs, weight=style,
+                    weight_type="style transfer precise", combine_embeds="average", start_at=0.0, end_at=1.0,
+                    embeds_scaling="V only", clip_vision=["7", 0])
+        model = ["8", 0]
+    g["9"] = _n("CLIPTextEncode", "Positive", clip=["2", 0], text=PROMPT)
+    g["10"] = _n("CLIPTextEncode", "Negative", clip=["2", 0], text=NEGATIVE)
+    positive, negative = ["9", 0], ["10", 0]
+    if pose:
+        g["11"] = _n("ControlNetLoader", control_net_name=NOVA_OPENPOSE)
+        g["12"] = _n("ControlNetApplyAdvanced", "Pose", positive=positive, negative=negative, control_net=["11", 0],
+                     image=["22", 0], strength=pose_strength, start_percent=0.0, end_percent=pose_end, vae=["1", 2])
+        positive, negative = ["12", 0], ["12", 1]
+    if from_image:
+        g["13"] = _n("VAEEncode", "Layout to latent", pixels=["20", 0], vae=["1", 2])
+    else:
+        g["13"] = _n("EmptyLatentImage", "Size", width=width, height=height, batch_size=1)
+    latent = ["13", 0]
+    if mask:
+        g["14"] = _n("SetLatentNoiseMask", samples=latent, mask=["21", 0])
+        latent = ["14", 0]
+    g["15"] = _n("KSampler", "Repaint", model=model, positive=positive, negative=negative, latent_image=latent, seed=41,
+                 steps=steps, cfg=cfg, sampler_name="euler_ancestral", scheduler="normal",
+                 denoise=denoise if from_image else 1.0)
+    g["16"] = _n("VAEDecode", samples=["15", 0], vae=["1", 2])
+    image = ["16", 0]
+    if hires:
+        g["17"] = _n("ImageScaleBy", "Hires: larger", image=image, upscale_method="lanczos", scale_by=hires)
+        g["18"] = _n("VAEEncode", pixels=["17", 0], vae=["1", 2])
+        g["19"] = _n("KSampler", "Hires", model=model, positive=positive, negative=negative, latent_image=["18", 0],
+                     seed=41, steps=24, cfg=cfg, sampler_name="euler_ancestral", scheduler="normal", denoise=hires_denoise)
+        g["23"] = _n("VAEDecode", samples=["19", 0], vae=["1", 2])
+        image = ["23", 0]
+    if brightness and abs(brightness - 1.0) > 1e-3:
+        g["24"] = _n("AdjustBrightness", "Finish", images=image, factor=brightness)
+        image = ["24", 0]
+    g["25"] = _n("SaveImage", images=image, filename_prefix="vyru_panel")
+    return g

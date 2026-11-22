@@ -1,0 +1,245 @@
+"""Model cards and picking, the character prompt rules, and the webtoon panel engine (Anima + Nova, 22 Nov 2026)."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+from app import modelcards
+from app.graphs import NOVA_CKPT, anima_layout, nova_repaint
+from app.story import tags
+from app.server import route
+
+from .helpers import AppTestCase
+from .test_story import StoryTestCase
+
+
+def install(app, *card_ids):
+    """Empty made-up files with the cards' names in a made-up ComfyUI models folder."""
+    d = Path(tempfile.mkdtemp(prefix="vyru-models-"))
+    for cid in card_ids:
+        for f in modelcards.card(cid).files:
+            (d / "diffusion_models").mkdir(exist_ok=True)
+            (d / "diffusion_models" / f).write_bytes(b"made-up")
+    app.settings.set("comfy_models_dir", str(d))
+    app.apply_settings()
+    return d
+
+
+class ModelCardTests(AppTestCase):
+    def test_rules_pick_the_chain_for_webtoon_panels_and_say_why(self):
+        """Anima + Nova for anime panels when both are installed; MOSS when they aren't; the reason is given"""
+        install(self.app, "moss")
+        got = modelcards.choose(self.app, "panel", "manhwa")
+        self.assertEqual(got["id"], "moss")
+        install(self.app, "moss", "anima", "nova")
+        got = modelcards.choose(self.app, "panel", "manhwa")
+        self.assertEqual(got["id"], "anima_nova")
+        self.assertIn("Anima", got["why"])
+        self.assertEqual([o["id"] for o in got["options"]], ["anima_nova", "nova", "moss"])
+
+    def test_your_pick_then_the_locked_series_look_win_over_the_rules(self):
+        """Your own pick first, then the look locked for the series"""
+        install(self.app, "moss", "anima", "nova")
+        self.assertEqual(modelcards.choose(self.app, "panel", "manhwa", wanted="moss")["why"], "You picked it.")
+        got = modelcards.choose(self.app, "panel", "manhwa", locked="nova")
+        self.assertEqual((got["id"], got["why"]), ("nova", "Locked for this series in its look test."))
+
+    def test_a_downloaded_model_is_offered_only_after_its_quick_test(self):
+        """Z-Image installed but not tested: not offered; after a passed test it is, and a look-test pick wins"""
+        install(self.app, "moss", "zimage")
+        self.assertEqual([o["id"] for o in modelcards.choose(self.app, "picture", "realistic")["options"]], ["moss"])
+        modelcards.record_test(self.app, "zimage", True, 9.5, "made-up portrait looked right")
+        self.assertIn("zimage", [o["id"] for o in modelcards.choose(self.app, "picture", "realistic")["options"]])
+        self.app.settings.set("look_picks", {"picture:realistic": "zimage"})
+        got = modelcards.choose(self.app, "picture", "realistic")
+        self.assertEqual(got["id"], "zimage")
+        self.assertIn("look test", got["why"])
+
+    def test_gemma_chooses_only_between_level_models_from_their_cards(self):
+        """Realistic pictures before a look test: Gemma picks among the level ones; an invented id is ignored"""
+        install(self.app, "moss", "zimage", "klein4b")
+        for cid in ("zimage", "klein4b"):
+            modelcards.record_test(self.app, cid, True)
+        asked = []
+
+        def gemma(system, prompt):
+            asked.append(json.loads(prompt))
+            return {"pick": "zimage", "why": "Made-up: the request is a photo of a person."}
+        got = modelcards.choose(self.app, "picture", "realistic", text="a made-up photo", gemma=gemma)
+        self.assertEqual((got["id"], got["why"]), ("zimage", "Made-up: the request is a photo of a person."))
+        self.assertEqual(len(asked[0]["cards"]), 3)
+        got = modelcards.choose(self.app, "picture", "realistic", gemma=lambda s, p: {"pick": "dall-e"})
+        self.assertEqual(got["id"], "moss")   # the rule's pick stands
+
+    def test_nothing_fits_suggests_a_model_with_its_size(self):
+        """No lip-sync model: no pick, and a suggestion with its size and licence (download only with your OK)"""
+        install(self.app, "moss")
+        got = modelcards.choose(self.app, "lipsync")
+        self.assertIsNone(got["id"])
+        self.assertEqual(got["suggest"]["id"], "ltx23")
+        self.assertGreater(got["suggest"]["size_gb"], 1)
+
+    def test_new_model_files_are_listed_with_comfyuis_example_workflow(self):
+        """A model file no card knows is listed, with the saved ComfyUI example workflow that uses it"""
+        d = install(self.app, "moss")
+        (d / "diffusion_models" / "made_up_model_v1.safetensors").write_bytes(b"x")
+        (self.app.paths.logs / "comfy-templates").mkdir(parents=True, exist_ok=True)
+        (self.app.paths.logs / "comfy-templates" / "image_made_up.json").write_text(
+            '{"nodes": [{"widgets_values": ["made_up_model_v1.safetensors"]}]}', encoding="utf-8")
+        new = modelcards.new_models(self.app)
+        self.assertEqual([(n["file"], n["template"]) for n in new], [("made_up_model_v1.safetensors", "image_made_up")])
+
+    def test_models_screen_shows_every_card(self):
+        """Models and updates lists every card with installed, ready and what it is good at"""
+        install(self.app, "moss", "anima", "nova")
+        rows = {r["id"]: r for r in route(self.app, "GET", "/api/models", {}, {})["cards"]}
+        self.assertTrue(rows["anima_nova"]["ready"])
+        self.assertFalse(rows["zimage"]["installed"])
+        self.assertTrue(rows["zimage"]["can_download"])
+
+
+class TagRuleTests(unittest.TestCase):
+    MIRA = {"name": "Mira", "appearance": "a 46-year-old woman, short silver hair with teal tips, green eyes, wearing "
+                                          "a dark green coat"}
+    TARO = {"name": "Taro", "appearance": "a 52-year-old man, bald on the crown of his head, wearing a navy jacket"}
+
+    def test_outfit_colours_are_weighted_and_their_drift_colours_go_negative(self):
+        """(dark green coat:1.3) in the tags; teal and blue coats in the negative"""
+        t, n = tags.character_tags(self.MIRA)
+        self.assertIn("(dark green coat:1.3)", t)
+        self.assertIn("teal coat", n)
+
+    def test_tinted_hair_ends_and_age_rules(self):
+        """Teal tips: two-tone, gradient and teal hair; over 40: the age and 'young' in the negative; adult woman:
+        mature female, with child and petite in the negative"""
+        t, n = tags.character_tags(self.MIRA)
+        for want in ("two-tone hair", "gradient hair", "teal hair", "mature female", "40s"):
+            self.assertIn(want, t)
+        for want in ("young", "child", "petite"):
+            self.assertIn(want, n)
+        self.assertEqual(tags.style_weight([self.MIRA]), 0.5)
+
+    def test_bald_crown_in_both_prompts_and_back_views_hide_the_face(self):
+        """A bald crown is said in the tags and in Anima's sentences; a back view has 'face not visible' and no
+        face tags"""
+        t, _ = tags.character_tags(self.TARO, back_view=True)
+        self.assertIn("bald crown", t)
+        self.assertIn("face not visible", t)
+        self.assertFalse(any("eyes" in x for x in tags.character_tags(dict(self.MIRA), back_view=True)[0]))
+        s = tags.anima_sentences("Taro waits.", [self.TARO], {"placement": {"Taro": {"facing": "away"}}})
+        self.assertIn("bald on top of the head", s)
+        self.assertIn("face not visible", s)
+        self.assertNotIn("crown", s)
+
+    def test_face_words_never_reach_a_negative_and_misleading_words_are_replaced(self):
+        """Negatives drop parts naming a face; 'kettle hat' and 'weapon' are replaced"""
+        self.assertEqual(tags.clean_negative("blue eyes, teal coat, crooked nose, bad hands"), "teal coat, bad hands")
+        out = tags.replace_avoided("a made-up guard in a kettle hat holds a weapon")
+        self.assertNotIn("kettle hat", out)
+        self.assertNotIn("weapon", out)
+
+    def test_panel_tags_count_people_and_name_the_shot(self):
+        """1girl, 1boy and the shot; an empty scene says no humans"""
+        pos, neg = tags.panel_tags({"shot": "wide", "setting": "a made-up harbour"}, [self.MIRA, self.TARO])
+        self.assertIn("1girl, 1boy, wide shot", pos)
+        pos, neg = tags.panel_tags({"shot": "wide", "setting": "a made-up harbour"}, [])
+        self.assertIn("no humans", pos)
+        self.assertNotIn("eyes", neg)
+
+
+class PanelGraphTests(unittest.TestCase):
+    def test_nova_repaint_takes_the_layout_then_four_style_panels_averaged(self):
+        """Inputs in order (layout, style 1-4); IP-Adapter 'style transfer precise', averaged; brightness 1.08"""
+        g = nova_repaint(style_refs=4, hires=1.5)
+        loads = [k for k, n in g.items() if n["class_type"] in ("LoadImage", "LoadImageMask")]
+        self.assertEqual([g[k]["_meta"]["title"] for k in loads],
+                         ["Layout", "Style reference 1", "Style reference 2", "Style reference 3", "Style reference 4"])
+        ip = next(n for n in g.values() if n["class_type"] == "IPAdapterAdvanced")
+        self.assertEqual((ip["inputs"]["weight_type"], ip["inputs"]["combine_embeds"]), ("style transfer precise", "average"))
+        self.assertEqual(sum(1 for n in g.values() if n["class_type"] == "ImageBatch"), 3)
+        self.assertEqual(sum(1 for n in g.values() if n["class_type"] == "KSampler"), 2)   # repaint + hires
+        self.assertEqual(next(n for n in g.values() if n["class_type"] == "AdjustBrightness")["inputs"]["factor"], 1.08)
+        rep = next(n for n in g.values() if n["_meta"]["title"] == "Repaint")["inputs"]
+        self.assertEqual((rep["steps"], rep["cfg"], rep["sampler_name"], rep["denoise"]), (28, 5.5, "euler_ancestral", 0.6))
+        self.assertEqual(next(n for n in g.values() if n["class_type"] == "CheckpointLoaderSimple")["inputs"]["ckpt_name"],
+                         NOVA_CKPT)
+
+    def test_fight_repaint_has_pose_and_mask(self):
+        """A two-person fight: pose (ControlNet 0.9, ends at 0.8) and a mask so only one side is repainted"""
+        g = nova_repaint(style_refs=1, pose=True, mask=True, denoise=0.9, style=0.4)
+        cn = next(n for n in g.values() if n["class_type"] == "ControlNetApplyAdvanced")["inputs"]
+        self.assertEqual((cn["strength"], cn["end_percent"]), (0.9, 0.8))
+        self.assertTrue(any(n["class_type"] == "SetLatentNoiseMask" for n in g.values()))
+        loads = [n["_meta"]["title"] for n in g.values() if n["class_type"] in ("LoadImage", "LoadImageMask")]
+        self.assertEqual(loads, ["Layout", "Repaint here", "Pose", "Style reference 1"])
+
+    def test_anima_layout_uses_the_turbo_settings(self):
+        """Anima: shift 3, euler/simple, 10 steps, CFG 1; from a sketch at denoise 0.8"""
+        g = anima_layout()
+        k = next(n for n in g.values() if n["class_type"] == "KSampler")["inputs"]
+        self.assertEqual((k["steps"], k["cfg"], k["sampler_name"], k["scheduler"]), (10, 1.0, "euler", "simple"))
+        self.assertEqual(next(n for n in g.values() if n["class_type"] == "ModelSamplingAuraFlow")["inputs"]["shift"], 3.0)
+        g = anima_layout(from_sketch=True)
+        self.assertEqual(next(n for n in g.values() if n["class_type"] == "KSampler")["inputs"]["denoise"], 0.8)
+
+
+class PanelEngineTests(StoryTestCase):
+    def test_chapter_drawn_in_stages_two_versions_each_with_picks_sheets_and_reader_page(self):
+        """With Anima and Nova installed: every layout first, then the card is freed, then every repaint; two
+        versions per panel (seeds 41 and 42), none overwritten; picks file, contact sheets, reader page"""
+        from app.story import engine
+        install(self.app, "moss", "anima", "nova")
+        self.write_one()
+        self.store.update_story({"lengths": {"panels": "3-4"}})
+        frees = self.comfy.free_calls
+        job = self.run_job(route(self.app, "POST", f"/api/projects/{self.pid}/chapters/1/webtoon", {},
+                                 {"style": "manhwa"})["job"])
+        drawn = next(st for st in job["steps"] if st["block"] == "comic.draw_panels")
+        self.assertEqual(drawn["result"]["model"], "Anima layout + Nova repaint")
+        sb = self.store.storyboard(1)
+        n = len(sb["panels"])
+        kinds = ["layout" if any(x["class_type"] == "UNETLoader" for x in g.values()) else "repaint"
+                 for g in self.comfy.prompts.values()]
+        self.assertEqual(kinds[:2 * n], ["layout"] * (2 * n))
+        self.assertEqual(kinds[2 * n:4 * n], ["repaint"] * (2 * n))
+        self.assertGreater(self.comfy.free_calls, frees)
+        for p in sb["panels"]:
+            self.assertEqual([v["seed"] for v in p["versions"]][:2], [41, 42])
+        files = [v["file"] for p in sb["panels"] for v in p["versions"]]
+        self.assertEqual(len(files), len(set(files)))
+        folder = Path(self.store.root).parent
+        picks = json.loads((folder / "panels" / "chapter-0001" / "picks.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(picks["picks"]), n)
+        engine.pick(self.store, folder, 1, 0, 1)
+        picks = json.loads((folder / "panels" / "chapter-0001" / "picks.json").read_text(encoding="utf-8"))
+        self.assertEqual((picks["picks"][0]["version"], picks["picks"][0]["picked_by_you"]), (2, True))
+        sheets = engine.contact_sheets(self.store, folder, 1)
+        self.assertTrue(sheets and sheets[0].is_file())
+        parts = [Path(f) for f in job["steps"][-1]["result"]["files"]]
+        page = engine.reader_page(self.store, folder, 1, parts)
+        self.assertIn("max-width:390px", page.read_text(encoding="utf-8"))
+        tagged = [g for g in self.comfy.prompts.values() if any(x["class_type"] == "CheckpointLoaderSimple"
+                                                                 for x in g.values())]
+        text = json.dumps(tagged[0])
+        self.assertIn("1girl", text)
+        self.assertIn("(blue coat:1.3)", text)
+
+    def test_a_redo_adds_a_version_with_the_next_seed(self):
+        """Redrawing a panel keeps its versions and adds one with seed 43"""
+        install(self.app, "moss", "anima", "nova")
+        self.write_one()
+        self.store.update_story({"lengths": {"panels": "3-4"}})
+        self.run_job(route(self.app, "POST", f"/api/projects/{self.pid}/chapters/1/webtoon", {}, {"style": "manhwa"})["job"])
+        before = len(self.store.storyboard(1)["panels"][0]["versions"])
+        self.run_job(self.app.jobs.create("Redo", [{"name": "Draw", "block": "comic.draw_panels",
+                                                    "params": {"project": self.pid, "chapter": 1, "only": [0]}}],
+                                          "heavy", project_id=self.pid))
+        p = self.store.storyboard(1)["panels"][0]
+        self.assertEqual(len(p["versions"]), before + 1)
+        self.assertGreaterEqual(p["versions"][-1]["seed"], 43)
+
+
+if __name__ == "__main__":
+    unittest.main()
