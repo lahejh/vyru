@@ -154,7 +154,7 @@ def cast_for(chars, panel):
 
 
 # ------------------------------------------------------------ panel script clean-up (no Gemma needed)
-TYPES = {"speech", "thought", "shout", "narration", "sfx"}
+TYPES = {"speech", "thought", "shout", "monologue", "threat", "narration", "caption", "system", "sfx"}
 
 
 def _split_long(text, limit=18):
@@ -187,7 +187,7 @@ def normalise_panels(raw, chars):
             spk = (d.get("speaker") or "").strip()
             c = find_character(chars, spk)
             for piece in _split_long(text):
-                dialogue.append({"speaker": c["name"] if c else ("" if kind in ("narration", "sfx") else spk),
+                dialogue.append({"speaker": c["name"] if c else ("" if kind in ("narration", "caption", "system", "sfx") else spk),
                                  "type": kind, "text": piece[:240]})
         if not action and not dialogue:
             continue
@@ -212,7 +212,7 @@ def normalise_panels(raw, chars):
         shot = (pn.get("shot") or "medium").strip().lower()
         shape = pn.get("shape") if pn.get("shape") in ("tall", "wide", "square") else \
             ("wide" if "wide" in shot or "bird" in shot else "tall" if "full" in shot or "low" in shot else "square")
-        base = {"scene_change": scene_change, "shape": shape, "shot": shot, "setting": setting, "lighting": lighting, "wash": wash,
+        base = {"scene_change": scene_change, "flashback": bool(pn.get("flashback")), "shape": shape, "shot": shot, "setting": setting, "lighting": lighting, "wash": wash,
                 "characters": names, "placement": placement, "technique": bool(pn.get("technique")),
                 "action": action or "A reaction moment.",
                 "mood": (pn.get("mood") or "").strip(), "versions": [], "chosen": 0}

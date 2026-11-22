@@ -410,7 +410,7 @@ def _check_story(ctx, params):
 
 
 def webtoon_for_chapter(ctx, params) -> dict:
-    from ..exporting import save_slices
+    from ..exporting import save_chapter
     from .lettering import lettered_strip
     store = story_for(ctx, params)
     folder = project_folder(ctx, params)
@@ -425,17 +425,22 @@ def webtoon_for_chapter(ctx, params) -> dict:
             continue
         v = p["versions"][p.get("chosen", 0)]
         panels.append({"file": str(folder / v["file"]), "dialogue": p.get("dialogue", []),
-                       "characters": p.get("characters", []),
+                       "characters": p.get("characters", []), "scene_change": p.get("scene_change", False),
+                       "flashback": p.get("flashback", False),
                        "placement": p.get("placement", {}), "speaker_side": (v.get("story") or {}).get("speaker_side", "")})
     if not panels:
         raise PlainError(f"Chapter {n} has no drawn panels yet.", "no_panels")
     strip = lettered_strip(panels, int(params.get("width", 800)))
     out = folder / "exports" / time.strftime(f"chapter-{n:04d}-%Y%m%d-%H%M%S")
-    files = save_slices(strip, out, int(params.get("height", 1280)), int(params.get("quality", 92)))
+    saved = save_chapter(strip, out, int(params.get("height", 1280)), int(params.get("quality", 80)))
+    files = saved["parts"]
+    from .engine import reader_page
+    page = reader_page(store, folder, n, files)
 
     def fn(sb):
         sb["exported"] = time.time()
         return sb
     store.update_storyboard(n, fn)
     ctx.app.log.write("webtoon_exported", n=n, slices=len(files), missing=missing)
-    return {"files": [str(f) for f in files], "chapter": n, "missing_panels": missing}
+    return {"files": [str(f) for f in files], "chapter": n, "missing_panels": missing, "whole": str(saved["whole"]),
+            "phone": str(saved["phone"]), "reader_page": str(page)}

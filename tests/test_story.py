@@ -366,6 +366,49 @@ class LetteringTests(unittest.TestCase):
         self.assertEqual(script_of("바다"), "hangul")
         self.assertEqual(script_of("made-up"), "latin")
 
+    def test_every_bubble_kind_is_drawn_in_capitals(self):
+        """Speech, thought cloud, shout, inner monologue, black threat, caption box, system window and sound
+        effects; Latin text in capitals"""
+        from app.story.lettering import KINDS, draw_bubble, measure
+        from PIL import ImageDraw
+        img = Image.new("RGB", (800, 400), "white")
+        d = ImageDraw.Draw(img)
+        for kind in KINDS:
+            b = measure({"type": kind, "text": "Made-up words", "speaker": "Mira"})
+            self.assertEqual(b["text"], "MADE-UP WORDS")
+            draw_bubble(d, dict(b, x=40, y=40, side="left", tail=True), 380, 800)
+        threat = measure({"type": "threat", "text": "Made-up"})
+        img2 = Image.new("RGB", (400, 300), "white")
+        draw_bubble(ImageDraw.Draw(img2), dict(threat, x=20, y=20, side="left", tail=False), 280, 400)
+        self.assertEqual(img2.getpixel((20 + threat["w"] // 2, 24)), (20, 20, 20))   # a black bubble
+        self.assertEqual(measure({"type": "made-up kind", "text": "x"})["kind"], "speech")
+
+    def test_spacing_follows_the_strip_width_and_flashbacks_get_a_black_gutter(self):
+        """About 0.55 W between panels, 2.5 W at a scene change; a flashback panel sits on black"""
+        from app.story.lettering import gaps_for
+        p = self.dir / "p.png"
+        Image.new("RGB", (800, 800), (40, 90, 160)).save(p)
+        panels = [{"file": str(p), "dialogue": []}, {"file": str(p), "dialogue": []},
+                  {"file": str(p), "dialogue": [], "scene_change": True}, {"file": str(p), "dialogue": [], "flashback": True}]
+        gaps = gaps_for(panels, [layout(x, 800) for x in panels], 800)
+        self.assertEqual(gaps, [0, 440, 2000, 440])
+        strip = lettered_strip(panels)
+        top_of_flashback = 800 * 3 + 440 + 2000
+        self.assertEqual(strip.getpixel((5, top_of_flashback + 100)), (0, 0, 0))
+        self.assertEqual(strip.getpixel((5, 800 + 100)), (255, 255, 255))
+
+    def test_chapter_export_has_parts_one_whole_file_and_a_phone_copy(self):
+        """Parts at quality 80, the whole strip as JPEG (PNG past 65,000 px) and a 390 px phone copy"""
+        from app.exporting import save_chapter
+        strip = Image.new("RGB", (800, 3000), "white")
+        got = save_chapter(strip, self.dir / "out")
+        self.assertEqual(len(got["parts"]), 3)
+        self.assertEqual(got["whole"].suffix, ".jpg")
+        with Image.open(got["phone"]) as im:
+            self.assertEqual(im.width, 390)
+        tall = Image.new("RGB", (8, 66000), "white")
+        self.assertEqual(save_chapter(tall, self.dir / "tall")["whole"].suffix, ".png")
+
 
 class CloseUpSkinTests(unittest.TestCase):
     def test_close_ups_keep_the_skin_tone_of_the_full_look(self):

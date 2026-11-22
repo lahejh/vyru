@@ -34,7 +34,7 @@ ARC_SCHEMA = obj({"summary": S})
 SHOTS = ["extreme close-up", "close-up", "medium", "full body", "wide", "over-the-shoulder",
          "low angle", "high angle", "bird's-eye"]
 SCRIPT_SCHEMA = obj({"panels": arr(obj({
-    "scene_change": B,
+    "scene_change": B, "flashback": B,
     "shape": {"type": "string", "enum": ["tall", "wide", "square"]},
     "shot": S, "setting": S, "lighting": S, "wash": S, "technique": B,
     "characters": arr(obj({"name": S,
@@ -42,7 +42,8 @@ SCRIPT_SCHEMA = obj({"panels": arr(obj({
                            "facing": {"type": "string", "enum": ["left", "right", "viewer", "away"]}})),
     "action": S, "mood": S,
     "dialogue": arr(obj({"speaker": S, "type": {"type": "string",
-                                                 "enum": ["speech", "thought", "shout", "narration", "sfx"]},
+                                                 "enum": ["speech", "thought", "shout", "monologue", "threat",
+                                                          "narration", "caption", "system", "sfx"]},
                          "text": S})),
 }))})
 CHECK_SCHEMA = obj({"has_text": B, "matches": B, "facing_ok": B, "single_image": B, "duplicate": B, "problem": S,
@@ -341,7 +342,8 @@ PLACE, LIGHT AND COLOUR
 
 DIALOGUE
 - Mostly speech bubbles. Use narration only for a short place or time caption, or a brief inner thought, at most one in every four panels.
-- At most 3 entries per panel, and each at most 15 words. Split longer lines across panels. Types: speech, thought, shout, narration, sfx.
+- At most 3 entries per panel, and each at most 15 words. Split longer lines across panels. Types: speech, thought, shout, monologue (a character's inner voice), threat (a menacing line), narration, caption (a place or time label), system (a game-style system message, only in stories that have them), sfx.
+- "flashback" is true on panels set in the past.
 - Keep the important lines and each character's voice; cut exposition.
 - Keep continuity from panel to panel: hands, weapons, injuries, clothes, positions, light direction."""
     return [{"role": "system", "content": "You are a webtoon storyboard writer adapting a novel chapter into a Korean webtoon episode."},
