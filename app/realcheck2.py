@@ -391,3 +391,4 @@ def run(parts=ALL_PARTS, app: VyruApp | None = None, say=print) -> int:
 
 
 from . import realcheck3  # noqa: E402,F401  (the wider checks add themselves to CHECKS)
+from . import realcheck4  # noqa: E402,F401  (the 30-item build's checks)

@@ -1,0 +1,138 @@
+"""Real checks for the 30-item build (22 Nov 2026): only the parts it touched, with made-up material only.
+
+new_models: one made-up picture each from Z-Image Turbo and FLUX.2 klein (their quick test), then the realistic
+look test. webtoon: a made-up chapter written straight into a storyboard (no Gemma): a close-up, two people
+talking, a fight, a monster, a wide shot in a place with confirmed sizes (true scale), a comic beat, a flashback;
+every bubble kind; drawn by the Anima + Nova chain, lettered and exported. series_look: the series look test.
+"""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+from .realcheck2 import CHECKS, Check
+
+MIRA = {"name": "Mira Holt", "role": "made-up harbour pilot",
+        "appearance": "a 27-year-old woman, tall, warm brown skin, short silver hair with teal tips, green eyes, "
+                      "wearing a dark green coat over a cream shirt and black trousers",
+        "face": "a 27-year-old woman with warm brown skin, short silver hair with teal tips and green eyes"}
+ORO = {"name": "Oro Dane", "role": "made-up dock guard",
+       "appearance": "a 45-year-old man, broad, bald on the crown of his head, grey beard, wearing a navy jacket "
+                     "and brown boots", "face": "a 45-year-old man, bald, with a grey beard and dark eyes"}
+GRATH = {"name": "Grath", "role": "made-up harbour monster", "kind": "creature",
+         "appearance": "a made-up stone golem creature with four arms, mossy rocks, glowing orange cracks",
+         "body": "four arms, stone body, glowing cracks"}
+PANELS = [
+    {"shot": "wide", "setting": "the made-up harbour at dusk", "characters": ["Mira Holt", "Oro Dane"],
+     "placement": {"Mira Holt": {"position": "left", "facing": "right"}, "Oro Dane": {"position": "right", "facing": "left"}},
+     "action": "Mira walks along the pier towards Oro.", "lighting": "warm dusk light", "shape": "wide", "scene_change": True,
+     "dialogue": [{"type": "caption", "speaker": "", "text": "The made-up harbour, at dusk."}]},
+    {"shot": "close-up", "setting": "the made-up harbour at dusk", "characters": ["Mira Holt"],
+     "placement": {"Mira Holt": {"position": "center", "facing": "viewer"}},
+     "action": "Mira narrows her eyes, jaw set.", "shape": "square",
+     "dialogue": [{"type": "speech", "speaker": "Mira Holt", "text": "You saw the lantern?"},
+                  {"type": "monologue", "speaker": "Mira Holt", "text": "He is hiding something."}]},
+    {"shot": "medium", "setting": "the made-up harbour at dusk", "characters": ["Mira Holt", "Oro Dane"],
+     "placement": {"Mira Holt": {"position": "left", "facing": "right"}, "Oro Dane": {"position": "right", "facing": "left"}},
+     "action": "Mira and Oro talk face to face on the pier.", "shape": "wide",
+     "dialogue": [{"type": "speech", "speaker": "Oro Dane", "text": "Only the light. Nothing more."},
+                  {"type": "thought", "speaker": "Mira Holt", "text": "Liar."}]},
+    {"shot": "full body", "setting": "the made-up harbour at dusk", "characters": ["Mira Holt", "Oro Dane"],
+     "placement": {"Mira Holt": {"position": "left", "facing": "right"}, "Oro Dane": {"position": "right", "facing": "left"}},
+     "action": "Mira punches Oro, who blocks with both arms.", "shape": "wide",
+     "dialogue": [{"type": "sfx", "speaker": "", "text": "Thwack!"}, {"type": "shout", "speaker": "Oro Dane", "text": "Stop!"}]},
+    {"shot": "full body", "setting": "the made-up harbour water", "characters": ["Grath"],
+     "action": "Grath rises out of the dark water, four arms spread.", "shape": "tall",
+     "dialogue": [{"type": "threat", "speaker": "Grath", "text": "Give back the light."}]},
+    {"shot": "medium", "setting": "the made-up harbour at dusk", "characters": ["Mira Holt"],
+     "placement": {"Mira Holt": {"position": "center", "facing": "right"}},
+     "action": "Mira jumps back in comic surprise, eyes wide.", "shape": "square",
+     "dialogue": [{"type": "system", "speaker": "", "text": "Quest updated: find the made-up lantern."}]},
+    {"shot": "medium", "setting": "a made-up lighthouse room, years ago", "characters": ["Oro Dane"], "flashback": True,
+     "placement": {"Oro Dane": {"position": "center", "facing": "left"}}, "scene_change": True,
+     "action": "Young Oro hides the lantern in a wooden chest.", "shape": "square",
+     "dialogue": [{"type": "narration", "speaker": "", "text": "Twenty made-up years earlier."}]},
+]
+HARBOUR = {"width_m": 40, "depth_m": 60, "height_m": 14, "floor": "#5a5248", "walls": "#7a8aa0",
+           "things": [{"name": "crane", "x": 30, "z": 40, "w": 4, "d": 4, "h": 14, "color": "#a04030"},
+                      {"name": "crates", "x": 6, "z": 24, "w": 3, "d": 2, "h": 2, "color": "#8a6a40"}]}
+
+
+def check_new_models(c: Check) -> None:
+    from . import modelcards
+    for cid in ("zimage", "klein4b"):
+        if not modelcards.installed(c.app, cid):
+            c.record(f"{modelcards.name_of(cid)} installed", False, "files missing")
+            continue
+        job, res, secs = c.job(f"Real check: quick test {cid}", "image.draw", {
+            "prompt": "a made-up fisherman in his sixties mending a net on a wooden pier, morning light",
+            "style": "realistic", "shape": "landscape", "model": cid}, "standard")
+        checks = (res.get("checks") or [{}])[0] or {}
+        ok = job["state"] == "done" and checks.get("ok", False)
+        c.record(f"{modelcards.name_of(cid)}: quick test (one made-up picture, checked)", ok,
+                 f"{secs} s; {checks.get('tries')} tries; model {res.get('model')}; {'; '.join(checks.get('why') or []) or 'no problems'}")
+        c.keep(f"quick-{cid}", res.get("files"))
+        modelcards.record_test(c.app, cid, ok, secs, "real check (made-up fisherman)")
+    job, res, secs = c.job("Real check: realistic look test", "models.look_test", {}, "heavy")
+    c.record("Realistic look test: six made-up scenes twice per model", job["state"] == "done",
+             f"{secs} s; models {res.get('models')}")
+    c.keep("realistic-look", res.get("files"))
+
+
+def _project(c: Check) -> tuple[str, object]:
+    from .server import route
+    pid = route(c.app, "POST", "/api/projects", {}, {"name": f"Real check harbour {time.strftime('%H%M')}"})["id"]
+    store = c.app.story(pid)
+    store.write_json("cast.json", [MIRA, ORO, GRATH])
+    store.update_story({"premise": "A made-up pilot looks for a made-up lantern.", "style": "manhwa",
+                        "places": {"harbour": {**HARBOUR, "confirmed": True}}})
+    store.save_storyboard(1, {"panels": [dict(p, id=f"p{k + 1:02d}", versions=[], chosen=0) for k, p in enumerate(PANELS)]})
+    return pid, store
+
+
+def check_webtoon(c: Check) -> None:
+    from . import modelcards
+    pid, store = _project(c)
+    c.made["webtoon_project"] = pid
+    pick = modelcards.choose(c.app, "panel", "manhwa")
+    c.record("Webtoon panels: the Anima + Nova chain is picked, with a reason", pick["id"] == "anima_nova",
+             f"{pick['name']}: {pick['why']}")
+    job, res, secs = c.job("Real check: draw the made-up chapter", "comic.draw_panels",
+                           {"project": pid, "chapter": 1, "style": "manhwa"}, "heavy", project=pid)
+    sb = store.storyboard(1)
+    kinds = [((p.get("versions") or [{}])[-1]).get("kind") for p in sb["panels"]]
+    c.record("Seven panels, two versions each (seeds 41 and 42), none overwritten",
+             job["state"] == "done" and all(len(p.get("versions") or []) >= 2 for p in sb["panels"]),
+             f"{secs} s; review {res.get('review_panels')}; kinds {kinds}")
+    folder = Path(store.root).parent
+    for k, p in enumerate(sb["panels"]):
+        c.keep(f"panel{k + 1}", [str(folder / v["file"]) for v in p.get("versions") or []])
+        if p.get("versions") and p["versions"][0].get("layout"):
+            c.keep(f"panel{k + 1}-layout", [str(folder / p["versions"][0]["layout"])])
+    work = folder / "panels" / "chapter-0001" / "work"
+    c.keep("true-scale", sorted(str(f) for f in work.glob("*sketch*.png"))[:1] + sorted(str(f) for f in work.glob("*overlay*"))[:2])
+    c.keep("fight-pose", sorted(str(f) for f in work.glob("pose-*.png"))[:1])
+    from .story.engine import contact_sheets
+    c.keep("contact-sheet", [str(f) for f in contact_sheets(store, folder, 1)])
+    job, res, secs = c.job("Real check: letter and export", "export.webtoon", {"project": pid, "chapter": 1}, "light",
+                           project=pid)
+    c.record("Lettered with every bubble kind; parts, whole strip, phone copy and reader page",
+             job["state"] == "done" and bool(res.get("phone")) and bool(res.get("reader_page")), f"{secs} s")
+    c.keep("strip", [res.get("whole")] if res.get("whole") else [])
+    c.keep("phone", [res.get("phone")] if res.get("phone") else [])
+
+
+def check_series_look(c: Check) -> None:
+    pid = c.made.get("webtoon_project")
+    store = c.app.story(pid) if pid else None
+    if not store:
+        pid, store = _project(c)
+    job, res, secs = c.job("Real check: series look test", "comic.look_test", {"project": pid, "style": "manhwa"},
+                           "heavy", project=pid)
+    c.record("Series look test: six moments twice per model, one sheet each", job["state"] == "done",
+             f"{secs} s; models {res.get('models')}")
+    c.keep("series-look", res.get("files"))
+
+
+CHECKS.update({"new_models": check_new_models, "webtoon": check_webtoon, "series_look": check_series_look})

@@ -226,6 +226,8 @@ def choose(app, job: str, style: str | None = None, wanted: str | None = None, l
     out = {"options": [{"id": o, "name": name_of(o)} for o in options], "suggest": None}
     if wanted and (wanted in options or (_does(wanted, job) and ready(app, wanted))):
         return {**out, "id": wanted, "name": name_of(wanted), "why": "You picked it."}
+    if wanted and _does(wanted, job) and installed(app, wanted):   # its quick test is how it gets tested
+        return {**out, "id": wanted, "name": name_of(wanted), "why": "You picked it (not tested on this PC yet)."}
     if locked and ready(app, locked) and _does(locked, job):
         return {**out, "id": locked, "name": name_of(locked), "why": "Locked for this series in its look test."}
     looked = (app.settings.get("look_picks") or {}).get(f"{job}:{fam}") if job in ("picture", "panel") else None

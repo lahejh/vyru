@@ -276,6 +276,16 @@ class WiderChecksRehearsal(AppTestCase):
         passes = [x for x in out if x.startswith("PASS")]
         self.assertGreaterEqual(len(passes), 25)
 
+    def test_build_of_22_nov_new_models_webtoon_and_series_look(self):
+        """The 30-item build's real checks, rehearsed: quick tests of the new models, the realistic look test, a
+        made-up chapter with every special panel drawn by the chain and lettered, and the series look test"""
+        from tests.test_panel_engine import install
+        install(self.app, "moss", "anima", "nova", "zimage", "klein4b")
+        code, out = self.run_parts(("new_models", "webtoon", "series_look"))
+        fails = [x for x in out if x.startswith("FAIL")]
+        self.assertEqual(fails, [], " | ".join(x for x in out if x.startswith(("FAIL", "INFO")))[:2500])
+        self.assertGreaterEqual(len([x for x in out if x.startswith("PASS")]), 7)
+
     def test_voices_designs_cleanup(self):
         """Longer and different voices, three 3D objects and cleanup in a sandbox"""
         code, out = self.run_parts(("voices_more", "design_more", "cleanup_more"))
