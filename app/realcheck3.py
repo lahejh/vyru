@@ -532,6 +532,56 @@ def check_weak_repeats(c: Check) -> None:
                  f"repeated {min(rep):.3f}..{max(rep):.3f}; fine {min(plain):.3f}..{max(plain):.3f}")
 
 
+def check_weak_spots(c: Check) -> None:
+    """The four weak spots of the wider test, checked again after their fixes."""
+    chars = {i["data"].get("style"): i["id"] for i in c.app.library.search(kind="character", tag="realcheck", limit=50)
+             if i["data"].get("state") == "ready"}
+    if chars.get("anime"):
+        job, res, secs = c.job("Real check: one person on a busy platform", "image.draw",
+                               {"prompt": "Kenji Aru playing guitar on a busy made-up train platform, medium shot",
+                                "style": "anime", "shape": "landscape", "characters": [chars["anime"]], "people": 1})
+        checks = (res.get("checks") or [{}])[0] or {}
+        c.record("One person asked for on a busy platform: passes with people in the background", job["state"] == "done"
+                 and checks.get("ok", False), f"{secs} s; {checks.get('tries')} tries; {'; '.join(checks.get('why') or []) or 'no problems'}")
+        c.keep("weak2-busy-platform", res.get("files"))
+    scenes = _earlier_scenes(c)
+    if len(scenes) > 1:
+        job, res, secs = c.job("Real check: anime picture as realistic", "edit.restyle", {"image": scenes[1], "style": "realistic"})
+        checks = (res.get("checks") or [{}])[0] or {}
+        wf = (c.app.library.get((res.get("items") or [""])[0]) or {}).get("recipe", {}).get("workflow")
+        c.record("Anime picture restyled as realistic keeps its layout", job["state"] == "done" and checks.get("ok", False),
+                 f"{secs} s; {checks.get('tries')} tries; kept: {wf}; {'; '.join(checks.get('why') or []) or 'no problems'}")
+        c.keep("weak2-restyle-source", c.app.library.get(scenes[1])["files"].get("image", []))
+        c.keep("weak2-restyle-realistic", res.get("files"))
+    _, room = _draw(c, "busy room", "a made-up cosy reading room with a green armchair, a standing lamp, a side table, a "
+                    "bookshelf and a window, no people", "painted", people=0)
+    if room:
+        c.keep("weak2-room", c.app.library.get(room)["files"].get("image", []))
+        for way in ("left", "right"):
+            job, res, secs = c.job(f"Real check: extend room {way}", "edit.extend", {"image": room, "direction": way, "amount": "0.4"})
+            checks = (res.get("checks") or [{}])[0] or {}
+            c.record(f"Busy room extended to the {way} without repeating things", job["state"] == "done" and checks.get("ok", False),
+                     f"{secs} s; {checks.get('tries')} tries; {'; '.join(checks.get('why') or []) or 'no problems'}")
+            c.keep(f"weak2-extend-{way}", res.get("files"))
+    _, land = _draw(c, "landscape", "a made-up mountain lake with a wooden jetty at dawn, no people", "cartoon", people=0)
+    if land:
+        job, res, secs = c.job("Real check: extend landscape", "edit.extend", {"image": land, "direction": "wider", "amount": "0.5"})
+        checks = (res.get("checks") or [{}])[0] or {}
+        c.record("Landscape still extends well", job["state"] == "done" and checks.get("ok", False),
+                 f"{secs} s; {checks.get('tries')} tries")
+        c.keep("weak2-extend-landscape", res.get("files"))
+    mugs = [i for i in c.app.library.search(kind="place", tag="realcheck", limit=50) if "mug" in i["name"].lower()]
+    if mugs:
+        for style in ("cartoon", "cartoon", "anime"):
+            job, res, secs = c.job(f"Real check: mug as {style}", "design3d.styled", {"design": mugs[0]["id"], "style": style})
+            checks = (res.get("checks") or [{}])[0] or {}
+            score = next((r.get("score") for r in checks.get("results") or [] if r.get("check") == "object_face"), None)
+            c.record(f"Mug drawn as {style} without a face", job["state"] == "done" and checks.get("ok", False),
+                     f"{secs} s; {checks.get('tries')} tries; face lean {score}")
+            c.keep(f"weak2-mug-{style}", res.get("files"))
+
+
 CHECKS.update({"characters_more": check_characters_more, "edits_more": check_edits_more, "video_more": check_video_more,
                "timeline_more": check_timeline_more, "voices_more": check_voices_more, "design_more": check_design_more,
-               "cleanup_more": check_cleanup_more, "weak_try": check_weak_try, "weak_repeats": check_weak_repeats})
+               "cleanup_more": check_cleanup_more, "weak_try": check_weak_try, "weak_repeats": check_weak_repeats,
+               "weak_spots": check_weak_spots})

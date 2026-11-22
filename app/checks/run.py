@@ -340,8 +340,8 @@ def check_seam(img, req, store, mark) -> dict:
                                               f"join, {scores[bad[0]][0]:.2f} / {scores[bad[0]][1]:.1f}).", score=scores, mark=mark)
 
 
-REPEAT_KINDS = {"chair", "couch", "bed", "potted plant", "vase", "clock", "tv", "dining table", "bench", "car",
-                "bicycle", "umbrella", "teddy bear", "toilet", "sink", "refrigerator", "oven", "laptop", "suitcase", "boat"}
+# furniture and fittings: plants, benches and the like naturally look alike (a jetty read as two benches 0.94)
+REPEAT_KINDS = {"chair", "couch", "bed", "dining table", "tv", "clock", "toilet", "sink", "refrigerator", "oven"}
 
 
 def repeated_things(img, box, store, conf: float = 0.45) -> list[dict]:
@@ -359,7 +359,8 @@ def repeated_things(img, box, store, conf: float = 0.45) -> list[dict]:
     pairs = []
     for a in new:
         for b in old:
-            if a["label"] == b["label"]:
+            if a["label"] == b["label"] and sum(1 for f in old if f["label"] == b["label"]) < 2:
+                # (a room that already has several chairs may show more of them)
                 va, vb = m.image_vector(m.crop(img, a["box"]), store), m.image_vector(m.crop(img, b["box"]), store)
                 pairs.append({"kind": a["label"], "likeness": round(float(va @ vb), 3)})
     return sorted(pairs, key=lambda p: -p["likeness"])

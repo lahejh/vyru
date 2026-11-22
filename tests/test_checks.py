@@ -392,3 +392,25 @@ class InstalledModelTests(unittest.TestCase):
         """Character match model: a picture compared with itself has almost no difference"""
         v = m.character_vectors([self.pic, self.pic], self.store)
         self.assertLess(float(m.character_differences(v, self.store)[0, 1]), 0.05)
+
+
+class RepeatCheckTests(unittest.TestCase):
+    def test_a_second_armchair_beside_the_join_is_found_but_plants_and_many_chairs_are_fine(self):
+        """Furniture of one kind on both sides of the join that looks alike fails; plants, or a kind the original
+        already has several of, don't"""
+        import numpy as np
+        from app.checks.marks import Marks
+        from app.checks.run import Request, check_repeats
+        img = Image.new("RGB", (1000, 500), "white")
+        box = (0.4, 0, 1, 1)   # the original is the right 60 %
+        couch = lambda x: {"label": "couch", "score": 0.9, "box": [x, 200, x + 150, 400]}  # noqa: E731
+        plant = lambda x: {"label": "potted plant", "score": 0.9, "box": [x, 100, x + 60, 300]}  # noqa: E731
+        mark = Marks().get("repeats", "painted")
+        same = np.ones(4) / 2
+        with mock.patch.object(m, "image_vector", return_value=same):
+            with mock.patch.object(m, "objects", return_value=[couch(100), couch(600)]):
+                self.assertFalse(check_repeats(img, Request(keep_box=box), FakeStore(), mark)["ok"])
+            with mock.patch.object(m, "objects", return_value=[plant(100), plant(700)]):
+                self.assertTrue(check_repeats(img, Request(keep_box=box), FakeStore(), mark)["ok"])
+            with mock.patch.object(m, "objects", return_value=[couch(100), couch(500), couch(800)]):
+                self.assertTrue(check_repeats(img, Request(keep_box=box), FakeStore(), mark)["ok"])
