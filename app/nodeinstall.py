@@ -13,16 +13,43 @@ APPROVED = {"comfyui-gguf": {"repo": "https://github.com/city96/ComfyUI-GGUF", "
 
 
 def _try(comfy, method: str, path: str, body=None, say=print):
+    """One call; the answer as JSON when it is JSON, else as text. (ok, answer)"""
     try:
         if method == "GET":
-            out = comfy.get(path, timeout=60)
+            raw = comfy.get(path, timeout=60, raw=True)
         else:
-            out = comfy.post(path, body if body is not None else {}, timeout=120)
+            raw = comfy.post(path, body if body is not None else {}, timeout=120, raw=True)
+        text = (raw or b"").decode("utf-8", "replace")
+        try:
+            out = json.loads(text) if text.strip() else None
+        except ValueError:
+            out = text.strip()
         say(f"  {method} {path} -> {json.dumps(out)[:300] if out is not None else 'ok'}")
         return True, out
     except Exception as e:  # noqa: BLE001 - each answer is reported, the next way is tried
-        say(f"  {method} {path} -> {type(e).__name__}: {str(e)[:200]}")
+        say(f"  {method} {path} -> {type(e).__name__}: {str(e)[:120]} {str(getattr(e, 'body', ''))[:200]}")
         return False, None
+
+
+def _idle(comfy) -> bool:
+    """ComfyUI is drawing nothing and has nothing waiting (a restart now harms no one's picture)."""
+    try:
+        q = comfy.get("/queue", timeout=30) or {}
+        return not q.get("queue_running") and not q.get("queue_pending")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _wait_back(comfy, say) -> None:
+    time.sleep(20)
+    t0 = time.time()
+    while time.time() - t0 < 600:
+        try:
+            comfy.get("/system_stats", timeout=10)
+            say(f"  ComfyUI is back after {round(time.time() - t0) + 20} s")
+            return
+        except Exception:  # noqa: BLE001 - still restarting
+            time.sleep(5)
 
 
 def install(comfy, node_id: str = "comfyui-gguf", say=print, reboot: bool = True, wait: float = 900) -> int:
@@ -35,55 +62,57 @@ def install(comfy, node_id: str = "comfyui-gguf", say=print, reboot: bool = True
         say(f"{node_id} is already installed (its nodes answer).")
         return 0
     say(f"Installing {node_id} ({spec['repo']}) through ComfyUI Manager …")
-    base = None
-    for b in ("/v2/manager", "/api/v2/manager", "/manager", "/api/manager"):
-        ok, _ = _try(comfy, "GET", f"{b}/version", say=say)
-        if ok:
-            base = b
+    v4, _ = _try(comfy, "GET", "/v2/manager/version", say=say)
+    reboot_path = None
+    if v4:   # Manager 4 (built into ComfyUI): a task queue
+        client = "vyru"
+        task = {"ui_id": f"vyru-{node_id}", "client_id": client, "kind": "install",
+                "params": {"id": node_id, "version": "latest", "selected_version": "latest", "mode": "remote",
+                           "channel": "default"}}
+        ok, _ = _try(comfy, "POST", "/v2/manager/queue/task", task, say=say)
+        if not ok:
+            return 1
+        _try(comfy, "POST", "/v2/manager/queue/start", {}, say=say)
+        status, history = "/v2/manager/queue/status?client_id=vyru", "/v2/manager/queue/history?client_id=vyru"
+        reboot_path = ("POST", "/v2/manager/reboot")
+    else:    # Manager 3: its own install queue
+        ok, _ = _try(comfy, "GET", "/manager/version", say=say)
+        if not ok:
+            say("ComfyUI Manager doesn't answer (is ComfyUI started with --enable-manager?).")
+            return 1
+        ok, _ = _try(comfy, "POST", "/manager/queue/install", {**task_v3(node_id, spec)}, say=say)
+        if not ok:
+            return 1
+        _try(comfy, "GET", "/manager/queue/start", say=say)
+        status, history = "/manager/queue/status", None
+        reboot_path = ("GET", "/manager/reboot")
+    t0 = time.time()
+    while time.time() - t0 < wait:
+        time.sleep(5)
+        ok, st = _try(comfy, "GET", status, say=lambda *_: None)
+        if ok and isinstance(st, dict) and not st.get("is_processing") and not st.get("in_progress_count") \
+                and (st.get("done_count") or st.get("total_count") == 0 or time.time() - t0 > 30):
+            say(f"  queue finished: {json.dumps(st)[:300]}")
             break
-    target = {"id": node_id, "version": "latest", "selected_version": "latest", "mode": "remote", "channel": "default",
-              "ui_id": f"vyru-{node_id}", "repository": spec["repo"], "files": [spec["repo"]], "reference": spec["repo"],
-              "install_type": "git-clone", "skip_post_install": False}
-    queued = False
-    if base:
-        ok, _ = _try(comfy, "POST", f"{base}/queue/install", target, say=say)
-        if ok:
-            queued = True
-            _try(comfy, "GET", f"{base}/queue/start", say=say)
-            t0 = time.time()
-            while time.time() - t0 < wait:
-                time.sleep(5)
-                ok, st = _try(comfy, "GET", f"{base}/queue/status", say=lambda *_: None)
-                if ok and isinstance(st, dict) and not st.get("is_processing") and (st.get("done_count") or 0) >= 1:
-                    say(f"  queue finished: {json.dumps(st)[:300]}")
-                    break
-    if not queued:
-        for path in ("/customnode/install", "/api/customnode/install"):
-            ok, _ = _try(comfy, "POST", path, target, say=say)
-            if ok:
-                queued = True
-                break
-    if not queued:
-        say("ComfyUI Manager didn't take the install request (see the answers above).")
-        return 1
+    if history:
+        _try(comfy, "GET", history, say=say)
     if reboot:
-        say("Restarting ComfyUI so the new nodes load …")
-        for path in ([f"{base}/reboot"] if base else []) + ["/api/manager/reboot", "/manager/reboot"]:
-            ok, _ = _try(comfy, "GET", path, say=say)
-            if ok:
-                break
-        t0 = time.time()
-        time.sleep(20)
-        while time.time() - t0 < 600:
-            try:
-                comfy.get("/system_stats", timeout=10)
-                break
-            except Exception:  # noqa: BLE001 - still restarting
-                time.sleep(5)
+        if _idle(comfy):
+            say("Restarting ComfyUI so the new nodes load …")
+            _try(comfy, reboot_path[0], reboot_path[1], {} if reboot_path[0] == "POST" else None, say=say)
+            _wait_back(comfy, say)
+        else:
+            say("ComfyUI is busy drawing: restart it yourself when it's done (the new nodes load then).")
     have = comfy.node_types()
     found = [n for n in spec["nodes"] if n in have]
     say(f"Nodes now answering: {found or 'none'}")
     return 0 if len(found) == len(spec["nodes"]) else 1
+
+
+def task_v3(node_id: str, spec: dict) -> dict:
+    return {"id": node_id, "version": "latest", "selected_version": "latest", "mode": "remote", "channel": "default",
+            "ui_id": f"vyru-{node_id}", "repository": spec["repo"], "files": [spec["repo"]],
+            "reference": spec["repo"], "install_type": "git-clone"}
 
 
 def node_details(comfy, names: list[str]) -> dict:

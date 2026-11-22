@@ -284,18 +284,20 @@ class NodeInstallTests(unittest.TestCase):
         def node_types(self):
             return set(self.nodes)
 
-        def get(self, path, timeout=None):
+        def get(self, path, timeout=None, raw=False):
             self.calls.append(("GET", path))
+            if path == "/queue":
+                return {"queue_running": [], "queue_pending": []}
             if path == "/v2/manager/version":
-                raise OSError("404")
-            if path.endswith("/queue/status"):
+                return b"V4.2.2"
+            if path.startswith("/v2/manager/queue/status"):
                 self.nodes |= {"UnetLoaderGGUF", "DualCLIPLoaderGGUF"}
-                return {"is_processing": False, "done_count": 1}
-            return {}
+                return b'{"is_processing": false, "done_count": 1, "total_count": 1}'
+            return b"{}"
 
-        def post(self, path, body=None, timeout=None):
-            self.calls.append(("POST", path, body.get("id")))
-            return {}
+        def post(self, path, body=None, timeout=None, raw=False):
+            self.calls.append(("POST", path, (body or {}).get("params", {}).get("id") or (body or {}).get("kind")))
+            return b"{}"
 
     def test_installs_the_approved_node_and_restarts(self):
         from app import nodeinstall
@@ -303,8 +305,8 @@ class NodeInstallTests(unittest.TestCase):
         with mock.patch.object(nodeinstall.time, "sleep"):
             code = nodeinstall.install(c, "comfyui-gguf", say=lambda *_: None)
         self.assertEqual(code, 0)
-        self.assertIn(("POST", "/api/v2/manager/queue/install", "comfyui-gguf"), c.calls)
-        self.assertIn(("GET", "/api/v2/manager/reboot"), c.calls)
+        self.assertIn(("POST", "/v2/manager/queue/task", "comfyui-gguf"), c.calls)
+        self.assertIn(("POST", "/v2/manager/reboot", None), c.calls)
 
     def test_nothing_else_is_installed(self):
         from app import nodeinstall
