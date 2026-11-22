@@ -11,7 +11,7 @@ from pathlib import Path
 from . import media
 from .blocks import _keep_result, register, run_comfy
 from .engine.watchdog import PlainError
-from .graphs import MOSS_EDIT_NEGATIVE, moss_edit, moss_edit_masked
+from .graphs import MOSS_CONTROL_LORA, moss_depth_control, MOSS_EDIT_NEGATIVE, moss_edit, moss_edit_masked
 
 KEEP = "Change only that; keep everything else in the picture exactly the same."
 
@@ -24,7 +24,7 @@ def _source(ctx, params) -> Path:
 def _run_edit(ctx, params, src: Path, instruction: str, extra_images: list[str] | None = None, checks=("blur",),
               mask: Path | None = None, reference: Path | None = None, characters: list | None = None,
               negative: list[str] | None = None, people: int | None = None, keep_box: tuple | None = None,
-              after=None):
+              after=None, instead=None):
     """One MOSS edit of src (Picture 1) with checks and automatic redraws; returns (file, recipe, report).
     With a mask, only its white part may change (the sampler leaves the rest alone). after(path) -> path
     finishes each try before it is checked (an extension gets its original pixels back first)."""
@@ -43,6 +43,11 @@ def _run_edit(ctx, params, src: Path, instruction: str, extra_images: list[str] 
                       checks=list(checks) if params.get("checks") != [] else [], source=str(src if not mask else reference or src))
 
     def draw(fixes, seed):
+        if instead and instead[0] in fixes.get("reasons", []):   # another way to draw once this check has failed
+            got, recipe = instead[1](fixes, seed)
+            if after and got:
+                got = [str(after(Path(got[0])))] + list(got[1:])
+            return got, recipe
         prompt = instruction + ("" if not fixes["prompt"] else " " + " ".join(fixes["prompt"]))
         negative_text = ", ".join([MOSS_EDIT_NEGATIVE] + list(negative or []) + fixes["negative"])
         got, recipe = run_comfy(ctx, graph, prompt=prompt, negative=negative_text, seed=seed, images=images,
@@ -131,7 +136,8 @@ def _extend(ctx, params):
         raise PlainError("Say which way to extend the picture.", "no_direction")
     work = ctx.app.paths.cache / "edits" / f"{int(time.time() * 1000)}"
     work.mkdir(parents=True, exist_ok=True)
-    filled = media.edge_fill(src, work / "filled.png", **sides)
+    variant = str(params.get("_variant") or "")   # ways of extending compared in the real checks
+    filled = media.edge_fill(src, work / "filled.png", **sides, blur=96 if variant == "canvas_soft" else 24)
     full_w, full_h = w + sides["left"] + sides["right"], h + sides["top"] + sides["bottom"]
     canvas, (cw, ch_) = media.to_multiple(filled, work / "canvas16.png", min(1.6, full_w * full_h / 1e6))
     sx, sy = cw / full_w, ch_ / full_h
@@ -146,7 +152,10 @@ def _extend(ctx, params):
                    + (f" of {scene.rstrip('.')}" if scene else "")
                    + f". Draw the whole wider picture: the same scene carries on past the {where} "
                    f"edge{'s' if ' and ' in where else ''} with more of the same place (the same walls, floor, ground, "
-                   "sky and objects continue straight across the edge), in the same style, light and perspective, sharp "
+                   + ("and sky continue straight across the edge; things cut by the edge are completed, and the new part "
+                      "shows other parts of the place, so nothing from Picture 1 appears a second time)" if variant else
+                      "sky and objects continue straight across the edge)")
+                   + ", in the same style, light and perspective, sharp "
                    "and detailed everywhere" + (f"; {note.rstrip('.')}" if note else "")
                    + ". Keep everything from Picture 1 exactly as it is. No new place, no borders, no frames, no blur."
                    + (f" {NOBODY}" if nobody and "person" not in note.lower() else ""))
@@ -163,7 +172,11 @@ def _extend(ctx, params):
             e.save(out)
         edited.unlink(missing_ok=True)
         return out
-    out, recipe, report = _run_edit(ctx, params, canvas, instruction, mask=mask, reference=src, checks=checks,
+    if variant.startswith("canvas"):
+        instruction = instruction.replace("Picture 1 is the middle part", "Picture 1 has its middle part finished; the blurred "
+                                          "band around it is empty space for the rest") 
+    out, recipe, report = _run_edit(ctx, params, canvas, instruction, mask=mask,
+                                    reference=None if variant.startswith("canvas") else src, checks=checks,
                                     negative=[NOBODY_NEGATIVE] if nobody else None, people=0 if nobody else None,
                                     keep_box=box, after=original_back)
     out = Path(out)
@@ -193,6 +206,49 @@ def _scene(ctx, params, src: Path) -> tuple[str, bool]:
         return words, counted.get("people") == 0
     except Exception:  # noqa: BLE001 - no detector: say nothing about people
         return words, False
+
+
+def _describe(ctx, src: Path) -> str:
+    """What a picture shows, in Gemma's words (it can see pictures), for redrawing it from words."""
+    import base64
+    from .story.writer import Gemma
+    raw = Gemma(ctx).json([
+        {"role": "system", "content": (
+            "Describe the picture so it can be drawn again: every person (look, hair, skin, clothes, pose, where in "
+            "the picture), what they hold, the place, the weather and the light, in two plain sentences. No words "
+            "about the drawing style. Answer in JSON.")},
+        {"role": "user", "content": "Describe this picture."}],
+        {"type": "object", "properties": {"description": {"type": "string"}}, "required": ["description"]},
+        temperature=0.2, images=[base64.b64encode(Path(src).read_bytes()).decode()])
+    return str(raw.get("description") or "").strip()
+
+
+def _region_redraw(ctx, params, src: Path, style: str, who: str, guard, nobody: bool):
+    """A second way to restyle, used when the edit moved the scene (a real check: drawn as realistic, a figure
+    running through rain came back as a close-up portrait in a field four times): the picture is drawn again
+    from its words, guided by a map of its regions, so the layout stays while the style changes."""
+    from . import prompts
+    state: dict = {}
+
+    def draw(fixes, seed):
+        if "map" not in state:
+            work = ctx.app.paths.cache / "edits" / f"{int(time.time() * 1000)}"
+            work.mkdir(parents=True, exist_ok=True)
+            state["map"] = media.region_map(src, work / "regions.png")
+            item = ctx.app.library.get(str(params.get("image") or params.get("picture") or ""))
+            words = str((((item or {}).get("recipe") or {}).get("asked") or {}).get("prompt") or "").strip()
+            state["words"] = words or _describe(ctx, src)
+        words = (prompts.LIGHT_AND_CAMERA_WORDS.sub("", prompts.object_style_words(style)).strip(" ,") if nobody
+                 else prompts.restyle_words(style)) or style
+        text = (f"{state['words'].rstrip('.')}." + (f" {who}" if who and not nobody else "")
+                + f" {words.rstrip('.')}. The same composition, framing and light as described."
+                + (" No people." if nobody else "") + " " + " ".join(fixes["prompt"]) + f" {prompts.FRAME} {prompts.NO_TEXT}")
+        negative = ", ".join([prompts.negative("", 0 if nobody else None)] + list(guard or []) + fixes["negative"])
+        got, recipe = run_comfy(ctx, moss_depth_control(kind="color"), prompt=text, negative=negative, seed=seed,
+                                images=[str(state["map"])], poll=params.get("poll", 1.0))
+        recipe.update({"workflow": "moss_region_redraw", "instruction": text, "source": str(src)})
+        return got, recipe
+    return draw
 
 
 def _even_out_edges(im, sides: dict, w: int, h: int, band: int = 8, fade: int = 96):
@@ -319,10 +375,12 @@ def _restyle(ctx, params):
     # likeness can't be measured between a photo-like and a drawn picture (different measuring models)
     across = before and (family(before) == "realistic") != (family(style) == "realistic")
     checks = ("blur", "layout_kept") if across else ("blur", "character_match", "layout_kept")
+    instead = ("layout_kept", _region_redraw(ctx, params, src, style, who, guard, nobody))
     edited, recipe, report = _run_edit(ctx, {**params, "style": style}, src, instruction,
                                        checks=checks + (("count",) if nobody else ()),
                                        characters=[] if nobody else _likeness(ctx, params, src), negative=guard,
-                                       people=0 if nobody else None)
+                                       people=0 if nobody else None,
+                                       instead=instead if ctx.app.model_index.has(MOSS_CONTROL_LORA) else None)
     return _finish(ctx, {**params, "style": style}, Path(edited), recipe, report, "restyle")
 
 

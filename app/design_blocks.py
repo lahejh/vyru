@@ -1,6 +1,8 @@
 """Blocks for 3D design and materials (see design3d.py, blender_script.py, materials.py)."""
 from __future__ import annotations
 
+import re
+
 import base64
 import json
 import shutil
@@ -243,21 +245,41 @@ def _design_styled(ctx, params):
     negative = MOSS_EDIT_NEGATIVE + ", face, eyes, mouth, smile, cartoon character, mascot, person"
     from .graphs import MOSS_CONTROL_LORA, moss_depth_control
     depth = next((g for g in item["files"].get("guide") or [] if "depth" in Path(g).name and Path(g).is_file()), None)
-    if depth and ctx.app.model_index.has(MOSS_CONTROL_LORA) and params.get("control", True):
-        # the depth guide from Blender keeps every shape exactly; the words give the style and the materials
-        mats = ", ".join(sorted({p["material"] for p in item["data"].get("spec", {}).get("parts", [])}))[:200]
-        words = (f"A product illustration of {item['data'].get('what') or item['name']}, made of {mats}, drawn as "
-                 f"{prompts.object_style_words(style).rstrip('.') or style}" + (f", in {scene}" if scene else ", plain soft background")
-                 + ". A thing, not a character: no face, eyes or mouth. No text.")
-        got, recipe = run_comfy(ctx, moss_depth_control(), prompt=words, negative=negative,
-                                images=[depth], poll=params.get("poll", 1.0))
-        recipe["workflow"] = "moss_depth_control"
-    else:
-        got, recipe = run_comfy(ctx, moss_edit(1, size_from_image=True), prompt=prompt, negative=negative,
-                                images=[render], poll=params.get("poll", 1.0))
+    control = bool(depth and ctx.app.model_index.has(MOSS_CONTROL_LORA) and params.get("control", True))
+    mats = ", ".join(sorted({p["material"] for p in item["data"].get("spec", {}).get("parts", [])}))[:200]
+
+    def draw(fixes, seed):
+        more = (" " + " ".join(fixes["prompt"])) if fixes["prompt"] else ""
+        neg = ", ".join([negative] + fixes["negative"])
+        if control:
+            # the depth guide from Blender keeps every shape exactly; the words give the style and the materials
+            words = (f"A product illustration of {item['data'].get('what') or item['name']}, made of {mats}, drawn as "
+                     f"{prompts.object_style_words(style).rstrip('.') or style}" + (f", in {scene}" if scene else ", plain soft background")
+                     + ". A thing, not a character: no face, eyes or mouth." + more + " No text.")
+            got, recipe = run_comfy(ctx, moss_depth_control(), prompt=words, negative=neg, seed=seed,
+                                    images=[depth], poll=params.get("poll", 1.0))
+            recipe["workflow"] = "moss_depth_control"
+        else:
+            got, recipe = run_comfy(ctx, moss_edit(1, size_from_image=True), prompt=prompt + more, negative=neg,
+                                    seed=seed, images=[render], poll=params.get("poll", 1.0))
+        return got, recipe
+    # a check that the thing didn't get a face, with redraws (words alone didn't stop a cartoon mug smiling)
+    from .checks import Request
+    from .checks.redraw import draw_checked, summary
+    what = str(item["data"].get("spec", {}).get("kind") or item["data"].get("what") or item["name"])[:120]
+    what = re.sub(r"(?i)^(a|an|the)\s+(made-up\s+)?", "", what).strip() or "object"
+    request = Request(subject=what, style=style, kind="object", checks=["object_face"] if params.get("checks") != [] else [])
+    try:
+        if request.checks:
+            got, recipe, report = draw_checked(ctx, draw, request, params.get("seed"))
+        else:
+            (got, recipe), report = draw({"prompt": [], "negative": []}, params.get("seed")), None
+    finally:
+        ctx.app.check_models.release()
     iid = ctx.app.library.add("result", f"{item['name']} ({style})"[:80], recipe={**recipe, "design": item["id"], "style": style},
-                              files={"image": got}, tags=["made", "3d", style])
-    return {"files": got, "items": [iid]}
+                              files={"image": got}, tags=["made", "3d", style] + (["review"] if report and not report["ok"] else []),
+                              data={"checks": summary(report)} if report else None)
+    return {"files": got, "items": [iid], "checks": [summary(report)] if report else []}
 
 
 @register("material.from_photo", "Material from a photo", "Materials", "standard", None,

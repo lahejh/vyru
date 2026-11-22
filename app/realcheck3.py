@@ -430,6 +430,58 @@ def check_cleanup_more(c: Check) -> None:
         app.close()
 
 
+# ------------------------------------------------------------------ the weak spots: measuring and trying ways
+
+FACE_LABELS = [   # drawings of the made-up designs from the wider test, looked at by Claude: True = has a face
+    ("partscheck-20261122-1140", "design1-anime-0.png", True), ("partscheck-20261122-1140", "design3-cartoon-0.png", True),
+    ("partscheck-20261122-1140", "design2-painted-0.png", False),
+    ("partscheck-20261122-1207", "design1-anime-0.png", True), ("partscheck-20261122-1207", "design3-cartoon-0.png", True),
+    ("partscheck-20261122-1207", "design2-painted-0.png", False),
+    ("partscheck-20261122-1317", "design1-anime-0.png", False), ("partscheck-20261122-1317", "design3-cartoon-0.png", True),
+    ("partscheck-20261122-1317", "design2-painted-0.png", False)]
+FACE_WHAT = {"design1": "desk lamp", "design2": "bookshelf", "design3": "coffee mug"}
+
+
+def check_weak_try(c: Check) -> None:
+    """Measures for the face check on earlier made-up drawings, a restyle that failed before, and four ways of
+    extending a busy made-up room (kept for looking at)."""
+    from .checks import measures as m
+    from .checks.run import face_on_object
+    store = c.app.check_models
+    rows = []
+    for folder, name, face in FACE_LABELS:
+        f = c.app.paths.logs / folder / name
+        if f.is_file():
+            score = face_on_object(m.load_rgb(f), FACE_WHAT[name.split("-")[0]], store)
+            rows.append((face, score))
+            c.note(f"Face lean {folder[-4:]} {name}", f"{score:+.4f} ({'face' if face else 'no face'})")
+    store.release()
+    faces = [s for f, s in rows if f]
+    plain = [s for f, s in rows if not f]
+    if faces and plain:
+        c.record("Face lean tells drawings with a face from plain ones", min(faces) > max(plain),
+                 f"with a face {min(faces):+.4f}..{max(faces):+.4f}; plain {min(plain):+.4f}..{max(plain):+.4f}")
+    scenes = _earlier_scenes(c)
+    if len(scenes) > 1:
+        job, res, secs = c.job("Real check: restyle as realistic again", "edit.restyle", {"image": scenes[1], "style": "realistic"})
+        checks = (res.get("checks") or [{}])[0] or {}
+        wf = (c.app.library.get((res.get("items") or [""])[0]) or {}).get("recipe", {}).get("workflow")
+        c.record("Anime picture restyled as realistic keeps its layout", job["state"] == "done" and checks.get("ok", False),
+                 f"{secs} s; {checks.get('tries')} tries; kept: {wf}")
+        c.keep("weak-restyle-source", c.app.library.get(scenes[1])["files"].get("image", []))
+        c.keep("weak-restyle-realistic", res.get("files"))
+    _, room = _draw(c, "busy room", "a made-up cosy reading room with a green armchair, a standing lamp, a side table, a "
+                    "bookshelf and a window, no people", "painted", people=0)
+    if room:
+        c.keep("weak-room", c.app.library.get(room)["files"].get("image", []))
+        for variant in ("", "words", "canvas", "canvas_soft"):
+            job, res, secs = c.job(f"Real check: extend room {variant or 'now'}", "edit.extend",
+                                   {"image": room, "direction": "left", "amount": "0.4", "_variant": variant, "checks": []})
+            checks = (res.get("checks") or [{}])[0] or {}
+            c.note(f"Extend left, way '{variant or 'now'}'", f"{secs} s; {checks.get('tries')} tries; ok {checks.get('ok')}")
+            c.keep(f"weak-extend-{variant or 'now'}", res.get("files"))
+
+
 CHECKS.update({"characters_more": check_characters_more, "edits_more": check_edits_more, "video_more": check_video_more,
                "timeline_more": check_timeline_more, "voices_more": check_voices_more, "design_more": check_design_more,
-               "cleanup_more": check_cleanup_more})
+               "cleanup_more": check_cleanup_more, "weak_try": check_weak_try})

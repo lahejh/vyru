@@ -52,6 +52,9 @@ DEFAULTS: dict[str, dict] = {
     # places drawn beside the original: 0.65–0.67 with lines of 5.4–7.5; good extensions 0.86–0.98, or 0.24
     # with no line (2.9).
     "seam": {"realistic": {"min_join": 0.8, "max_line": 3.5}, "drawn": {"min_join": 0.8, "max_line": 3.5}},
+    # object face (drawings of designs): how much more the picture looks like a thing with a face than a plain
+    # thing (SigLIP 2). Set from the real drawings of 22 Nov 2026 (see docs/build/notes.md).
+    "object_face": {"realistic": {"max_face": 0.0}, "drawn": {"max_face": 0.0}},
 }
 
 

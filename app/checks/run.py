@@ -19,7 +19,7 @@ from . import measures as m
 from .marks import Marks, family
 from .models import ModelMissing
 
-CHECK_ORDER = ("blur", "stray_text", "count", "prompt_match", "character_match", "layout_kept", "seam")
+CHECK_ORDER = ("blur", "stray_text", "count", "prompt_match", "character_match", "layout_kept", "seam", "object_face")
 LATER = ("story",)
 QUOTED = re.compile(r"[\"“”«»](.+?)[\"“”«»]")
 
@@ -138,8 +138,12 @@ def check_count(img, req, store, mark) -> dict:
         elif not have_objects:
             return _skip("count", "The people detector for realistic pictures isn't installed yet.")
         counted["people"] = n
-        if n > req.people or (n < req.people and mark["fail_too_few"]):
+        from ..prompts import is_crowd
+        crowd = is_crowd(req.subject)   # a busy place: background people are wanted, the number is the main people
+        if (n > req.people and not crowd) or (n < req.people and mark["fail_too_few"]):
             problems.append(f"{n} {'person' if n == 1 else 'people'} found, {req.people} asked for")
+        if crowd:
+            counted["crowd"] = True
     unknown = []
     for word, want in req.objects.items():
         label = m.coco_label(word)
@@ -335,14 +339,35 @@ def check_seam(img, req, store, mark) -> dict:
                                               f"join, {scores[bad[0]][0]:.2f} / {scores[bad[0]][1]:.1f}).", score=scores, mark=mark)
 
 
+def face_on_object(img, what: str, store) -> float:
+    """How much more a drawing of a thing looks like a thing with a face than a plain thing (SigLIP 2; above 0
+    leans to a face). Drawn as cartoons, a mug and a lamp came back with eyes and a smile."""
+    texts = [f"{what}, drawn with a cute cartoon face: two big eyes and a smiling mouth",
+             f"{what}, drawn as a plain object with no face, no eyes and no mouth"]
+    key = ("object_face", what)
+    if key not in store.cache:
+        store.cache[key] = m.text_vectors(texts, store)
+    face, plain_ = store.cache[key] @ m.image_vector(img, store)
+    return round(float(face - plain_), 4)
+
+
+def check_object_face(img, req, store, mark) -> dict:
+    if req.kind != "object" or not req.subject.strip():
+        return _skip("object_face", "Not a drawing of a thing.")
+    score = face_on_object(img, req.subject, store)
+    ok = score <= mark["max_face"]
+    return _result("object_face", ok, "" if ok else f"The thing was drawn with a face (lean {score:.3f}, allowed up to "
+                                                    f"{mark['max_face']:.3f}).", score=score, mark=mark)
+
+
 CHECKS = {"blur": check_blur, "stray_text": check_stray_text, "count": check_count,
           "prompt_match": check_prompt_match, "character_match": check_character_match, "layout_kept": check_layout_kept,
-          "seam": check_seam}
+          "seam": check_seam, "object_face": check_object_face}
 
 
 def check_image(path, req: Request, store, marks: Marks | None = None) -> dict:
     marks = marks or Marks()
-    edit_only = {"layout_kept": req.source, "seam": req.keep_box}
+    edit_only = {"layout_kept": req.source, "seam": req.keep_box, "object_face": req.kind == "object"}
     wanted = [c for c in CHECK_ORDER if (req.checks is None and edit_only.get(c, True)) or c in (req.checks or ())]
     t_all = time.perf_counter()
     img = m.load_rgb(path)
@@ -385,6 +410,8 @@ FIXES = {
     "seam": {"prompt": "The new part continues the very same place seamlessly across the edge: the same walls, floor, "
                        "ground, objects, light and colours carry straight on. No new room, no new place.",
              "negative": "seam, visible join, split picture, collage, panel border, different room, different place"},
+    "object_face": {"prompt": "It is an ordinary thing, not a character: no face, no eyes, no mouth.",
+                    "negative": "face, eyes, mouth, smile, cute face, kawaii, mascot, cartoon character, anthropomorphic"},
     "layout_kept": {"prompt": "Keep exactly the same place, background, objects and composition as Picture 1.",
                     "negative": "different place, different background, new location, changed composition"},
 }

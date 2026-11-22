@@ -119,7 +119,7 @@ def mask_picture(size: tuple[int, int], boxes: list[tuple[int, int, int, int]], 
     return out
 
 
-def edge_fill(src: Path, out: Path, left=0, top=0, right=0, bottom=0) -> Path:
+def edge_fill(src: Path, out: Path, left=0, top=0, right=0, bottom=0, blur: float = 24) -> Path:
     """A bigger canvas whose new border carries the picture's edge colours on, blurred (a better start for
     the model than a flat grey border)."""
     import numpy as np
@@ -127,9 +127,28 @@ def edge_fill(src: Path, out: Path, left=0, top=0, right=0, bottom=0) -> Path:
     a = np.asarray(img)
     a = np.pad(a, ((int(top), int(bottom)), (int(left), int(right)), (0, 0)), mode="edge")
     canvas = Image.fromarray(a)
-    blurred = canvas.filter(ImageFilter.GaussianBlur(24))
+    blurred = canvas.filter(ImageFilter.GaussianBlur(blur))
     blurred.paste(img, (int(left), int(top)))
     blurred.save(out)
+    return out
+
+
+def region_map(src: Path, out: Path, regions: int = 12, megapixels: float = 1.0) -> Path:
+    """The picture as flat regions (one colour each, the colours only name the regions), sized to about one
+    megapixel with sides a multiple of 16: the layout guide for redrawing a picture in a very different style."""
+    import numpy as np
+    img = Image.open(src).convert("RGB")
+    scale = (megapixels * 1e6 / (img.width * img.height)) ** 0.5
+    w, h = max(16, int(img.width * scale) // 16 * 16), max(16, int(img.height * scale) // 16 * 16)
+    # worked out on a quarter-size copy, so the regions come out as whole shapes, not specks
+    tiny = img.resize((max(4, w // 4), max(4, h // 4)), Image.LANCZOS).filter(ImageFilter.GaussianBlur(1.5))
+    flat = tiny.quantize(colors=regions, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    flat = flat.filter(ImageFilter.ModeFilter(5))   # small specks join their surrounding region
+    flat = flat.resize((w, h), Image.NEAREST).filter(ImageFilter.ModeFilter(7))
+    a = np.asarray(flat)
+    rng = np.random.default_rng(7)   # far-apart colours, so neighbouring regions never look alike
+    palette = rng.integers(40, 255, size=(regions + 1, 3), dtype=np.uint8)
+    Image.fromarray(palette[np.clip(a, 0, regions)]).save(out)
     return out
 
 

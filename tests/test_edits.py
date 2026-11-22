@@ -227,3 +227,31 @@ class EvenEdgesTests(EditBase):
         self.assertTrue((a[120:] == b[120:]).all())                      # the original is untouched
         self.assertLess(abs(b[119] - b[120]).mean(), 3)                  # no step at the join
         self.assertGreater(abs(a[119] - a[120]).mean(), 30)
+
+
+class RegionRedrawTests(EditBase):
+    def test_a_restyle_that_moves_the_scene_is_drawn_again_from_a_region_map(self):
+        """When the restyle moves the scene, the next try draws the picture from its words guided by a region map"""
+        from unittest import mock
+        from app.checks import run as r
+        src = picture(self.root / "made_up.png")
+        self.comfy.image_bytes = png_bytes((800, 600), (90, 120, 160))
+        iid = self.app.library.add("result", "made-up scene", files={"image": [str(src)]},
+                                   recipe={"asked": {"prompt": "a made-up runner in the rain", "style": "anime"}})
+        calls = {"n": 0}
+
+        def layout(img, req, store, mark):
+            calls["n"] += 1
+            return r._result("layout_kept", calls["n"] > 1, "made-up", score=0.2 if calls["n"] == 1 else 0.7)
+        with mock.patch.dict(r.CHECKS, {"layout_kept": layout}), \
+                mock.patch.object(self.app.model_index, "has", return_value=True):
+            res = self.run_job("edit.restyle", {"image": iid, "style": "realistic"})
+        graphs = list(self.comfy.prompts.values())
+        self.assertFalse(any(n["class_type"] == "MOSSImageControl" for n in graphs[0].values()))   # first: the edit
+        second = graphs[1]
+        ctl = next(n for n in second.values() if n["class_type"] == "MOSSImageControl")
+        self.assertIn("color_map", ctl["inputs"])
+        text = next(n for n in second.values() if n["class_type"] == "CLIPTextEncode")["inputs"]["text"]
+        self.assertIn("a made-up runner in the rain", text)
+        self.assertNotIn("shallow depth of field", text)
+        self.assertGreaterEqual(res["checks"][0]["tries"], 2)

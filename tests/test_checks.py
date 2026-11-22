@@ -152,6 +152,25 @@ class CheckRuleTests(unittest.TestCase):
         self.assertEqual(m.coco_label("sofa"), "couch")
         self.assertIsNone(m.coco_label("dragon"))
 
+    def test_busy_places_count_the_main_people(self):
+        """'One person on a busy platform': background people are wanted, so only too few people fail"""
+        from app import prompts
+        img = Image.new("RGB", (800, 1000), "white")
+        path = self.dir / "busy.png"
+        img.save(path)
+        person = lambda y: {"label": "person", "score": 0.9, "box": [10, y, 200, y + 400]}  # noqa: E731
+        busy = "a made-up musician playing guitar on a busy train platform"
+        with mock.patch.object(m, "objects", return_value=[person(0), person(500), person(300)]), \
+                mock.patch.object(m, "people_drawn", return_value=[]):
+            rep = check_image(path, Request(subject=busy, people=1, style="realistic", checks=["count"]), FakeStore(), self.marks)
+            self.assertTrue(rep["ok"], plain(rep))
+            rep = check_image(path, Request(subject=busy, people=4, style="realistic", checks=["count"]), FakeStore(), self.marks)
+            self.assertFalse(rep["ok"])
+        text = prompts.scene_prompt(busy, "anime", 1)
+        self.assertIn("One main person in front", text)
+        self.assertNotIn("Only one person in the picture", text)
+        self.assertIn("Only one person", prompts.scene_prompt("a made-up musician on a quiet rooftop", "anime", 1))
+
     def test_prompt_and_character_rules(self):
         """Prompt match and character match compare with their marks and say by how much a picture missed"""
         path = self.dir / "p.png"
