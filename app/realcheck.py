@@ -880,6 +880,23 @@ def comfy_templates(comfy=None, out=None, say=print,
     return 0 if index is not None else 1
 
 
+def marks_recheck(say=print) -> int:
+    """Measures the calibration set again and says, per check, whether its pass mark still agrees with Claude's
+    eye (after a model update, or to set a new check's mark)."""
+    from .checks.calibrate import recheck
+    from .checks.models import ModelStore
+    from .config import Settings
+    from .paths import Paths
+    paths = Paths()
+    store = ModelStore(paths.models / "checks", device=Settings(paths.settings_file).get("check_device"))
+    found = recheck(paths.root, store, say=say)
+    for kind, row in found.items():
+        status = "PASS" if row["agree"] == row["total"] else "FAIL"
+        say(f"{status}  {kind}: {row['agree']} of {row['total']} agree with Claude's eye; marks that separate them all: "
+            f"{row['range']}; good {row.get('good')}, bad {row.get('bad')}")
+    return 0 if found and all(r["agree"] == r["total"] for r in found.values()) else 1
+
+
 def queued_mode(paths) -> dict | None:
     """A build-helper started before an update only knows 'realcheck'; Claude leaves a small note
     (inbox\realcheck-mode.json: node-info or heat) to pick which of Vyru's own checks it runs."""
@@ -902,12 +919,14 @@ if __name__ == "__main__":
         _peek = json.loads(_note.read_text(encoding="utf-8")) if _note.exists() else {}
     except ValueError:
         _peek = {}
-    if isinstance(_peek, dict) and _peek.get("mode") in ("games", "comfy-templates", "sketchup"):  # fine while Vyru is open
+    if isinstance(_peek, dict) and _peek.get("mode") in ("games", "comfy-templates", "sketchup", "marks"):  # fine while Vyru is open
         _note.unlink()
         if _peek["mode"] == "sketchup":   # the add-on into every SketchUp, then a check (asked for by you)
             from .sketchup_check import check as sketchup_check
             raise SystemExit(sketchup_check(build_in_open=_peek.get("build_in_open") is True,
                                             clear_vyru_parts=_peek.get("clear_vyru_parts") is True))
+        if _peek["mode"] == "marks":
+            raise SystemExit(marks_recheck())
         raise SystemExit(games_now() if _peek["mode"] == "games" else comfy_templates())
     _lock = lock_for(Paths().ensure())
     if not _lock.acquire():  # a check and an open Vyru must not share the queue

@@ -88,6 +88,8 @@ def serve(paths: Paths, once: bool = False, python: str = sys.executable, say=pr
             (inbox / f"{rid}.done").write_text(json.dumps({"run": name, "exit": code, "log": log.name}), encoding="utf-8")
             req.with_suffix(".running").unlink(missing_ok=True)
             say(time.strftime("%H:%M ") + f"{name} finished (exit {code}).")
+            from .housekeeping import prune
+            prune(paths, say)   # each kind of check keeps only its latest run
         if once:
             return
         if _code_changed():  # Claude updated Vyru: start again with the new code

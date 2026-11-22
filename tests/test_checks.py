@@ -396,25 +396,51 @@ class InstalledModelTests(unittest.TestCase):
 
 
 class RepeatCheckTests(unittest.TestCase):
-    def test_a_second_armchair_beside_the_join_is_found_but_plants_and_many_chairs_are_fine(self):
-        """Furniture of one kind on both sides of the join that looks alike fails; plants, or a kind the original
-        already has several of, don't"""
+    """The repeat check compares pieces of the picture (no list of kinds of things). Here a made-up "picture model"
+    sees colours: each piece's vector is its average colour, so a red square is like another red square."""
+
+    @staticmethod
+    def colour_vectors(imgs, store):
         import numpy as np
+        v = np.array([np.asarray(i.convert("RGB"), float).reshape(-1, 3).mean(0) + 1.0 for i in imgs])
+        v = v - v.mean(1, keepdims=True) * 0.9   # colour, not brightness
+        return v / (np.linalg.norm(v, axis=1, keepdims=True) + 1e-9)
+
+    def picture(self, new_has_red: bool, original_reds: int, red_by_join: bool = False):
+        from PIL import ImageDraw
+        img = Image.new("RGB", (1000, 500), (200, 200, 200))   # the original is the right 60 % (x 400-1000)
+        d = ImageDraw.Draw(img)
+        for x in {1: [760], 3: [440, 640, 850]}.get(original_reds, []):
+            d.rectangle((x, 180, x + 110, 300), fill=(200, 30, 30))
+        if red_by_join:   # a red thing cut by the join, completed on the new side
+            d.rectangle((330, 180, 470, 300), fill=(200, 30, 30))
+        if new_has_red:
+            d.rectangle((60, 180, 170, 300), fill=(200, 30, 30))
+        return img
+
+    def check(self, img):
         from app.checks.marks import Marks
         from app.checks.run import Request, check_repeats
-        img = Image.new("RGB", (1000, 500), "white")
-        box = (0.4, 0, 1, 1)   # the original is the right 60 %
-        couch = lambda x: {"label": "couch", "score": 0.9, "box": [x, 200, x + 150, 400]}  # noqa: E731
-        plant = lambda x: {"label": "potted plant", "score": 0.9, "box": [x, 100, x + 60, 300]}  # noqa: E731
-        mark = Marks().get("repeats", "painted")
-        same = np.ones(4) / 2
-        with mock.patch.object(m, "image_vector", return_value=same):
-            with mock.patch.object(m, "objects", return_value=[couch(100), couch(600)]):
-                self.assertFalse(check_repeats(img, Request(keep_box=box), FakeStore(), mark)["ok"])
-            with mock.patch.object(m, "objects", return_value=[plant(100), plant(700)]):
-                self.assertTrue(check_repeats(img, Request(keep_box=box), FakeStore(), mark)["ok"])
-            with mock.patch.object(m, "objects", return_value=[couch(100), couch(500), couch(800)]):
-                self.assertTrue(check_repeats(img, Request(keep_box=box), FakeStore(), mark)["ok"])
+        with mock.patch.object(m, "image_vectors", side_effect=self.colour_vectors):
+            return check_repeats(img, Request(keep_box=(0.4, 0, 1, 1)), FakeStore(), Marks().get("repeats", "painted"))
+
+    def test_a_copy_of_a_one_of_a_kind_thing_fails(self):
+        """A red thing that appears once in the original, copied into the new part: fails, and says where"""
+        res = self.check(self.picture(new_has_red=True, original_reds=1))
+        self.assertFalse(res["ok"], res)
+        self.assertLess(res["where"][0][2], 0.4)   # the copy is in the new part
+
+    def test_a_plain_extension_passes(self):
+        """New part with only the background: passes"""
+        self.assertTrue(self.check(self.picture(new_has_red=False, original_reds=1))["ok"])
+
+    def test_a_thing_the_original_already_repeats_may_come_back(self):
+        """The original already has three red things in a row: one more in the new part is fine"""
+        self.assertTrue(self.check(self.picture(new_has_red=True, original_reds=3))["ok"])
+
+    def test_a_thing_cut_by_the_join_may_be_completed(self):
+        """A red thing on both sides of the join (completed, not copied): passes"""
+        self.assertTrue(self.check(self.picture(new_has_red=False, original_reds=0, red_by_join=True))["ok"])
 
 
 class PlaceKeptTests(unittest.TestCase):

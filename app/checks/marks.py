@@ -53,10 +53,10 @@ DEFAULTS: dict[str, dict] = {
     # places drawn beside the original: 0.65–0.67 with lines of 5.4–7.5; good extensions 0.86–0.98, or 0.24
     # with no line (2.9).
     "seam": {"realistic": {"min_join": 0.8, "max_line": 3.5}, "drawn": {"min_join": 0.8, "max_line": 3.5}},
-    # repeats (extended pictures): SigLIP 2 likeness of two pieces of furniture of the same kind on both sides of
-    # the join (only kinds the original has once). Real extensions of 22 Nov 2026: a second armchair or table
-    # 0.817–0.869; fine extensions had no such pair.
-    "repeats": {"realistic": {"max_likeness": 0.8}, "drawn": {"max_likeness": 0.8}},
+    # repeats (extended pictures): the lift of the new part's most copied-looking piece (how much closer it is to a
+    # piece of the original than the rest of the original is to that piece). Set from the calibration set; see
+    # app/checks/calibrate.py.
+    "repeats": {"realistic": {"max_lift": 0.08}, "drawn": {"max_lift": 0.08}},
     # object face (drawings of designs): how much more the picture looks like a thing with a face than a plain
     # thing (SigLIP 2). Real drawings of 22 Nov 2026: a lamp and mugs with faces +0.009..+0.028, plain lamp,
     # bookshelves -0.078..-0.045.

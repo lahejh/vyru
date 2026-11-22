@@ -196,6 +196,28 @@ def image_vector(img: Image.Image, store) -> np.ndarray:
     return v / (np.linalg.norm(v) + 1e-9)
 
 
+def image_vectors(imgs: list, store, batch: int = 16) -> np.ndarray:
+    """image_vector for many pictures at once (one row each)."""
+    if not imgs:
+        return np.zeros((0, 1), np.float32)
+    sess = store.session("prompt_image")
+    names = [o.name for o in sess.get_outputs()]
+    rows = []
+    for k in range(0, len(imgs), batch):
+        part = imgs[k:k + batch]
+        x = np.stack([np.asarray(i.convert("RGB").resize((224, 224), Image.BILINEAR), dtype=np.float32).transpose(2, 0, 1)
+                      for i in part])
+        x = (x / 255.0 - 0.5) / 0.5
+        try:
+            v = dict(zip(names, sess.run(None, {"pixel_values": x})))["pooler_output"]
+        except Exception:   # a model saved for one picture at a time
+            v = np.stack([dict(zip(names, sess.run(None, {"pixel_values": x[n:n + 1]})))["pooler_output"][0]
+                          for n in range(len(part))])
+        rows.append(v)
+    v = np.concatenate(rows)
+    return v / (np.linalg.norm(v, axis=1, keepdims=True) + 1e-9)
+
+
 def text_vectors(texts: list[str], store) -> np.ndarray:
     sess = store.session("prompt_text")
     tok = store.tokenizer()
