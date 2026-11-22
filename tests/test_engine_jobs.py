@@ -139,7 +139,9 @@ class PauseTests(AppTestCase):
         game = (5150, "C+G", r"C:\XboxGames\MadeUp\Content\madeup.exe", 4000)
         t = threading.Thread(target=self.app.runner.run_next)
         t.start()
-        time.sleep(0.3)
+        started = time.time() + 10   # the game starts once ComfyUI is really drawing (a busy PC needs longer)
+        while time.time() < started and not self.comfy.prompts:
+            time.sleep(0.02)
         self.smi.processes.append(game)
         self.app.runner._last_tick = 0
         deadline = time.time() + 8  # slower PCs need longer before the next safe point

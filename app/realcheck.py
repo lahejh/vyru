@@ -709,7 +709,7 @@ GUIDE_TASKS = [
     ("help me with a scene where two made-up rivals argue on a rooftop", "help_with_scene", {}),
     ("make a 10 second video of a made-up paper boat drifting down a rainy street, painted style",
      "video_from_description", {"seconds": 10, "style": "painted"}),
-    ("design a made-up side table 50 cm wide, 40 cm deep and 60 cm tall", "product_model",
+    ("design a made-up side table 50 cm wide, 40 cm deep and 60 cm tall", "furniture_piece",
      {"width": "50 cm", "depth": "40 cm", "height": "60 cm"}),
 ]
 
