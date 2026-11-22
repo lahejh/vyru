@@ -122,5 +122,7 @@ class EveryTemplateTests(AppTestCase):
                      for s in t.steps]
             job = self.run_steps(steps, t.weight)
             if job["state"] != "done":
-                failures.append(f"{tid}: {job['state']} — {job.get('error_plain') or job.get('error_code')}")
+                where = [ln for f in self.app.paths.logs.glob("vyru-*.log") for ln in f.read_text(encoding="utf-8").splitlines()
+                         if '"job_failed"' in ln and job["id"] in ln]
+                failures.append(f"{tid}: {job['state']} — {job.get('error_plain') or job.get('error_code')} {where[-1:] }")
         self.assertEqual(failures, [])

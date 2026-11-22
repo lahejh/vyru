@@ -50,7 +50,16 @@ class Check:
         secs = round(time.time() - t0)
         res = (job["steps"][0].get("result") or {}) if job["steps"] else {}
         if job["state"] != "done":
-            self.note(f"{title} stopped", f"{job['state']}: {job.get('error_plain') or job.get('error_code')}")
+            where = ""
+            try:   # where it failed, from the technical log (no message text is kept there)
+                for line in reversed(sorted(self.app.paths.logs.glob("vyru-*.log"))[-1].read_text(encoding="utf-8").splitlines()):
+                    if f'"job": "{jid}"' in line and '"job_failed"' in line:
+                        ev = json.loads(line)
+                        where = f" ({ev.get('error')} at {ev.get('where')})"
+                        break
+            except (OSError, ValueError, IndexError):
+                pass
+            self.note(f"{title} stopped", f"{job['state']}: {job.get('error_plain') or job.get('error_code')}{where}")
         for iid in res.get("items") or []:
             try:
                 self.app.library.retag(iid, add=["realcheck"])

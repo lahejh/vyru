@@ -21,6 +21,15 @@ STATES = ("queued", "waiting", "running", "paused", "stopped", "failed", "done")
 ACTIVE = ("queued", "waiting", "running", "paused")
 
 
+def _where(e: BaseException) -> str:
+    """Where in Vyru's own code a step failed (file, line and function of the deepest Vyru frame), for the
+    technical log; no message text, so nothing of your work is written."""
+    import traceback
+    frames = [f for f in traceback.extract_tb(e.__traceback__) if "app" in f.filename.replace("\\", "/").split("/")]
+    f = (frames or traceback.extract_tb(e.__traceback__) or [None])[-1]
+    return f"{Path(f.filename).name}:{f.lineno} {f.name}" if f else ""
+
+
 class JobStopped(Exception):
     pass
 
@@ -345,7 +354,7 @@ class Runner:
             problem = explain(e)
             self.store.set(jid, state="failed", error_code=problem.code, error_plain=problem.plain)
             self.log.write("job_failed", job=jid, code=problem.code, error=type(e).__name__,
-                           reason=str(getattr(e, "reason", "") or getattr(e, "status", ""))[:40])
+                           reason=str(getattr(e, "reason", "") or getattr(e, "status", ""))[:40], where=_where(e))
             self.overnight_report.append({"event": "failed", "job": jid, "code": problem.code})
         finally:
             self.current_job = None
