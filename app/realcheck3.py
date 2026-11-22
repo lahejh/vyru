@@ -581,7 +581,54 @@ def check_weak_spots(c: Check) -> None:
             c.keep(f"weak2-mug-{style}", res.get("files"))
 
 
+RESTYLE_LABELS = [  # (folder, source, result, Claude's verdict: True = the same place)
+    ("partscheck-20261122-1043", "edit-source-realistic-portrait-0.png", "realistic-portrait-restyle-as-painted-0.png", True),
+    ("partscheck-20261122-1043", "edit-source-anime-scene-0.png", "anime-scene-restyle-as-realistic-0.png", False),
+    ("partscheck-20261122-1207", "edit-source-anime-scene-0.png", "anime-scene-restyle-as-realistic-0.png", True),
+    ("partscheck-20261122-1207", "edit-source-cartoon-landscape-0.png", "cartoon-landscape-restyle-as-anime-0.png", True),
+    ("partscheck-20261122-1207", "edit-source-painted-interior-0.png", "painted-interior-restyle-as-manhwa-0.png", True),
+    ("partscheck-20261122-1317", "edit-source-anime-scene-0.png", "anime-scene-restyle-as-realistic-0.png", False),
+    ("partscheck-20261122-1402", "edit-source-anime-scene-0.png", "anime-scene-restyle-as-realistic-0.png", False),
+    ("partscheck-20261122-1420", "edit-source-cartoon-landscape-0.png", "cartoon-landscape-restyle-as-anime-0.png", True),
+    ("partscheck-20261122-1906", "weak2-restyle-source-0.png", "weak2-restyle-realistic-0.png", True),
+    ("partscheck-20261122-1924", "weak2-restyle-source-0.png", "weak2-restyle-realistic-0.png", False),
+    ("partscheck-20261122-0107", "edit-source-0.png", "restyle-as-anime-0.png", True),
+    ("partscheck-20261122-0238", "edit-source-0.png", "restyle-as-anime-0.png", True),
+    ("partscheck-20261122-0308", "edit-source-0.png", "restyle-as-anime-0.png", True),
+    ("partscheck-20261122-0326", "edit-source-0.png", "restyle-as-anime-0.png", True),
+    ("partscheck-20261122-0336", "edit-source-0.png", "restyle-as-anime-0.png", True)]
+
+
+def check_weak_places(c: Check) -> None:
+    """How alike the place is before and after a restyle, by SigLIP 2 (whole picture, and the edges only, where
+    the place shows around the people), on earlier made-up restyles Claude looked at."""
+    from PIL import Image
+    from .checks import measures as m
+    store = c.app.check_models
+
+    def edges(img):
+        w, h = img.size
+        out = img.copy()
+        out.paste((127, 127, 127), (int(w * 0.25), int(h * 0.15), int(w * 0.75), h))   # the middle, where people stand
+        return out
+    same, moved = [], []
+    for folder, src, res, ok in RESTYLE_LABELS:
+        a, b = c.app.paths.logs / folder / src, c.app.paths.logs / folder / res
+        if not (a.is_file() and b.is_file()):
+            continue
+        ia, ib = m.load_rgb(a), m.load_rgb(b)
+        whole = float(m.image_vector(ia, store) @ m.image_vector(ib, store))
+        rim = float(m.image_vector(edges(ia), store) @ m.image_vector(edges(ib), store))
+        (same if ok else moved).append((round(whole, 3), round(rim, 3)))
+        c.note(f"Place {folder[-4:]} {res[:30]}", f"{'same place' if ok else 'MOVED'}: whole {whole:.3f}, edges {rim:.3f}")
+    store.release()
+    if same and moved:
+        for k, name in ((0, "whole"), (1, "edges")):
+            c.record(f"SigLIP ({name}) tells a moved scene from a kept one", min(s[k] for s in same) > max(x[k] for x in moved),
+                     f"kept {min(s[k] for s in same):.3f}..{max(s[k] for s in same):.3f}; moved {min(x[k] for x in moved):.3f}..{max(x[k] for x in moved):.3f}")
+
+
 CHECKS.update({"characters_more": check_characters_more, "edits_more": check_edits_more, "video_more": check_video_more,
                "timeline_more": check_timeline_more, "voices_more": check_voices_more, "design_more": check_design_more,
                "cleanup_more": check_cleanup_more, "weak_try": check_weak_try, "weak_repeats": check_weak_repeats,
-               "weak_spots": check_weak_spots})
+               "weak_spots": check_weak_spots, "weak_places": check_weak_places})
