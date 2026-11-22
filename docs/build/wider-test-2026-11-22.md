@@ -2,7 +2,7 @@
 
 Several examples of each part instead of one, on PC one's graphics card, with made-up characters, places,
 objects and voices only. Runs 60–66 (`logs\partscheck-20261122-1043`, `-1140`, `-1207`, `-1317`, `-1402`,
-`-1420` and the writing check). Every picture and video was looked at, not only the numbers.
+`-1420`, `writingcheck-20261122-1432` and `-1453`). Every picture and video was looked at, not only the numbers.
 
 ## Results (last run of each)
 
@@ -14,6 +14,7 @@ objects and voices only. Runs 60–66 (`logs\partscheck-20261122-1043`, `-1140`,
 | Timeline | Clips, narration, rain, music under the voice, a title and subtitles from the narration; landscape with bars and vertical filled | both final videos right (18 s, sound, 1920×1080 and 1080×1920) |
 | Voices | A five-sentence narration, a voice saved from a sample with three lines, a lively line, a German line | all listened to and matched (babble cut) |
 | 3D design | A desk lamp, an open bookshelf, a coffee mug: built from sizes, one change each, drawn in a style with the depth control, turntable | all built and changed; see limits |
+| Webtoon | A made-up chapter from story to lettered strips | 765 words in 2 scenes in about 2 minutes; 9 panels (8–10 asked), Gemma's story check redrew 1; 8 lettered 800×1280 strips in about 8 minutes |
 | Cleanup | Graphics card handed back, old working files (dry run, then removed), archive a project, delete a project with a shared item | all right; the shared item stayed |
 
 ## Fixed from looking at the results
@@ -40,6 +41,8 @@ objects and voices only. Runs 60–66 (`logs\partscheck-20261122-1043`, `-1140`,
     to the back, parts are checked by their real shapes, round parts stay round, part names are found by one word,
     and size changes are worked out exactly.
 11. Drawn as anime or cartoon, a lamp got eyes — objects are drawn without the style's words about eyes and skin.
+12. Webtoon close-ups made a tan-skinned heroine pale with red hair — close-ups keep the skin tone from her full
+    look; in the next chapter she looked the same in every panel.
 
 ## Known limits
 
