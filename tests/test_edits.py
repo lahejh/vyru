@@ -162,6 +162,7 @@ class SceneAwareEditTests(EditBase):
         enc = [n for n in list(self.comfy.prompts.values())[-1].values() if n["class_type"] == "TextEncodeMOSSImageEdit"]
         self.assertIn("time of day", enc[0]["inputs"]["prompt"])
         self.assertIn("add no people", enc[0]["inputs"]["prompt"])
+        self.assertNotIn("expressive eyes", enc[0]["inputs"]["prompt"])
 
     def test_join_score_finds_a_new_place_beside_the_original(self):
         """An extension that carries the scene on joins well; one that starts a different scene doesn't"""

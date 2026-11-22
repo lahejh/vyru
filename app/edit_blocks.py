@@ -304,6 +304,8 @@ def _restyle(ctx, params):
     who, guard = _people_words(ctx, params)
     _, nobody = _scene(ctx, params, src)
     if nobody:
+        # no words about eyes or skin either: with "expressive eyes", an anime girl sat down on an empty jetty
+        words = prompts.LIGHT_AND_CAMERA_WORDS.sub("", prompts.object_style_words(style)).strip(" ,") or style
         instruction = (f"Redraw Picture 1 as {words.rstrip('.')}. Keep exactly the same place, objects, weather, time "
                        f"of day, light, colours, framing and layout; change only the drawing style. {NOBODY}")
         guard = list(guard or []) + [NOBODY_NEGATIVE]
