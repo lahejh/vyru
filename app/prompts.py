@@ -3,6 +3,8 @@
 starting points that a style kit replaces."""
 from __future__ import annotations
 
+import re
+
 NO_TEXT = ("No text, no letters, no speech bubbles, no captions, no sound effects, no lettering strokes, "
            "no signature, no watermark.")
 FRAME = "Full-bleed illustration filling the whole frame, no blank areas, no borders, no panels, no split screen."
@@ -25,6 +27,19 @@ def style_words(style: str | None) -> str:
     if not style:
         return ""
     return STYLE_WORDS.get(style, style)
+
+
+PEOPLE_STYLE_WORDS = ((r"true-to-life skin and materials", "true-to-life materials"), (r",?\s*expressive eyes", ""),
+                      (r",?\s*true-to-life skin", ""))
+
+
+def object_style_words(style: str | None) -> str:
+    """The style's words for drawing a thing: words about eyes and skin are left out (drawn as anime, a lamp
+    came back with eyes)."""
+    words = style_words(style)
+    for pattern, put in PEOPLE_STYLE_WORDS:
+        words = re.sub(pattern, put, words, flags=re.I)
+    return words.strip(" ,")
 
 
 def scene_prompt(subject: str, style: str | None = None, people: int | None = None, adults: bool = False) -> str:

@@ -209,6 +209,7 @@ def check_video_more(c: Check) -> None:
     cid = next(iter((c.made.get("characters") or {}).values()), None)
     if not cid:
         found = [i for i in c.app.library.search(kind="character", tag="realcheck") if i["data"].get("state") == "ready"]
+        found.sort(key=lambda i: i["data"].get("style") != "realistic")   # the hardest likeness first
         cid = found[0]["id"] if found else None
     if cid:
         cname = c.app.library.get(cid)["name"]

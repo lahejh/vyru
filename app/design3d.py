@@ -52,7 +52,8 @@ def spec_messages(what: str, sizes: dict, notes: str = "", materials: list[str] 
             "leg', 'top', 'handle'), a material name and, for parts that belong together, a group. Use as few "
             "parts as make the design recognisable. Boards, panels, tops, shelves, doors and drawer fronts are "
             "thin: their smallest side is the board thickness (about 18 mm for wood unless the design says "
-            "otherwise). The front is at y = 0: knobs and handles sit in front of it, at negative y. Parts touch the part they are fixed to; they don't float or sit inside each other. If "
+            "otherwise). The front is at y = 0: knobs and handles sit in front of it, at negative y; back panels sit at "
+            "the back, at the largest y. Parts touch the part they are fixed to; they don't float or sit inside each other. If "
             "materials are wanted, use those exact names for the parts they suit. List each material once with an "
             "RGB colour (0..1) and a finish (matte, satin, honed or polished). Answer in JSON only.")},
         {"role": "user", "content": json.dumps({"design": what, "overall_size_mm": sizes, "notes": notes,
@@ -299,6 +300,8 @@ def problems(spec: dict, tol: float = 2.0) -> list[str]:
                        "it must overlap the part it is fixed to)")
         else:
             out.append(f"'{p['name']}' floats {p['position_mm'][2] - max(below, default=0):g} mm above what is below it")
+    for p in _backs_at_front(parts):
+        out.append(f"'{p['name']}' is at the front (the front is y = 0); a back belongs at the back")
     for p in parts:
         x, y = p["size_mm"][0], p["size_mm"][1]
         if p.get("squeezed"):
@@ -311,25 +314,55 @@ def problems(spec: dict, tol: float = 2.0) -> list[str]:
             hidden.add(id(p))
             out.append(f"'{p['name']}' is hidden inside '{host['name']}' (it should sit on its outside)")
     for p in parts:
-        if id(p) not in hidden and _faces_front(p) and not _sticks_out_front(p, parts):
+        if id(p) not in hidden and _faces_front(p, parts) and not _sticks_out_front(p, parts):
             hidden.add(id(p))
             out.append(f"'{p['name']}' sits behind the front, inside the object (it should stick out of the front)")
     for i, a in enumerate(parts):
         for b in parts[i + 1:]:
             if id(a) in hidden or id(b) in hidden:
                 continue
-            if any(_faces_front(x) and _sticks_out_front(x, parts) for x in (a, b)):
+            if any(_faces_front(x, parts) and _sticks_out_front(x, parts) for x in (a, b)):
                 continue   # a knob or handle set a little into the front it is fixed to is normal
             if _shared(a, b) > 0.5 * min(_volume(a), _volume(b)):
                 out.append(f"'{a['name']}' and '{b['name']}' fill the same space")
     return out
 
 
+BACK_PARTS = re.compile(r"\bback(rest|board| panel| board| wall)?\b", re.I)
+
+
+def _backs_at_front(parts: list[dict]) -> list[dict]:
+    """A back panel Gemma put at y = 0 closes the front (a real check: an 'open' bookshelf with its back at
+    the front)."""
+    if len(parts) < 2:
+        return []
+    lo = min(p["position_mm"][1] for p in parts)
+    hi = max(p["position_mm"][1] + p["size_mm"][1] for p in parts)
+    out = []
+    for p in parts:
+        thin_in_depth = p["size_mm"][1] == min(p["size_mm"])
+        centre = p["position_mm"][1] + p["size_mm"][1] / 2
+        if BACK_PARTS.search(p["name"]) and thin_in_depth and hi - lo > 3 * p["size_mm"][1] and centre < lo + 0.4 * (hi - lo):
+            out.append(p)
+    return out
+
+
 FRONT_PARTS = re.compile(r"\b(knob|handle|pull|grip)s?\b", re.I)
 
 
-def _faces_front(p: dict) -> bool:
-    return bool(FRONT_PARTS.search(p["name"])) and not p.get("rotation_deg")
+def _faces_front(p: dict, parts: list[dict] | None = None) -> bool:
+    """A knob or handle on the front (furniture). One that reaches out past the side of everything else is a
+    side handle (a mug's, a pan's) and is left where it is."""
+    if not FRONT_PARTS.search(p["name"]) or p.get("rotation_deg"):
+        return False
+    others = [q for q in parts or [] if q is not p and not FRONT_PARTS.search(q["name"])]
+    if others:
+        lo = min(q["position_mm"][0] for q in others)
+        hi = max(q["position_mm"][0] + q["size_mm"][0] for q in others)
+        out = max(0.0, lo - p["position_mm"][0]) + max(0.0, p["position_mm"][0] + p["size_mm"][0] - hi)
+        if out > 0.25 * p["size_mm"][0]:
+            return False
+    return True
 
 
 def _sticks_out_front(p: dict, parts: list[dict], tol: float = 1.0) -> bool:
@@ -366,10 +399,13 @@ def settle(spec: dict, tol: float = 2.0) -> tuple[dict, list[str]]:
             front = min(q["position_mm"][1] for q in parts if q is host or _shared(q, host) > 0 or _gap(q, host) <= tol)
             p["position_mm"][1] = round(front - p["size_mm"][1], 2)
             done.append(f"moved '{p['name']}' onto the front")
-        elif _faces_front(p) and not _sticks_out_front(p, parts):
+        elif _faces_front(p, parts) and not _sticks_out_front(p, parts):
             near = [q for q in parts if q is not p and not _faces_front(q) and _overlaps_xz(p, q)]
             p["position_mm"][1] = round(min(q["position_mm"][1] for q in near) - p["size_mm"][1], 2)
             done.append(f"moved '{p['name']}' onto the front")
+    for p in _backs_at_front(parts):
+        p["position_mm"][1] = round(max(q["position_mm"][1] + q["size_mm"][1] for q in parts) - p["size_mm"][1], 2)
+        done.append(f"moved '{p['name']}' to the back")
     for p in _floating(parts, tol):
         beside = [q for q in parts if q is not p and q not in _floating(parts, tol) and _gap(q, p) <= tol]
         if not beside:

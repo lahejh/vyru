@@ -118,8 +118,20 @@ def _design_build(ctx, params):
         if len(found2) < len(found):
             raw, spec, found = raw2, spec2, found2
     if found:
-        settled, log["settled"] = d3.settle(spec)
-        spec = d3.clean_spec(settled, sizes)
+        # settling, then putting your overall size back, can open a gap again (a mug's handle slid onto the
+        # body moves out when the mug is stretched back to its width): a few rounds, keeping the best
+        log["settled"] = []
+        best = (len(found), spec)
+        for _ in range(4):
+            settled, done = d3.settle(spec)
+            log["settled"] += done
+            spec = d3.clean_spec(settled, sizes)
+            left = d3.problems(spec)
+            if len(left) < best[0]:
+                best = (len(left), spec)
+            if not left or not done:
+                break
+        spec = best[1]
     log["left"] = d3.problems(spec)
     spec = _material_specs(ctx.app, spec, params.get("material"))
     did = ctx.app.library.add("place", (what[:1].upper() + what[1:])[:80], data={"spec": spec, "history": [],
@@ -225,7 +237,7 @@ def _design_styled(ctx, params):
     style = params.get("style") or "painted"
     scene = str(params.get("scene") or "").strip()
     # an object stays an object: drawn as anime or cartoon, a lamp and a mug came back with eyes and a smile
-    prompt = (f"Redraw this 3D render as {prompts.style_words(style).rstrip('.') or style}. Keep exactly the same object, "
+    prompt = (f"Redraw this 3D render as {prompts.object_style_words(style).rstrip('.') or style}. Keep exactly the same object, "
               "shapes, proportions, parts and colours" + (f"; place it in {scene}" if scene else "; plain soft background")
               + ". It is a thing, not a character: no face, eyes or mouth. No text.")
     negative = MOSS_EDIT_NEGATIVE + ", face, eyes, mouth, smile, cartoon character, mascot, person"
@@ -234,8 +246,8 @@ def _design_styled(ctx, params):
     if depth and ctx.app.model_index.has(MOSS_CONTROL_LORA) and params.get("control", True):
         # the depth guide from Blender keeps every shape exactly; the words give the style and the materials
         mats = ", ".join(sorted({p["material"] for p in item["data"].get("spec", {}).get("parts", [])}))[:200]
-        words = (f"{item['data'].get('what') or item['name']}, made of {mats}, drawn as "
-                 f"{prompts.style_words(style).rstrip('.') or style}" + (f", in {scene}" if scene else ", plain soft background")
+        words = (f"A product illustration of {item['data'].get('what') or item['name']}, made of {mats}, drawn as "
+                 f"{prompts.object_style_words(style).rstrip('.') or style}" + (f", in {scene}" if scene else ", plain soft background")
                  + ". A thing, not a character: no face, eyes or mouth. No text.")
         got, recipe = run_comfy(ctx, moss_depth_control(), prompt=words, negative=negative,
                                 images=[depth], poll=params.get("poll", 1.0))

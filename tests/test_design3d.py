@@ -364,3 +364,32 @@ class WiderCheckDesignTests(unittest.TestCase):
         spec = d.clean_spec({"parts": [{"name": "shade", "shape": "cone", "size_mm": [220, 220, 160],
                                         "position_mm": [0, 0, 0], "top_mm": 120}]}, None)
         self.assertEqual(spec["parts"][0]["top_mm"], 120.0)
+
+
+class SideHandleTests(unittest.TestCase):
+    def test_a_mug_handle_on_the_side_is_not_moved_to_the_front(self):
+        """A handle reaching out past the side (a mug's) isn't treated like a drawer handle"""
+        from app import design3d as d
+        spec = d.clean_spec({"parts": [
+            {"name": "mug body", "shape": "cylinder", "size_mm": [90, 90, 100], "position_mm": [0, 0, 0]},
+            {"name": "handle", "shape": "box", "size_mm": [30, 15, 60], "position_mm": [85, 37, 20]}]},
+            {"width": 115, "depth": 90, "height": 100})
+        self.assertEqual(d.problems(spec), [])
+        settled, done = d.settle(spec)
+        self.assertEqual(done, [])
+
+
+class BackPanelTests(unittest.TestCase):
+    def test_a_back_panel_at_the_front_is_found_and_moved_to_the_back(self):
+        """An open bookshelf whose back panel Gemma put at the front gets it moved to the back"""
+        from app import design3d as d
+        spec = d.clean_spec({"parts": [
+            {"name": "left side", "shape": "box", "size_mm": [18, 300, 1800], "position_mm": [0, 0, 0]},
+            {"name": "right side", "shape": "box", "size_mm": [18, 300, 1800], "position_mm": [782, 0, 0]},
+            {"name": "back panel", "shape": "box", "size_mm": [764, 18, 1800], "position_mm": [18, 0, 0]},
+            {"name": "shelf", "shape": "box", "size_mm": [764, 300, 18], "position_mm": [18, 0, 900]}]},
+            {"width": 800, "depth": 300, "height": 1800})
+        self.assertTrue(any("back panel" in f and "front" in f for f in d.problems(spec)))
+        settled, done = d.settle(spec)
+        self.assertEqual(next(p for p in settled["parts"] if p["name"] == "back panel")["position_mm"][1], 282.0)
+        self.assertEqual(d.problems(settled), [])
