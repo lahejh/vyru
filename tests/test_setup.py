@@ -295,14 +295,14 @@ class NodeInstallTests(unittest.TestCase):
             if path.startswith("/v2/manager/queue/history"):
                 last = [c for c in self.calls if c[0] == "POST" and c[1].endswith("queue/task")][-1]
                 if last[3] == "latest":   # the registry can't give the release: the maker's latest code instead
-                    return json.dumps({"history": {"vyru-comfyui-gguf-latest": {"status": {"status_str": "error"}}}}).encode()
+                    return json.dumps({"history": {last[4]: {"status": {"status_str": "error"}}}}).encode()
                 self.nodes |= {"UnetLoaderGGUF", "DualCLIPLoaderGGUF"}
-                return json.dumps({"history": {"vyru-comfyui-gguf-nightly": {"status": {"status_str": "success"}}}}).encode()
+                return json.dumps({"history": {last[4]: {"status": {"status_str": "success"}}}}).encode()
             return b"{}"
 
         def post(self, path, body=None, timeout=None, raw=False):
             p = (body or {}).get("params", {})
-            self.calls.append(("POST", path, p.get("id") or (body or {}).get("kind"), p.get("version")))
+            self.calls.append(("POST", path, p.get("id") or (body or {}).get("kind"), p.get("version"), (body or {}).get("ui_id")))
             return b"{}"
 
     def test_installs_the_approved_node_and_restarts(self):
@@ -311,8 +311,8 @@ class NodeInstallTests(unittest.TestCase):
         with mock.patch.object(nodeinstall.time, "sleep"):
             code = nodeinstall.install(c, "comfyui-gguf", say=lambda *_: None)
         self.assertEqual(code, 0)
-        self.assertIn(("POST", "/v2/manager/queue/task", "comfyui-gguf", "nightly"), c.calls)
-        self.assertIn(("POST", "/v2/manager/reboot", None, None), c.calls)
+        self.assertTrue([x for x in c.calls if x[1] == "/v2/manager/queue/task" and x[3] == "nightly"])
+        self.assertTrue([x for x in c.calls if x[1] == "/v2/manager/reboot"])
 
     def test_no_restart_when_nothing_was_installed(self):
         from app import nodeinstall

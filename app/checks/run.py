@@ -438,25 +438,41 @@ def things_in(words: str, limit: int = 12) -> list[str]:
 
 
 def _across(a, b, keep, W, H) -> bool:
-    """A thing of the original cut by the join and its other half in the new part: both reach the join."""
+    """A thing of the original cut by the join and its other half in the new part: both reach (or cross) the
+    same join, side by side."""
     tol_x, tol_y = 0.02 * W, 0.02 * H
     for edge, horizontal in ((keep[0], True), (keep[2], True), (keep[1], False), (keep[3], False)):
+        if (horizontal and (edge <= 1 or edge >= W - 1)) or (not horizontal and (edge <= 1 or edge >= H - 1)):
+            continue   # not a join: the picture's own edge
         tol = tol_x if horizontal else tol_y
         i0, i1 = (0, 2) if horizontal else (1, 3)
-        if abs(b[i0] - edge) < tol or abs(b[i1] - edge) < tol:          # the original's thing touches this join
-            if abs(a[i0] - edge) < tol or abs(a[i1] - edge) < tol:      # and so does the new one
-                j0, j1 = (1, 3) if horizontal else (0, 2)
-                shared = min(a[j1], b[j1]) - max(a[j0], b[j0])
-                if shared > 0.5 * min(a[j1] - a[j0], b[j1] - b[j0]):
-                    return True
+
+        def reaches(box):
+            return abs(box[i0] - edge) < tol or abs(box[i1] - edge) < tol or box[i0] < edge < box[i1]
+        if reaches(b) and reaches(a):
+            j0, j1 = (1, 3) if horizontal else (0, 2)
+            shared = min(a[j1], b[j1]) - max(a[j0], b[j0])
+            if shared > 0.5 * min(a[j1] - a[j0], b[j1] - b[j0]):
+                return True
     return False
 
 
-def repeated_things(img, box, things: list[str], store, original=None, threshold: float = 0.25) -> list[dict]:
+def colour_likeness(img, a, b) -> float:
+    """How alike two things' colours are (0-1): their crops' colour histograms overlapping. A near-copy has the
+    same colours; another lamp of the same kind usually doesn't."""
+    xa = np.asarray(m.crop(img, a, pad=0).convert("RGB").resize((48, 64)), float).reshape(-1, 3)
+    xb = np.asarray(m.crop(img, b, pad=0).convert("RGB").resize((48, 64)), float).reshape(-1, 3)
+    ha = np.histogramdd(xa, bins=(6, 6, 6), range=((0, 256),) * 3)[0].ravel()
+    hb = np.histogramdd(xb, bins=(6, 6, 6), range=((0, 256),) * 3)[0].ravel()
+    return float(np.minimum(ha / ha.sum(), hb / hb.sum()).sum())
+
+
+def repeated_things(img, box, things: list[str], store, original=None, threshold: float = 0.3) -> list[dict]:
     """Near-copies beside an extension's join, for any kind of thing the picture's words name. The things are
     found by their words (Grounding DINO) in the original and, separately, in each new strip (so they are not
     too small to find). A thing in a new strip that has exactly one thing of the same words in the original, and
-    is not that thing carried on across the join, is compared with it (SigLIP 2 likeness of the two crops)."""
+    is not that thing seen again or carried on across the join, is compared with it: how alike the two look
+    (SigLIP 2), plus a fifth of how alike their colours are, less a fifth of how far apart they are."""
     if not things:
         return []
     W, H = img.size
@@ -489,20 +505,31 @@ def repeated_things(img, box, things: list[str], store, original=None, threshold
         part = img.crop(tuple(int(v) for v in s))
         for f in m.find_things(part, single, store, box_threshold=threshold):
             b = [f["box"][0] + s[0], f["box"][1] + s[1], f["box"][2] + s[0], f["box"][3] + s[1]]
-            if m._inside(b, keep) <= 0.5:                    # mostly in the new part
+            if m._inside(b, keep) <= 0.9:                    # (one wholly inside the original is the original's)
                 new.append({**f, "box": b})
-    pairs = []
-    for a in new:
+    pairs, vectors = [], {}
+
+    def vec(bx):
+        key = tuple(int(v) for v in bx)
+        if key not in vectors:
+            vectors[key] = m.image_vector(m.crop(img, bx), store)
+        return vectors[key]
+    for a in sorted(new, key=lambda f: -f["score"]):
+        if any(m._inside(a["box"], p["where"][0]) > 0.7 for p in pairs):
+            continue   # the same thing found again under other words (a lamp as a 'standing' and a 'table' lamp)
         b = next(o for o in old if o["label"] == a["label"])   # (kinds the original has several of may come back)
-        if m._inside(b["box"], a["box"]) > 0.3 or m._inside(a["box"], b["box"]) > 0.3 or _across(a["box"], b["box"], keep, W, H):
-            continue   # the same thing, carried on across the join
-        va, vb = m.image_vector(m.crop(img, a["box"]), store), m.image_vector(m.crop(img, b["box"]), store)
-        pairs.append({"kind": a["label"], "likeness": round(float(va @ vb), 3),
+        if m._inside(b["box"], a["box"]) > 0.5 or m._inside(a["box"], b["box"]) > 0.5 or _across(a["box"], b["box"], keep, W, H):
+            continue   # the same thing, seen again or carried on across the join
+        looks = float(vec(a["box"]) @ vec(b["box"]))
+        colours = colour_likeness(img, a["box"], b["box"])
+        # how far apart (share of the picture): a copy is usually drawn right beside its original, while a room
+        # can have a second, different window far across it
+        apart = max(abs((a["box"][0] + a["box"][2]) - (b["box"][0] + b["box"][2])) / (2 * W),
+                    abs((a["box"][1] + a["box"][3]) - (b["box"][1] + b["box"][3])) / (2 * H))
+        pairs.append({"kind": a["label"], "likeness": round(looks + 0.2 * colours - 0.2 * apart, 3),
+                      "looks": round(looks, 3), "colours": round(colours, 3), "apart": round(apart, 3),
                       "where": [[int(v) for v in a["box"]], [int(v) for v in b["box"]]]})
-    best = {}
-    for p in sorted(pairs, key=lambda p: -p["likeness"]):
-        best.setdefault(tuple(p["where"][0]), p)
-    return sorted(best.values(), key=lambda p: -p["likeness"])
+    return sorted(pairs, key=lambda p: -p["likeness"])
 
 
 def check_repeats(img, req, store, mark) -> dict:

@@ -31,15 +31,22 @@ def _try(comfy, method: str, path: str, body=None, say=print):
         return False, None
 
 
-def _wait_queue(comfy, status: str, wait: float, say) -> None:
-    t0 = time.time()
+def _wait_queue(comfy, status: str, wait: float, say, restart: str | None = None) -> None:
+    t0, last, nudged = time.time(), None, False
     while time.time() - t0 < wait:
         time.sleep(5)
         ok, st = _try(comfy, "GET", status, say=lambda *_: None)
+        line = json.dumps(st)[:300] if ok else "no answer"
+        if line != last:
+            say(f"  status after {round(time.time() - t0)} s: {line}")
+            last = line
         if ok and isinstance(st, dict) and not st.get("is_processing") and not st.get("in_progress_count") \
                 and not st.get("pending_count"):
-            say(f"  queue finished: {json.dumps(st)[:300]}")
             return
+        if restart and not nudged and ok and isinstance(st, dict) and st.get("pending_count") and \
+                not st.get("is_processing") and time.time() - t0 > 30:
+            _try(comfy, "POST", restart, {}, say=say)   # waiting but not started: start the queue again
+            nudged = True
 
 
 def _idle(comfy) -> bool:
@@ -63,7 +70,7 @@ def _wait_back(comfy, say) -> None:
             time.sleep(5)
 
 
-def install(comfy, node_id: str = "comfyui-gguf", say=print, reboot: bool = True, wait: float = 900) -> int:
+def install(comfy, node_id: str = "comfyui-gguf", say=print, reboot: bool = True, wait: float = 420) -> int:
     if node_id not in APPROVED:
         say(f"{node_id} isn't on the approved list; nothing installed.")
         return 2
@@ -81,16 +88,18 @@ def install(comfy, node_id: str = "comfyui-gguf", say=print, reboot: bool = True
         done = False
         # the registry's released version first; if the registry can't give it, the maker's own latest code
         for version in ("latest", "nightly"):
-            task = {"ui_id": f"vyru-{node_id}-{version}", "client_id": "vyru", "kind": "install",
+            stamp = int(time.time())
+            task = {"ui_id": f"vyru-{node_id}-{version}-{stamp}", "client_id": "vyru", "kind": "install",
                     "params": {"id": node_id, "version": version, "selected_version": version, "mode": "remote",
-                               "channel": "default"}}
+                               "channel": "default", "repository": spec["repo"]}}
             ok, _ = _try(comfy, "POST", "/v2/manager/queue/task", task, say=say)
             if not ok:
                 continue
             _try(comfy, "POST", "/v2/manager/queue/start", {}, say=say)
-            _wait_queue(comfy, status, wait, say)
+            _wait_queue(comfy, status, wait, say, restart="/v2/manager/queue/start")
             ok, h = _try(comfy, "GET", history, say=say)
             item = ((h or {}).get("history") or {}).get(task["ui_id"]) if isinstance(h, dict) else None
+            say(f"  {version}: {json.dumps(item)[:600] if item else 'not in the history'}")
             if item and (item.get("status") or {}).get("status_str") == "success":
                 done = True
                 break
