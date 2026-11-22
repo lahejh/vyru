@@ -52,11 +52,24 @@ module Vyru
     def self.solid(entities, part)
       w, d, h = part['size_mm'].map { |v| v.to_f * MM }
       case part['shape']
-      when 'cylinder', 'cone'
+      when 'cylinder'
         circle = entities.add_circle([w / 2, d / 2, 0], Z_AXIS, [w, d].min / 2, 48)
         face = entities.add_face(circle)
         face.reverse! if face.normal.z < 0
         face.pushpull(h)
+      when 'cone'
+        # a side profile turned around the middle; top_mm is the width at the top (0 = a point)
+        r = [w, d].min / 2
+        top = [[(part['top_mm'] || 0).to_f * MM / 2, 0].max, r].min
+        cx = w / 2
+        cy = d / 2
+        path = entities.add_circle([cx, cy, 0], Z_AXIS, r + 0.01, 48)
+        points = [[cx, cy, 0], [cx + r, cy, 0]]
+        points << [cx + top, cy, h] if top > 0.001
+        points << [cx, cy, h]
+        profile = entities.add_face(points)
+        profile.followme(path)
+        entities.erase_entities(path.select(&:valid?))
       when 'sphere'
         circle = entities.add_circle([0, 0, 0], Z_AXIS, w / 2, 32)
         path = entities.add_circle([0, 0, 0], X_AXIS, w / 2 + 0.01, 32)
@@ -94,7 +107,7 @@ module Vyru
     def self.run(cmd, args)
       case cmd
       when 'hello'
-        { 'sketchup' => Sketchup.version, 'addon' => '1.0', 'units' => 'mm' }
+        { 'sketchup' => Sketchup.version, 'addon' => '1.1', 'units' => 'mm' }
       when 'build'
         model.start_operation('Vyru: build', true)
         begin

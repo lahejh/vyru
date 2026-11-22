@@ -1,0 +1,59 @@
+"""Installing the SketchUp add-on and checking it — made-up folders and a stand-in SketchUp only."""
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from app import sketchup_check as sc
+from app.clients.sketchup import SketchUpClient
+from app.standins import FakeSketchUp
+
+
+class SketchUpCheckTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="vyru-su-"))
+        self.appdata = self.root / "AppData"
+        progs = self.root / "Program Files"
+        for year in (2016, 2021, 2023):
+            d = progs / "SketchUp" / f"SketchUp {year}"
+            d.mkdir(parents=True)
+            (d / "SketchUp.exe").write_bytes(b"made-up")
+        (self.appdata / "SketchUp" / "SketchUp 2021" / "SketchUp" / "Plugins").mkdir(parents=True)
+        self.roots = [str(progs)]
+        self.su = FakeSketchUp("23.1")
+        self.out = []
+
+    def tearDown(self):
+        self.su.server.shutdown()
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def run_check(self, **kw):
+        return sc.check(say=self.out.append, appdata=str(self.appdata), roots=self.roots, port=self.su.port,
+                        client_factory=lambda p: SketchUpClient(p, timeout=5), wait=3, **kw)
+
+    def test_installs_everywhere_and_checks_in_a_sketchup_it_starts(self):
+        """2017 and later get the add-on (even a version never opened); the newest is started, used and closed"""
+        started, killed = [], []
+
+        class Proc:
+            def kill(self):
+                killed.append(True)
+        code = self.run_check(pids=lambda: [], launch=lambda exe: started.append(exe) or Proc())
+        text = "\n".join(self.out)
+        self.assertEqual(code, 0, text)
+        for year in (2021, 2023):
+            self.assertTrue((self.appdata / "SketchUp" / f"SketchUp {year}" / "SketchUp" / "Plugins" / "vyru_addon.rb").is_file())
+        self.assertFalse((self.appdata / "SketchUp" / "SketchUp 2016").exists())
+        self.assertTrue(started[0].endswith("SketchUp 2023/SketchUp.exe") or started[0].endswith("SketchUp 2023\\SketchUp.exe"))
+        self.assertEqual(killed, [True])
+        self.assertIn("cut-off cone", text)
+        self.assertEqual(self.su.parts, {})            # undone: nothing left behind
+
+    def test_an_open_sketchup_is_never_touched(self):
+        """With SketchUp already open, it only gets a hello; nothing is built in your model and nothing is started"""
+        started = []
+        code = self.run_check(pids=lambda: [4242], launch=lambda exe: started.append(exe))
+        self.assertEqual(code, 0, "\n".join(self.out))
+        self.assertEqual(started, [])
+        self.assertTrue(any("not touched" in x for x in self.out))
+        self.assertEqual(self.su.parts, {})
