@@ -552,6 +552,13 @@ def _project_get(app, pid, rest, q):
                            "open_threads": sum(1 for t in mem["threads"] if not t.get("resolved"))},
                 "drafts": sorted((p.name for p in store.path("drafts").glob("*.md")), reverse=True)
                 if store.path("drafts").is_dir() else []}
+    if rest == ["search"]:   # the whole book, however long (story\\search.db, on this PC)
+        from .story.search import BookIndex
+        words = q("q").strip()
+        if not words:
+            return {"hits": []}
+        hits = BookIndex(store).search(words, limit=min(int(q("limit", "30") or 30), 100))
+        return {"hits": [{k: h[k] for k in ("chapter", "para", "snippet")} for h in hits]}
     if len(rest) == 2 and rest[0] == "chapters":
         n = int(rest[1])
         if n not in store.chapter_numbers():

@@ -345,7 +345,15 @@ async function projectScreen(c) {
     return li;
   };
   chapterList.replaceChildren(...d.chapters.map(chapterRow));
+  // search the whole book, however long
+  const found = h("ul", { class: "plainlist small" });
+  const words = h("input", { "aria-label": "Search the book", placeholder: "Search the book (\"exact words\" in quotes)" });
+  const search = async () => { const r = await api(`${P}/search?q=${encodeURIComponent(words.value)}`);
+    found.replaceChildren(...(r.hits.length ? r.hits.map((x) => h("li", {}, h("button", { class: "btn ghost", onclick: async () => reader(c, `Chapter ${x.chapter}`, (await api(`${P}/chapters/${x.chapter}`)).text) }, `Ch. ${x.chapter}`), " ", x.snippet))
+      : [h("li", { class: "muted" }, "Nothing found.")])); };
+  words.addEventListener("keydown", (e) => { if (e.key === "Enter") search(); });
   c.append(h("section", { class: "card" }, h("div", { class: "row between" }, h("h3", {}, `Chapters (${d.chapters.length})`), h("label", { class: "row small" }, "Webtoon style", style)),
+    d.chapters.length > 1 ? h("div", { class: "row" }, h("label", { class: "cmdbox grow" }, words), h("button", { class: "btn ghost", onclick: search }, "Search")) : null, found,
     d.chapters.length ? chapterList : h("p", { class: "muted" }, "No chapters yet: write some below, or import your novel.")));
 
   // write, help, import

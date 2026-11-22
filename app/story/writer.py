@@ -176,6 +176,12 @@ class Writer:
         next_beat = mem["outline"]["beats"].get(str(n + 1), "")
         prev_text = self.store.chapter_text(n - 1) if n > 1 else ""
         pack = P.memory_pack(s, cast, mem, upto=n)
+        # a long novel: a few exact passages from long-past chapters about who and what this chapter is about
+        from .search import earlier_passages
+        names = [c["name"] for c in cast if c.get("name") and c["name"].split()[0].lower() in beat.lower()]
+        past = earlier_passages(self.store, n, names, beat)
+        if past:
+            pack += "\n\n=== EARLIER PASSAGES (exact words from long-past chapters, for continuity) ===\n" + past
         target, k = P.words_for(s["lengths"]["chapter_words"])
         per_scene = round(target / k)
 
