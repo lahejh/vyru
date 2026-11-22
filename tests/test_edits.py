@@ -21,7 +21,7 @@ def png_bytes(size, colour) -> bytes:
     return buf.getvalue()
 
 
-class EditTests(AppTestCase):
+class EditBase(AppTestCase):
     def run_job(self, block, params):
         jid = self.app.jobs.create("made-up edit", [{"name": "edit", "block": block, "params": {**params, "poll": 0.02}}],
                                    "standard")
@@ -30,6 +30,8 @@ class EditTests(AppTestCase):
         self.assertEqual(job["state"], "done", job["error_plain"])
         return job["steps"][0]["result"]
 
+
+class EditTests(EditBase):
     def test_fix_spot_changes_only_the_marked_area(self):
         """Only the marked box changes; pixels far from it are exactly the same as before"""
         src = picture(self.root / "made_up.png")
@@ -95,6 +97,22 @@ class EditTests(AppTestCase):
         res = self.run_job("edit.restyle", {"image": iid, "style": "anime", "checks": []})
         self.assertTrue(Path(res["files"][0]).is_file())
 
+    def test_outfit_swap_measures_likeness_in_the_pictures_own_style(self):
+        """An outfit swap on a photo-like picture compares faces with the face model, not the drawn-character one"""
+        from unittest import mock
+        from app.checks import run as checks_run
+        src = picture(self.root / "made_up.png")
+        iid = self.app.library.add("result", "made-up photo", files={"image": [str(src)]}, recipe={"asked": {"style": "realistic"}})
+        seen = []
+        real = checks_run.Request.__init__
+
+        def spy(req, *a, **k):
+            real(req, *a, **k)
+            seen.append(req.style)
+        with mock.patch.object(checks_run.Request, "__init__", spy):
+            self.run_job("edit.outfit_swap", {"image": iid, "outfit": "a made-up green raincoat"})
+        self.assertIn("realistic", seen)
+
     def test_box_helpers(self):
         """Boxes in fractions or pixels, clipped; a tiny box is refused in plain words"""
         self.assertEqual(media.box_pixels([0.1, 0.2, 0.5, 0.6], (1000, 500)), (100, 100, 500, 300))
@@ -102,3 +120,60 @@ class EditTests(AppTestCase):
         from app.engine.watchdog import PlainError
         with self.assertRaises(PlainError):
             media.box_pixels([0.5, 0.5, 0.501, 0.501], (1000, 1000))
+
+
+class LayoutKeptTests(EditBase):
+    def test_layout_similarity_tells_a_new_place_from_a_new_style(self):
+        """A restyle that keeps the scene scores high; a different place scores low"""
+        from PIL import ImageFilter, ImageOps
+        from app.checks.run import layout_similarity
+        src = picture(self.root / "made_up.png")
+        im = Image.open(src)
+        restyled = ImageOps.posterize(im.filter(ImageFilter.SMOOTH_MORE), 3).convert("RGB")
+        other = Image.new("RGB", im.size, (200, 180, 90))
+        other.paste((20, 20, 30), (0, 350, 800, 600))   # a made-up different place: a dark floor, nothing in the middle
+        self.assertGreater(layout_similarity(im, restyled), 0.9)
+        self.assertLess(layout_similarity(im, other), 0.48)
+
+    def test_restyle_that_moves_the_scene_is_redrawn(self):
+        """When an outfit swap comes back in a different place, it is redrawn with words to keep the place"""
+        src = picture(self.root / "made_up.png")
+        self.comfy.image_bytes = png_bytes((800, 600), (240, 240, 240))   # a blank picture: the layout is gone
+        res = self.run_job("edit.outfit_swap", {"image": str(src), "outfit": "a made-up green raincoat"})
+        prompts = [next(n for n in g.values() if n["class_type"] == "TextEncodeMOSSImageEdit")["inputs"]["prompt"]
+                   for g in self.comfy.prompts.values()]
+        self.assertGreater(len(prompts), 1)
+        self.assertIn("same place, background", prompts[-1])
+        self.assertIn("layout", " ".join(res.get("notes") or [] + [str(res)]))
+
+
+class SceneAwareEditTests(EditBase):
+    def test_extend_and_restyle_know_the_scene_and_that_nobody_is_in_it(self):
+        """A picture drawn with nobody in it is extended and restyled with its own words and 'add no people'"""
+        src = picture(self.root / "made_up.png")
+        iid = self.app.library.add("result", "made-up lake", files={"image": [str(src)]},
+                                   recipe={"asked": {"prompt": "a made-up mountain lake with a jetty", "people": 0, "style": "cartoon"}})
+        self.run_job("edit.extend", {"image": iid, "direction": "right", "amount": "0.5", "checks": []})
+        enc = [n for n in list(self.comfy.prompts.values())[-1].values() if n["class_type"] == "TextEncodeMOSSImageEdit"]
+        self.assertIn("of a made-up mountain lake with a jetty", enc[0]["inputs"]["prompt"])
+        self.assertIn("add no people", enc[0]["inputs"]["prompt"])
+        self.assertIn("crowd", enc[1]["inputs"]["prompt"])
+        self.run_job("edit.restyle", {"image": iid, "style": "anime", "checks": []})
+        enc = [n for n in list(self.comfy.prompts.values())[-1].values() if n["class_type"] == "TextEncodeMOSSImageEdit"]
+        self.assertIn("time of day", enc[0]["inputs"]["prompt"])
+        self.assertIn("add no people", enc[0]["inputs"]["prompt"])
+
+    def test_join_score_finds_a_new_place_beside_the_original(self):
+        """An extension that carries the scene on joins well; one that starts a different scene doesn't"""
+        import numpy as np
+        from app.checks.run import join_scores
+        rows = np.linspace(40, 220, 400)[:, None]
+        stripes = (np.sin(np.arange(400) / 9.0)[:, None] * 30)
+        scene = np.clip(rows + stripes, 0, 255).repeat(600, 1)            # 400 high, 600 wide
+        good = Image.fromarray(scene.astype("uint8")).convert("RGB")
+        bad_arr = scene.copy()
+        bad_arr[:, 400:] = np.clip(255 - rows * 0.8 + np.cos(np.arange(400) / 4.0)[:, None] * 50, 0, 255)
+        bad = Image.fromarray(bad_arr.astype("uint8")).convert("RGB")
+        box = (0, 0, 400 / 600, 1)
+        self.assertGreater(join_scores(good, box)["right"], 0.9)
+        self.assertLess(join_scores(bad, box)["right"], 0.8)

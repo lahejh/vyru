@@ -35,26 +35,30 @@ def sample_wav(seconds: float = 1.0, rate: int = 16000, freq: float = 440.0) -> 
 _VIDEO: bytes | None = None
 
 
-def sample_video() -> bytes:
+_VIDEOS: dict = {}
+
+
+def sample_video(fps: int = 24) -> bytes:
     """A real one-second clip with sound (made once with ffmpeg; empty bytes if ffmpeg isn't there)."""
     global _VIDEO
-    if _VIDEO is None:
+    if fps not in _VIDEOS:
         import shutil
         import subprocess
         import tempfile
         from pathlib import Path
         exe = shutil.which("ffmpeg")
-        _VIDEO = b""
+        _VIDEOS[fps] = b""
         if exe:
             with tempfile.TemporaryDirectory() as tmp:
                 out = Path(tmp) / "clip.mp4"
                 subprocess.run([exe, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
-                                "testsrc=size=128x96:rate=24:duration=1", "-f", "lavfi", "-i",
+                                f"testsrc=size=128x96:rate={fps}:duration=1", "-f", "lavfi", "-i",
                                 "sine=frequency=440:duration=1", "-c:v", "libx264", "-pix_fmt", "yuv420p",
                                 "-c:a", "aac", "-shortest", str(out)], capture_output=True, timeout=60)
                 if out.is_file():
-                    _VIDEO = out.read_bytes()
-    return _VIDEO
+                    _VIDEOS[fps] = out.read_bytes()
+    _VIDEO = _VIDEOS[24] if 24 in _VIDEOS else _VIDEO
+    return _VIDEOS[fps]
 
 
 # ------------------------------------------------------------------ nvidia-smi
@@ -247,8 +251,12 @@ class FakeComfy(_Server):
             if node["class_type"] in ("SaveImage", "PreviewImage"):
                 outputs[nid] = {"images": [{"filename": f"vyru_{pid[:6]}_{nid}.png", "subfolder": "", "type": "output"}]}
             elif node["class_type"] == "SaveVideo":
-                outputs[nid] = {"images": [{"filename": f"vyru_{pid[:6]}_{nid}.mp4", "subfolder": "video",
-                                            "type": "output"}], "animated": [True]}
+                smooth = any(n["class_type"] == "FrameInterpolate" for n in graph.values())
+                outputs[nid] = {"images": [{"filename": f"vyru_{'smooth_' if smooth else ''}{pid[:6]}_{nid}.mp4",
+                                            "subfolder": "video", "type": "output"}], "animated": [True]}
+            elif node["class_type"] == "LoadVideo":   # like ComfyUI: a preview of what was put in
+                outputs[nid] = {"images": [{"filename": node["inputs"].get("file", "in.mp4"), "subfolder": "",
+                                            "type": "input"}], "animated": [True]}
             elif node["class_type"] == "SaveAudio":
                 outputs[nid] = {"audio": [{"filename": f"vyru_{pid[:6]}_{nid}.flac", "subfolder": "audio",
                                            "type": "output"}]}
@@ -272,7 +280,7 @@ class _ComfyHandler(_Handler):
         if url.path == "/view":
             name = parse_qs(url.query).get("filename", [""])[0]
             if name.endswith(".mp4"):
-                return self._raw(sample_video(), "video/mp4")
+                return self._raw(sample_video(48 if "smooth" in name else 24), "video/mp4")
             if name.endswith((".flac", ".wav")):
                 return self._raw(sample_wav(), "audio/wav")
             data = c.image_bytes() if callable(c.image_bytes) else c.image_bytes

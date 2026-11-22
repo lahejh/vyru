@@ -44,6 +44,12 @@ DEFAULTS: dict[str, dict] = {
     # Faces smaller than min_face_px (short side) are too small to compare: a made-up sheet's three close-ups
     # agreed at 0.74–0.79, but the same person's 60-pixel faces in its full-body views only at 0.20–0.31.
     "character_match": {"realistic": {"min_face": 0.35, "min_face_px": 80}, "drawn": {"max_difference": 0.178}},
+    # layout kept (edits that must keep the place): 0–1 likeness of brightness and outlines on a small grid.
+    # Good restyles and outfit swaps scored 0.57–0.95; a restyle that moved the scene to a new place 0.40.
+    "layout_kept": {"realistic": {"min_kept": 0.48}, "drawn": {"min_kept": 0.48}},
+    # seam (extended pictures): how well the brightness along each new edge lines up with the original's
+    # (-1–1). Extensions that carried the scene on scored 0.92–0.98; ones that drew a new place 0.65.
+    "seam": {"realistic": {"min_join": 0.8}, "drawn": {"min_join": 0.8}},
 }
 
 

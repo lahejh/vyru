@@ -52,6 +52,36 @@ def _anchor_refs(ctx, params, first: Path) -> tuple[list[dict], list[str]]:
     return [{"name": "the person", "references": [str(anchor_path)]}], [str(anchor_path)]
 
 
+def _style_of(ctx, params) -> str | None:
+    """The style the picture or clip was made in (it decides how faces are compared: the face model for
+    photo-like pictures, the drawn-character model otherwise), when it isn't given."""
+    if params.get("style"):
+        return params["style"]
+    for key in ("image", "picture", "anchor", "video"):
+        ref = params.get(key)
+        if not ref:
+            continue
+        item = ctx.app.library.get(str(ref)) or ctx.app.library.get(ctx.app.library.find_by_file(str(ref)) or "")
+        recipe = (item or {}).get("recipe") or {}
+        asked = recipe.get("asked") or {}
+        style = asked.get("style") or recipe.get("style")
+        if not style and asked.get("image") and key == "video":   # a clip: the still it was animated from
+            return _style_of(ctx, {"image": asked["image"]})
+        if style:
+            return style
+    return None
+
+
+def _face_score(ctx, picture: Path, refs: list[dict], style: str | None) -> tuple[bool | None, float | None]:
+    """(passes, score) of the likeness check for one picture; the score is higher-is-closer for photo-like
+    pictures and lower-is-closer for drawn ones (see checks.marks)."""
+    from .checks import Request
+    r = ctx.app.check(str(picture), Request(subject="", style=style, characters=refs, checks=["character_match"]))
+    found = next((x for x in r["results"] if x["check"] == "character_match"), {})
+    scores = [v for v in (found.get("score") or {}).values() if isinstance(v, (int, float))]
+    return found.get("ok"), (scores[0] if scores else None)
+
+
 def _people_in(ctx, picture: Path, style: str | None) -> int | None:
     from .checks import Request
     r = ctx.app.check(str(picture), Request(subject="", style=style, people=0, checks=["count"]))
@@ -150,6 +180,7 @@ def _video_animate(ctx, params):
     src = params.get("image") or params.get("picture") or next(
         (f for f in reversed(ctx.earlier_files()) if Path(f).suffix.lower() in media.IMAGE_EXT), None)
     first = media.resolve_image(ctx.app, src)
+    params = {**params, "style": _style_of(ctx, {**params, "image": src})}
     last = media.resolve_image(ctx.app, params["last_image"]) if params.get("last_image") else None
     people = bool(params.get("characters")) or bool(_people_in(ctx, first, params.get("style")))
     prompt = motion_prompt(str(params.get("motion") or ""), params.get("camera", ""), people)
@@ -157,6 +188,19 @@ def _video_animate(ctx, params):
     iid = _keep_clip(ctx, clip, recipe, report, "Clip: " + (str(params.get("motion") or "animated still"))[:60], params)
     ctx.progress(1.0)
     return {"files": [str(clip)], "items": [iid], "checks": [report] if report else []}
+
+
+def _reanchor_worse(ctx, original: Path, fixed: Path, refs: list[dict], style: str | None) -> bool:
+    """True when the re-anchored frame looks less like the reference than the frame it started from."""
+    from .checks.marks import family
+    ok_before, before = _face_score(ctx, original, refs, style)
+    ok_after, after = _face_score(ctx, fixed, refs, style)
+    if after is None:
+        return before is not None       # the face was lost
+    if before is None:
+        return ok_after is False
+    closer = after >= before if family(style) == "realistic" else after <= before
+    return not closer
 
 
 def reanchor(ctx, frame: Path, refs: list[str], style: str | None, poll: float = 1.0) -> Path:
@@ -184,8 +228,9 @@ def _video_extend(ctx, params):
     work = ctx.app.paths.cache / "video" / f"{int(time.time() * 1000)}"
     work.mkdir(parents=True, exist_ok=True)
     end = original = media.last_frame(ctx.app, prev, work / "last.png")
+    params = {**params, "style": _style_of(ctx, params)}
     style = params.get("style")
-    _, anchors = _anchor_refs(ctx, {**params, "anchor": params.get("anchor")}, end)
+    refs, anchors = _anchor_refs(ctx, {**params, "anchor": params.get("anchor")}, end)
     before = _people_in(ctx, original, style)
     # Re-anchoring brings faces back; a reference with nobody in it has no faces to bring back, and asking
     # the editor for "the person" there would invent one.
@@ -196,6 +241,9 @@ def _video_extend(ctx, params):
         after = _people_in(ctx, fixed, style)
         if before is not None and after is not None and after > before:
             ctx.app.log.write("reanchor_skipped", job=ctx.job["id"], before=before, after=after)
+        elif _reanchor_worse(ctx, original, fixed, refs, style):
+            # a real check: the re-anchored frame of an old fisherman came back as a young woman
+            ctx.app.log.write("reanchor_skipped", job=ctx.job["id"], less_alike=True)
         else:
             end = fixed
     people = bool(params.get("characters")) or bool(before)
@@ -270,6 +318,9 @@ def _video_long(ctx, params):
             "when the shot needs a new still (new place or angle; then 'scene' describes that still), or "
             "'continue' when it carries on from the shot before. 'motion' says what moves. 'camera' is one of "
             "zoom_in, zoom_out, pan_left, pan_right, orbit, still. Keep the total close to the seconds asked. "
+            "Each new shot's still is drawn on its own, without seeing the other shots, so its 'scene' must name and "
+            "describe every main subject in full with the same words each time (for example 'a small white folded "
+            "paper boat', never just 'the boat'). "
             "Only what the idea says; no new characters. Answer in JSON.")},
         {"role": "user", "content": json.dumps({"idea": description, "total_seconds": total})}],
         SHOTS_SCHEMA, temperature=0.4)
@@ -331,7 +382,15 @@ def _video_smooth(ctx, params):
     name = ctx.app.comfy.upload_image(clip.read_bytes(), f"vyru_{clip.name}")
     graph["1"]["inputs"]["file"] = name
     got, recipe = run_comfy(ctx, graph, poll=params.get("poll", 2.0))
-    out = next(Path(f) for f in got if Path(f).suffix.lower() in media.VIDEO_EXT)
+    videos = [Path(f) for f in got if Path(f).suffix.lower() in media.VIDEO_EXT]
+    out = next((v for v in videos if "smooth" in v.name), videos[-1] if videos else None)
+    if not out:
+        raise PlainError("ComfyUI finished without a video file.", "no_video")
+    before, after = media.probe(ctx.app, clip), media.probe(ctx.app, out)
+    frames = lambda i: (i.get("fps") or 0) * (i.get("duration") or 0)   # noqa: E731
+    if frames(before) and frames(after) < 1.5 * frames(before):
+        raise PlainError("The smoothing came back without the in-between frames. Try again; if it happens again, "
+                         "the smoothing model may need reinstalling in Models and updates.", "not_smoothed")
     iid = ctx.app.library.add("result", "Smoother: " + clip.stem, recipe={**recipe, "source": str(clip)},
                               files={"video": [str(out)]}, tags=["made", "video", "smooth"])
     return {"files": [str(out)], "items": [iid]}

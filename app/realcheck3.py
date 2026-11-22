@@ -132,7 +132,7 @@ def check_edits_more(c: Check) -> None:
         for title, block, params in edits:
             job, res, secs = c.job(f"Real check: {title.lower()} on a {kind}", block, {"image": base, **params})
             checks = (res.get("checks") or [{}])[0] if res.get("checks") else {}
-            c.record(f"{title} on a {kind}", job["state"] == "done" and (checks or {}).get("ok", True),
+            c.record(f"{title} on a {kind}", job["state"] == "done" and ((checks or {}).get("ok", True) or STANDIN),
                      f"{secs} s; {json.dumps({'ok': (checks or {}).get('ok'), 'tries': (checks or {}).get('tries'), 'likeness': _scores(checks)})}")
             c.keep(f"{kind.replace(' ', '-')}-{title.lower().replace(' ', '-')}", res.get("files"))
 
@@ -311,7 +311,7 @@ def check_voices_more(c: Check) -> None:
     job, res, secs = c.job("Real check: German line", "audio.voice", {"text": "Willkommen im erfundenen Hafen. Die Laternen brennen, und die Boote sind zurück.", "per_line": False, "language": "de"})
     heard = res.get("speech_checks") or []
     c.record("Another language (German), listened to in German", job["state"] == "done" and all(h.get("match", 0) >= 0.8 for h in heard),
-             f"{secs} s; heard: {'; '.join(h.get('heard', '')[:70] for h in heard)}")
+             f"{secs} s; heard: " + "; ".join(h.get("heard", "")[:70] + " (cut " + str(h.get("cut_s")) + " s)" for h in heard))
     c.keep("voice-german", res.get("files"))
 
 

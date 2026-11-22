@@ -19,7 +19,7 @@ from . import measures as m
 from .marks import Marks, family
 from .models import ModelMissing
 
-CHECK_ORDER = ("blur", "stray_text", "count", "prompt_match", "character_match")
+CHECK_ORDER = ("blur", "stray_text", "count", "prompt_match", "character_match", "layout_kept", "seam")
 LATER = ("story",)
 QUOTED = re.compile(r"[\"“”«»](.+?)[\"“”«»]")
 
@@ -36,6 +36,8 @@ class Request:
     text_areas: list = field(default_factory=list)       # boxes where letters are fine (speech bubbles)
     checks: list | None = None                           # None = every check that applies
     kind: str | None = None                              # "panel" for webtoon panels (their own marks)
+    source: str | None = None                            # the picture an edit started from (layout check)
+    keep_box: tuple | None = None                        # where the original sits in an extended picture (0-1)
 
     @classmethod
     def from_params(cls, params: dict) -> "Request":
@@ -237,13 +239,95 @@ def check_character_match(img, req, store, mark) -> dict:
     return _result("character_match", ok, "; ".join(problems), score=scores, mark=mark)
 
 
+def layout_similarity(a, b) -> float:
+    """How much of a picture's layout survives an edit (1 = the same). Brightness and outlines, compared on a
+    small grid, so a new drawing style or new clothes keep a high score and a new place does not. Real edits
+    (22 Nov 2026): restyles that kept the scene 0.57–0.88, outfit swaps 0.71–0.95; a restyle that replaced a
+    train carriage with a street 0.40; unrelated pictures under 0.2."""
+    from PIL import Image, ImageFilter
+
+    def grid(im, edges):
+        g = im.convert("L")
+        if edges:   # outlines, without the frame the edge filter draws around every picture
+            g = g.resize((196, 132), Image.BILINEAR).filter(ImageFilter.FIND_EDGES).crop((2, 2, 194, 130))
+        return np.asarray(g.resize((48, 32), Image.BILINEAR), float).ravel()
+
+    a = a if isinstance(a, Image.Image) else Image.open(a)
+    b = b if isinstance(b, Image.Image) else Image.open(b)
+    best = -1.0
+    for edges in (False, True):
+        x, y = grid(a, edges), grid(b, edges)
+        if x.std() > 1e-6 and y.std() > 1e-6:
+            best = max(best, float(np.corrcoef(x, y)[0, 1]))
+    return round(best, 3)
+
+
+def check_layout_kept(img, req, store, mark) -> dict:
+    if not req.source:
+        return _skip("layout_kept", "No starting picture to compare with.")
+    from PIL import Image
+    try:
+        score = layout_similarity(Image.open(req.source), img if isinstance(img, Image.Image) else Image.fromarray(img))
+    except OSError:
+        return _skip("layout_kept", "The starting picture can't be read.")
+    ok = score >= mark["min_kept"]
+    return _result("layout_kept", ok, "" if ok else f"The place and layout changed (kept {score:.2f}, needs "
+                                                    f"{mark['min_kept']:.2f}).", score=score, mark=mark)
+
+
+def join_scores(img, box) -> dict:
+    """How well an extended picture carries on across each edge of the original (1 = seamless). The brightness
+    along a band just inside the original is compared with a band just outside it. Real extends (22 Nov 2026):
+    continuing scenes 0.92–0.98; a cafe drawn beside a train carriage and a street beside a reading room 0.65."""
+    from PIL import Image
+    im = img if isinstance(img, Image.Image) else Image.fromarray(img)
+    g = np.asarray(im.convert("L"), float)
+    H, W = g.shape
+    x0, y0, x1, y1 = int(box[0] * W), int(box[1] * H), int(box[2] * W), int(box[3] * H)
+    b = max(4, int(0.12 * min(x1 - x0, y1 - y0)))
+    out = {}
+
+    def corr(inner, outer, axis):
+        pa, pb = inner.mean(axis), outer.mean(axis)
+        n = np.linspace(0, len(pa) - 1, 64)
+        pa, pb = np.interp(n, np.arange(len(pa)), pa), np.interp(n, np.arange(len(pb)), pb)
+        if pa.std() < 2 and pb.std() < 2:
+            return None   # a plain band (sky, a wall): nothing to line up
+        if pa.std() < 1e-6 or pb.std() < 1e-6:
+            return 0.0
+        return round(float(np.corrcoef(pa, pb)[0, 1]), 3)
+    if x0 >= 4:
+        out["left"] = corr(g[y0:y1, x0:x0 + b], g[y0:y1, max(0, x0 - b):x0], 1)
+    if W - x1 >= 4:
+        out["right"] = corr(g[y0:y1, x1 - b:x1], g[y0:y1, x1:min(W, x1 + b)], 1)
+    if y0 >= 4:
+        out["top"] = corr(g[y0:y0 + b, x0:x1], g[max(0, y0 - b):y0, x0:x1], 0)
+    if H - y1 >= 4:
+        out["bottom"] = corr(g[y1 - b:y1, x0:x1], g[y1:min(H, y1 + b), x0:x1], 0)
+    return {k: v for k, v in out.items() if v is not None}
+
+
+def check_seam(img, req, store, mark) -> dict:
+    if not req.keep_box:
+        return _skip("seam", "Not an extended picture.")
+    scores = join_scores(img, req.keep_box)
+    if not scores:
+        return _skip("seam", "The edges are plain, so there is nothing to line up.")
+    worst = min(scores, key=scores.get)
+    ok = scores[worst] >= mark["min_join"]
+    return _result("seam", ok, "" if ok else f"The new part on the {worst} doesn't carry on the scene (join "
+                                              f"{scores[worst]:.2f}, needs {mark['min_join']:.2f}).", score=scores, mark=mark)
+
+
 CHECKS = {"blur": check_blur, "stray_text": check_stray_text, "count": check_count,
-          "prompt_match": check_prompt_match, "character_match": check_character_match}
+          "prompt_match": check_prompt_match, "character_match": check_character_match, "layout_kept": check_layout_kept,
+          "seam": check_seam}
 
 
 def check_image(path, req: Request, store, marks: Marks | None = None) -> dict:
     marks = marks or Marks()
-    wanted = [c for c in CHECK_ORDER if req.checks is None or c in req.checks]
+    edit_only = {"layout_kept": req.source, "seam": req.keep_box}
+    wanted = [c for c in CHECK_ORDER if (req.checks is None and edit_only.get(c, True)) or c in (req.checks or ())]
     t_all = time.perf_counter()
     img = m.load_rgb(path)
     results = []
@@ -282,6 +366,11 @@ FIXES = {
     "character_match": {"prompt": "Every person keeps exactly their face, skin tone, hair colour and hairstyle from the "
                                   "reference.", "negative": "different person, changed skin tone, lighter skin, "
                                                             "different hair colour"},
+    "seam": {"prompt": "The new part continues the very same place seamlessly across the edge: the same walls, floor, "
+                       "ground, objects, light and colours carry straight on. No new room, no new place.",
+             "negative": "seam, visible join, split picture, collage, panel border, different room, different place"},
+    "layout_kept": {"prompt": "Keep exactly the same place, background, objects and composition as Picture 1.",
+                    "negative": "different place, different background, new location, changed composition"},
 }
 
 

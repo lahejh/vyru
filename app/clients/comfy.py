@@ -136,7 +136,9 @@ class ComfyClient(JsonClient):
         for node_out in history.get("outputs", {}).values():
             for key in ("images", "gifs", "videos", "audio", "files"):
                 for f in node_out.get(key, []) or []:
-                    if isinstance(f, dict) and "filename" in f:
+                    # a loader's preview of what was put in (type "input") is not a result: a real check got
+                    # the uploaded clip back as the "smoothed" one
+                    if isinstance(f, dict) and "filename" in f and f.get("type") != "input":
                         files.append({"kind": key, **f})
         return files
 

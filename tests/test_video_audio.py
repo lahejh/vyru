@@ -104,6 +104,27 @@ class VideoTests(Base):
         logged = "".join(f.read_text() for f in self.app.paths.logs.glob("vyru-*.log"))
         self.assertIn("reanchor_skipped", logged)
 
+    def test_reanchor_that_looks_less_like_the_reference_is_thrown_away(self):
+        """If the re-anchored frame looks less like the original person, the original last frame is used"""
+        from unittest import mock
+        prev = self.root / "prev.mp4"
+        prev.write_bytes(sample_video())
+        still = self.still("original.png")
+        iid = self.app.library.add("result", "made-up fisherman", files={"image": [still]}, recipe={"asked": {"style": "realistic"}})
+        seen = []
+
+        def score(ctx, picture, refs, style):
+            seen.append(style)
+            return (True, 0.62) if Path(picture).name == "last.png" else (False, 0.12)
+        with mock.patch("app.video_blocks._people_in", return_value=1), mock.patch("app.video_blocks._face_score", score):
+            self.run_job("video.extend", {"video": str(prev), "motion": "the made-up fisherman stands up",
+                                          "anchor": iid, "checks": []}, "heavy")
+        first = list(self.comfy.prompts.values())[-1]
+        logged = "".join(f.read_text() for f in self.app.paths.logs.glob("vyru-*.log"))
+        self.assertIn("\"less_alike\": true", logged)
+        self.assertEqual(seen, ["realistic", "realistic"])        # compared with the face model of a photo
+        self.assertTrue(any(str(v).endswith("last.png") for n in first.values() for v in n["inputs"].values()))
+
     def test_carry_on_reanchors_the_last_frame(self):
         """Carrying on: the last frame is brought back to the original first, then animated, then joined"""
         from unittest import mock
@@ -148,6 +169,17 @@ class VideoTests(Base):
         job = self.app.jobs.get(jid)
         self.assertEqual(job["state"], "failed")
         self.assertIn("Models and updates", job["error_plain"])
+
+
+    def test_smoothing_returns_the_smoothed_clip_not_the_one_put_in(self):
+        """ComfyUI also lists the clip that was put in; the result is the smoothed clip with twice the frames"""
+        prev = self.root / "prev.mp4"
+        prev.write_bytes(sample_video())
+        self.app.settings.set("smoothing_model", "film_net_fp16.safetensors")
+        res = self.run_job("video.smooth", {"video": str(prev)}, "heavy")
+        out = media.probe(self.app, Path(res["files"][0]))
+        self.assertEqual(len(res["files"]), 1)
+        self.assertAlmostEqual(out["fps"], 48, delta=1)
 
 
 class AudioTests(Base):

@@ -23,7 +23,7 @@ def _source(ctx, params) -> Path:
 
 def _run_edit(ctx, params, src: Path, instruction: str, extra_images: list[str] | None = None, checks=("blur",),
               mask: Path | None = None, reference: Path | None = None, characters: list | None = None,
-              negative: list[str] | None = None):
+              negative: list[str] | None = None, people: int | None = None, keep_box: tuple | None = None):
     """One MOSS edit of src (Picture 1) with checks and automatic redraws; returns (file, recipe, report).
     With a mask, only its white part may change (the sampler leaves the rest alone)."""
     from .checks import Request
@@ -34,8 +34,11 @@ def _run_edit(ctx, params, src: Path, instruction: str, extra_images: list[str] 
     else:
         images = [str(src)] + list(extra_images or [])
         graph = moss_edit(len(images), size_from_image=True)
-    request = Request(subject="", style=params.get("style"), characters=list(characters or []),
-                      checks=list(checks) if params.get("checks") != [] else [])
+    # the style decides how likeness is measured (faces for photo-like pictures); an edit that keeps the style
+    # (fix a spot, extend, outfit swap) measures with the style the picture was made in
+    style = params.get("style") or _made_in_style(ctx, params)
+    request = Request(subject="", style=style, characters=list(characters or []), people=people, keep_box=keep_box,
+                      checks=list(checks) if params.get("checks") != [] else [], source=str(src if not mask else reference or src))
 
     def draw(fixes, seed):
         prompt = instruction + ("" if not fixes["prompt"] else " " + " ".join(fixes["prompt"]))
@@ -134,12 +137,20 @@ def _extend(ctx, params):
     mask = media.mask_picture((cw, ch_), border, work / "mask.png", grow=24)
     note = str(params.get("change") or "").strip()
     where = " and ".join(k for k in ("left", "right", "top", "bottom") if sides[k]) or "edges"
-    instruction = (f"Picture 1 is the middle part of a wider picture. Draw the whole wider picture: the same scene "
-                   f"carries on past the {where} edge{'s' if ' and ' in where else ''} with more of the same place, in "
-                   "the same style, light and perspective, sharp and detailed everywhere"
-                   + (f"; {note.rstrip('.')}" if note else "")
-                   + ". Keep everything from Picture 1 exactly as it is. No borders, no frames, no blur.")
-    edited, recipe, report = _run_edit(ctx, params, canvas, instruction, mask=mask, reference=src)
+    scene, nobody = _scene(ctx, params, src)
+    instruction = (f"Picture 1 is the middle part of a wider picture"
+                   + (f" of {scene.rstrip('.')}" if scene else "")
+                   + f". Draw the whole wider picture: the same scene carries on past the {where} "
+                   f"edge{'s' if ' and ' in where else ''} with more of the same place (the same walls, floor, ground, "
+                   "sky and objects continue straight across the edge), in the same style, light and perspective, sharp "
+                   "and detailed everywhere" + (f"; {note.rstrip('.')}" if note else "")
+                   + ". Keep everything from Picture 1 exactly as it is. No new place, no borders, no frames, no blur."
+                   + (f" {NOBODY}" if nobody and "person" not in note.lower() else ""))
+    box = (sides["left"] / full_w, sides["top"] / full_h, (sides["left"] + w) / full_w, (sides["top"] + h) / full_h)
+    checks = ("blur", "seam") + (("count",) if nobody else ())
+    edited, recipe, report = _run_edit(ctx, params, canvas, instruction, mask=mask, reference=src, checks=checks,
+                                       negative=[NOBODY_NEGATIVE] if nobody else None, people=0 if nobody else None,
+                                       keep_box=box)
     with Image.open(edited) as e, Image.open(src) as o:   # the original keeps its exact pixels
         e = e.convert("RGB").resize((w + sides["left"] + sides["right"], h + sides["top"] + sides["bottom"]))
         e.paste(o.convert("RGB"), (sides["left"], sides["top"]))
@@ -147,6 +158,36 @@ def _extend(ctx, params):
         e.save(out)
     recipe["sides"] = sides
     return _finish(ctx, params, out, recipe, report, "extend")
+
+
+NOBODY = "There are no people in Picture 1: add no people, figures or characters."
+NOBODY_NEGATIVE = "people, person, figures, characters, crowd, passers-by"
+
+
+def _scene(ctx, params, src: Path) -> tuple[str, bool]:
+    """What the picture shows in the words it was made from (when Vyru made it), and whether nobody is in it.
+    Real checks: a restyled landscape filled up with anime people, and extensions drew a new place (a cafe
+    beside a train carriage, a street beside a reading room) when the edit didn't know what the scene was."""
+    item = ctx.app.library.get(str(params.get("image") or params.get("picture") or ""))
+    asked = ((item or {}).get("recipe") or {}).get("asked") or {}
+    words = str(asked.get("prompt") or "").strip()
+    if asked.get("people") == 0:
+        return words, True
+    if asked.get("characters"):
+        return words, False
+    try:
+        from .checks import Request
+        report = ctx.app.check(str(src), Request(people=0, style=_made_in_style(ctx, params), checks=["count"]))
+        counted = next((r.get("score") or {} for r in report["results"] if r["check"] == "count"), {})
+        return words, counted.get("people") == 0
+    except Exception:  # noqa: BLE001 - no detector: say nothing about people
+        return words, False
+
+
+def _made_in_style(ctx, params) -> str | None:
+    item = ctx.app.library.get(str(params.get("image") or params.get("picture") or ""))
+    recipe = (item or {}).get("recipe") or {}
+    return (recipe.get("asked") or {}).get("style") or recipe.get("style")
 
 
 def _likeness(ctx, params, src: Path) -> list[dict]:
@@ -199,17 +240,25 @@ def _restyle(ctx, params):
     style = params.get("style") or "painted"
     words = prompts.style_words(style) or style
     who, guard = _people_words(ctx, params)
-    instruction = (f"Redraw Picture 1 as {words.rstrip('.')}. Keep exactly the same people, faces, skin "
-                   "tones, hair colours, clothes and their colours, poses, weather, light and layout; change only "
-                   "the drawing style." + (f" {who}" if who else ""))
+    _, nobody = _scene(ctx, params, src)
+    if nobody:
+        instruction = (f"Redraw Picture 1 as {words.rstrip('.')}. Keep exactly the same place, objects, weather, time "
+                       f"of day, light, colours and layout; change only the drawing style. {NOBODY}")
+        guard = list(guard or []) + [NOBODY_NEGATIVE]
+    else:
+        instruction = (f"Redraw Picture 1 as {words.rstrip('.')}. Keep exactly the same people, faces, skin "
+                       "tones, hair colours, clothes and their colours, poses, weather, light and layout; change only "
+                       "the drawing style." + (f" {who}" if who else ""))
     from .checks.marks import family
     item = ctx.app.library.get(str(params.get("image") or params.get("picture") or ""))
     before = (((item or {}).get("recipe") or {}).get("asked") or {}).get("style")
     # likeness can't be measured between a photo-like and a drawn picture (different measuring models)
     across = before and (family(before) == "realistic") != (family(style) == "realistic")
+    checks = ("blur", "layout_kept") if across else ("blur", "character_match", "layout_kept")
     edited, recipe, report = _run_edit(ctx, {**params, "style": style}, src, instruction,
-                                       checks=("blur",) if across else ("blur", "character_match"),
-                                       characters=_likeness(ctx, params, src), negative=guard)
+                                       checks=checks + (("count",) if nobody else ()),
+                                       characters=[] if nobody else _likeness(ctx, params, src), negative=guard,
+                                       people=0 if nobody else None)
     return _finish(ctx, {**params, "style": style}, Path(edited), recipe, report, "restyle")
 
 
@@ -226,6 +275,6 @@ def _outfit_swap(ctx, params):
     instruction = (f"In Picture 1, change only {who}'s clothes to {outfit.rstrip('.')}. Keep the face, skin tone, hair, "
                    "body, pose, hands and background exactly the same. Add no other people.")
     edited, recipe, report = _run_edit(ctx, params, src, instruction,
-                                       checks=("blur", "character_match"), characters=_likeness(ctx, params, src),
+                                       checks=("blur", "character_match", "layout_kept"), characters=_likeness(ctx, params, src),
                                        negative=guard)
     return _finish(ctx, params, Path(edited), recipe, report, "outfit_swap")
