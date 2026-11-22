@@ -125,6 +125,21 @@ class VideoTests(Base):
         self.assertEqual(seen, ["realistic", "realistic"])        # compared with the face model of a photo
         self.assertTrue(any(str(v).endswith("last.png") for n in first.values() for v in n["inputs"].values()))
 
+    def test_a_clip_from_a_still_is_compared_with_the_still_too(self):
+        """A character's clip from a still: frames are compared with the sheet and with the still"""
+        from unittest import mock
+        sheet = self.still("made_up_sheet.png")
+        cid = self.app.library.add("character", "Made-up Wren", files={"sheet": [sheet]}, data={"state": "ready", "style": "realistic"})
+        still = self.still("made_up_still.png")
+        seen = []
+
+        def fake_check(ctx, clip, refs, style, start=None):
+            seen.append(refs)
+            return {"ok": True, "frames": 5, "judged": 5, "drifting": 0, "scores": [], "extra_people_frames": 0, "why": []}
+        with mock.patch("app.video_blocks.check_clip", fake_check):
+            self.run_job("video.animate", {"image": still, "characters": [cid], "motion": "she smiles"}, "heavy")
+        self.assertEqual(seen[0][0]["references"], [sheet, still])
+
     def test_carry_on_reanchors_the_last_frame(self):
         """Carrying on: the last frame is brought back to the original first, then animated, then joined"""
         from unittest import mock

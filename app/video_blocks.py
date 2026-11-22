@@ -114,11 +114,17 @@ def check_clip(ctx, clip: Path, refs: list[dict], style: str | None, start: Path
 
 
 def _animate(ctx, params, first: Path, prompt: str, last: Path | None = None,
-             people_from: Path | None = None) -> tuple[Path, dict, dict | None]:
+             people_from: Path | None = None, own_start: bool = False) -> tuple[Path, dict, dict | None]:
     seconds = _seconds(params.get("seconds", 5))
     w, h = _size(first, params.get("quality", "normal"), params.get("shape"))
     graph = minimax_i2v(seconds, w, h, turbo=params.get("turbo", True), last_frame=bool(last))
     refs, _ = _anchor_refs(ctx, params, first)
+    if own_start:
+        # a clip from a still is compared with the still too: the still was checked against the sheet when it
+        # was drawn, and here what matters is that the face doesn't drift (a real check: an older woman's wide
+        # smile measured as "drifting" from her sheet while staying the same person as in the still)
+        refs = [{**r, "references": list(r["references"]) + ([str(first)] if str(first) not in r["references"] else [])}
+                for r in refs]
     redraws = int(params.get("redraws", ctx.app.settings.get("video_redraws")))
     tries, best = [], None
     for attempt in range(1 + max(0, redraws)):
@@ -184,7 +190,7 @@ def _video_animate(ctx, params):
     last = media.resolve_image(ctx.app, params["last_image"]) if params.get("last_image") else None
     people = bool(params.get("characters")) or bool(_people_in(ctx, first, params.get("style")))
     prompt = motion_prompt(str(params.get("motion") or ""), params.get("camera", ""), people)
-    clip, recipe, report = _animate(ctx, params, first, prompt, last)
+    clip, recipe, report = _animate(ctx, params, first, prompt, last, own_start=True)
     iid = _keep_clip(ctx, clip, recipe, report, "Clip: " + (str(params.get("motion") or "animated still"))[:60], params)
     ctx.progress(1.0)
     return {"files": [str(clip)], "items": [iid], "checks": [report] if report else []}
@@ -318,6 +324,8 @@ def _video_long(ctx, params):
             "when the shot needs a new still (new place or angle; then 'scene' describes that still), or "
             "'continue' when it carries on from the shot before. 'motion' says what moves. 'camera' is one of "
             "zoom_in, zoom_out, pan_left, pan_right, orbit, still. Keep the total close to the seconds asked. "
+            "When the idea moves to a different place (for example from a street to a canal), that shot must be "
+            "'new': carrying on can't change the place. "
             "Each new shot's still is drawn on its own, without seeing the other shots, so its 'scene' must name and "
             "describe every main subject in full with the same words each time (for example 'a small white folded "
             "paper boat', never just 'the boat'). "
