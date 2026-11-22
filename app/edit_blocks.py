@@ -156,6 +156,7 @@ def _extend(ctx, params):
         with Image.open(edited) as e, Image.open(src) as o:   # the original keeps its exact pixels
             e = e.convert("RGB").resize((w + sides["left"] + sides["right"], h + sides["top"] + sides["bottom"]))
             e.paste(o.convert("RGB"), (sides["left"], sides["top"]))
+            e = _even_out_edges(e, sides, w, h)
             # a name of its own for every try: ComfyUI reuses preview names, and two tries with one name made
             # the kept picture disappear when the other try was cleared away (a real check)
             out = edited.with_name(f"extended_{edited.stem}_{time.time_ns()}.png")
@@ -194,6 +195,54 @@ def _scene(ctx, params, src: Path) -> tuple[str, bool]:
         return words, False
 
 
+def _even_out_edges(im, sides: dict, w: int, h: int, band: int = 8, fade: int = 96):
+    """Where the new part meets the original, its brightness and colour are shifted to match the original's
+    edge, fading out away from it, so no line shows where the original's exact pixels went back (a real check:
+    the sky above a portrait came out a little brighter, with a hard line along the top of the picture)."""
+    import numpy as np
+    from PIL import Image
+    a = np.asarray(im, dtype=np.float32).copy()
+    H, W = a.shape[:2]
+    l, t = sides["left"], sides["top"]
+
+    def smooth(v, k=31):
+        if len(v) < 3:
+            return v
+        k = min(k, len(v) // 2 * 2 + 1)
+        pad = np.pad(v, ((k // 2, k // 2), (0, 0)), mode="edge")
+        kernel = np.ones(k) / k
+        return np.stack([np.convolve(pad[:, c], kernel, mode="valid") for c in range(v.shape[1])], axis=1)
+    if t > 0:
+        b = min(band, t, h)
+        diff = smooth(a[t:t + b, l:l + w].mean(0) - a[t - b:t, l:l + w].mean(0))
+        diff = np.pad(diff, ((l, W - l - w), (0, 0)), mode="edge")
+        for r in range(t):
+            a[r] += diff * max(0.0, 1 - (t - 1 - r) / min(fade, t))
+    if sides["bottom"] > 0:
+        e = t + h
+        b = min(band, H - e, h)
+        diff = smooth(a[e - b:e, l:l + w].mean(0) - a[e:e + b, l:l + w].mean(0))
+        diff = np.pad(diff, ((l, W - l - w), (0, 0)), mode="edge")
+        for r in range(e, H):
+            a[r] += diff * max(0.0, 1 - (r - e) / min(fade, H - e))
+    if l > 0:
+        b = min(band, l, w)
+        diff = smooth(a[t:t + h, l:l + b].mean(1) - a[t:t + h, l - b:l].mean(1))
+        diff = np.pad(diff, ((t, H - t - h), (0, 0)), mode="edge")
+        for c in range(l):
+            a[:, c] += diff * max(0.0, 1 - (l - 1 - c) / min(fade, l))
+    if sides["right"] > 0:
+        e = l + w
+        b = min(band, W - e, w)
+        diff = smooth(a[t:t + h, e - b:e].mean(1) - a[t:t + h, e:e + b].mean(1))
+        diff = np.pad(diff, ((t, H - t - h), (0, 0)), mode="edge")
+        for c in range(e, W):
+            a[:, c] += diff * max(0.0, 1 - (c - e) / min(fade, W - e))
+    out = Image.fromarray(np.clip(a, 0, 255).astype("uint8"))
+    out.paste(im.crop((l, t, l + w, t + h)), (l, t))   # the original's own pixels stay exactly as they were
+    return out
+
+
 def _made_in_style(ctx, params) -> str | None:
     item = ctx.app.library.get(str(params.get("image") or params.get("picture") or ""))
     recipe = (item or {}).get("recipe") or {}
@@ -207,6 +256,9 @@ def _likeness(ctx, params, src: Path) -> list[dict]:
     item = ctx.app.library.get(str(params.get("image") or params.get("picture") or ""))
     asked = ((item or {}).get("recipe") or {}).get("asked") or {}
     chars = ch.check_characters(ch.resolve_characters(ctx.app, asked.get("characters") or params.get("characters")))
+    # compared with the picture being edited too: it was checked against the sheet when it was drawn, and an edit
+    # should keep that face (a real check: an older woman's face in a raised hood scored low against her sheet)
+    chars = [{**c, "references": list(c["references"]) + [str(src)]} for c in chars]
     return chars or [{"name": "the person", "references": [str(src)]}]
 
 

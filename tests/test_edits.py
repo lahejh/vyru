@@ -208,3 +208,21 @@ class ExtendTriesTests(EditBase):
             res = self.run_job("edit.extend", {"image": str(src), "direction": "left", "amount": "0.4"})
         self.assertTrue(Path(res["files"][0]).is_file())
         self.assertEqual(res["checks"][0]["tries"], 2)
+
+
+class EvenEdgesTests(EditBase):
+    def test_a_brighter_new_part_is_evened_out_at_the_join(self):
+        """A new part a little brighter than the original meets it without a line; the original's pixels stay"""
+        import numpy as np
+        from app.edit_blocks import _even_out_edges
+        orig = np.tile(np.linspace(60, 160, 400)[None, :, None], (300, 1, 3))
+        full = np.zeros((420, 400, 3))
+        full[120:] = orig
+        full[:120] = np.tile(np.linspace(60, 160, 400)[None, :, None], (120, 1, 3)) + 40   # brighter sky
+        im = Image.fromarray(full.astype("uint8"))
+        sides = {"left": 0, "right": 0, "top": 120, "bottom": 0}
+        fixed = _even_out_edges(im, sides, 400, 300)
+        a, b = np.asarray(im, float), np.asarray(fixed, float)
+        self.assertTrue((a[120:] == b[120:]).all())                      # the original is untouched
+        self.assertLess(abs(b[119] - b[120]).mean(), 3)                  # no step at the join
+        self.assertGreater(abs(a[119] - a[120]).mean(), 30)
