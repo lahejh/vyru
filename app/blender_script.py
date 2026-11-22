@@ -77,8 +77,9 @@ def add_part(p: dict, materials: dict, cache: dict):
         bpy.ops.mesh.primitive_cylinder_add(vertices=48, radius=0.5, depth=1.0)
     elif shape == "sphere":
         bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=24, radius=0.5)
-    elif shape == "cone":
-        bpy.ops.mesh.primitive_cone_add(vertices=48, radius1=0.5, depth=1.0)
+    elif shape == "cone":   # top_mm: its width at the top (0 = a point; a lampshade is a cut-off cone)
+        top = max(0.0, min(float(p.get("top_mm") or 0) / max(float(p["size_mm"][0]), 1e-6), 1.0))
+        bpy.ops.mesh.primitive_cone_add(vertices=48, radius1=0.5, radius2=0.5 * top, depth=1.0)
     else:
         bpy.ops.mesh.primitive_cube_add(size=1.0)
     ob = bpy.context.active_object

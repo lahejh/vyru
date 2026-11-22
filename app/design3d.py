@@ -25,7 +25,8 @@ SPEC_SCHEMA = {"type": "object", "properties": {
         "size_mm": {"type": "array", "items": {"type": "number"}},
         "position_mm": {"type": "array", "items": {"type": "number"}},
         "rotation_deg": {"type": "array", "items": {"type": "number"}},
-        "material": {"type": "string"}, "group": {"type": "string"}, "round_mm": {"type": "number"}},
+        "material": {"type": "string"}, "group": {"type": "string"}, "round_mm": {"type": "number"},
+        "top_mm": {"type": "number"}},
         "required": ["name", "shape", "size_mm", "position_mm"]}},
     "materials": {"type": "array", "items": {"type": "object", "properties": {
         "name": {"type": "string"}, "color": {"type": "array", "items": {"type": "number"}},
@@ -44,7 +45,9 @@ def spec_messages(what: str, sizes: dict, notes: str = "", materials: list[str] 
         {"role": "system", "content": (
             "You design physical objects as simple solid parts for a 3D program. Use millimetres. Each part is a "
             "box, cylinder, sphere or cone with size_mm [width along x, depth along y, height along z] and "
-            "position_mm [x, y, z] of its lowest, left, front corner; the object stands on z = 0. The whole object "
+            "position_mm [x, y, z] of its lowest, left, front corner; the object stands on z = 0. size_mm is the part's "
+            "final size as it stands, so boxes need no rotation. A cone is widest at the bottom; give top_mm, its "
+            "width at the top (0 for a point, more for a lampshade or a cut-off cone). The whole object "
             "must fit exactly inside the overall size given. Give every part a clear name (for example 'left front "
             "leg', 'top', 'handle'), a material name and, for parts that belong together, a group. Use as few "
             "parts as make the design recognisable. Boards, panels, tops, shelves, doors and drawer fronts are "
@@ -98,6 +101,10 @@ def clean_spec(raw: dict, sizes_mm: dict | None) -> dict:
             part["group"] = str(p["group"])[:40]
         if p.get("round_mm"):
             part["round_mm"] = max(0.0, min(float(p["round_mm"]), min(size) / 2))
+        if part["shape"] == "cone" and isinstance(p.get("top_mm"), (int, float)):
+            part["top_mm"] = round(max(0.0, min(float(p["top_mm"]), min(size[0], size[1]))), 2)
+        if part["shape"] in ("cylinder", "cone", "sphere") and abs(size[0] - size[1]) <= 0.02 * max(size[0], size[1]):
+            part["round"] = True   # round as Gemma drew it: kept round (see problems)
         parts.append(part)
     if not parts:
         raise PlainError("Gemma couldn't turn that into parts. Describe the design a little more.", "no_parts")
@@ -109,6 +116,7 @@ def clean_spec(raw: dict, sizes_mm: dict | None) -> dict:
                          "finish": m.get("finish") if m.get("finish") in ("matte", "satin", "honed", "polished") else "satin",
                          "metal": bool(m.get("metal")) or bool(METAL_WORDS.search(str(m["name"])))})
     spec = {"kind": str(raw.get("kind") or "design")[:60], "parts": parts, "materials": mats}
+    _square_turns(parts)
     mins = [min(p["position_mm"][i] for p in parts) for i in range(3)]
     for p in parts:
         p["position_mm"] = [round(p["position_mm"][i] - mins[i], 2) for i in range(3)]
@@ -121,7 +129,119 @@ def clean_spec(raw: dict, sizes_mm: dict | None) -> dict:
                 for p in parts:
                     p["size_mm"][i] = round(p["size_mm"][i] * f, 2)
                     p["position_mm"][i] = round(p["position_mm"][i] * f, 2)
+        _keep_round(spec)
     return spec
+
+
+def _keep_round(spec: dict) -> None:
+    """Scaling to your overall size can squeeze a round part oval. It is made round again (around its
+    centre) when that doesn't change the overall size; when the part itself sets the overall size (a real
+    check: a mug's body), it is left and reported, so Gemma can lay the parts out again."""
+    target = overall(spec)
+    for p in spec["parts"]:
+        p.pop("squeezed", None)
+        x, y = p["size_mm"][0], p["size_mm"][1]
+        if not p.get("round") or abs(x - y) <= 0.02 * max(x, y):
+            continue
+        before = (list(p["size_mm"]), list(p["position_mm"]))
+        d = min(x, y)
+        p["position_mm"][0] = round(p["position_mm"][0] + (x - d) / 2, 2)
+        p["position_mm"][1] = round(p["position_mm"][1] + (y - d) / 2, 2)
+        p["size_mm"][0] = p["size_mm"][1] = d
+        if any(abs(a - b) > 0.5 for a, b in zip(overall(spec), target)):
+            p["size_mm"], p["position_mm"] = before
+            if abs(x - y) > 0.1 * max(x, y):
+                p["squeezed"] = True
+
+
+def _quarter_turns(rot) -> list[int] | None:
+    """[x, y, z] turns in quarters when every angle is a multiple of 90 degrees, else None."""
+    out = []
+    for r in (list(rot or []) + [0, 0, 0])[:3]:
+        q = float(r) / 90.0
+        if abs(q - round(q)) > 0.01:
+            return None
+        out.append(int(round(q)) % 4)
+    return out
+
+
+def _turned_size(size: list[float], turns: list[int]) -> list[float]:
+    s = list(size)
+    for axis, n in enumerate(turns):
+        if n % 2:   # a quarter turn about one axis swaps the other two
+            a, b = [i for i in range(3) if i != axis]
+            s[a], s[b] = s[b], s[a]
+    return s
+
+
+def _square_turns(parts: list[dict], tol: float = 2.0) -> None:
+    """A box turned by quarter turns is just a box with its sides swapped. Gemma gives sizes as the part
+    stands, but sometimes adds a turn as well (a real check: a bookshelf's back panel turned 90 degrees stuck
+    out of both sides). The turn is dropped when the box fits the rest of the object without it, or baked into
+    the size when only the turned box fits."""
+    for p in parts:
+        turns = _quarter_turns(p.get("rotation_deg")) if p["shape"] == "box" and p.get("rotation_deg") else None
+        if turns is None:
+            continue
+        others = [q for q in parts if q is not p]
+        turned = _turned_size(p["size_mm"], turns)
+        if not others or turned == p["size_mm"]:
+            p.pop("rotation_deg", None)
+            continue
+        lo = [min(q["position_mm"][i] for q in others) for i in range(3)]
+        hi = [max(q["position_mm"][i] + q["size_mm"][i] for q in others) for i in range(3)]
+        centre = [p["position_mm"][i] + p["size_mm"][i] / 2 for i in range(3)]
+
+        def fits(size):
+            return all(centre[i] - size[i] / 2 >= lo[i] - tol and centre[i] + size[i] / 2 <= hi[i] + tol for i in range(3))
+        if fits(p["size_mm"]):
+            p.pop("rotation_deg", None)
+        elif fits(turned):
+            p["position_mm"] = [round(centre[i] - turned[i] / 2, 2) for i in range(3)]
+            p["size_mm"] = [round(v, 2) for v in turned]
+            p.pop("rotation_deg", None)
+
+
+def _inside_solid(p: dict, pts, tol: float):
+    """Which points (n x 3, mm) are inside the part's own shape grown by tol (round parts are round, a cone
+    narrows to its top). Turned round parts are judged by their box."""
+    import numpy as np
+    lo, hi = _box(p)
+    lo, hi = np.array(lo), np.array(hi)
+    shape = p["shape"] if not p.get("rotation_deg") or not any(float(r) for r in p["rotation_deg"]) else "box"
+    inz = (pts[:, 2] >= lo[2] - tol) & (pts[:, 2] <= hi[2] + tol)
+    if shape == "box":
+        return np.all((pts >= lo - tol) & (pts <= hi + tol), axis=1)
+    c = (lo + hi) / 2
+    r = (hi - lo) / 2
+    if shape == "sphere":
+        return (((pts - c) / (r + tol)) ** 2).sum(axis=1) <= 1.0
+    scale = np.ones(len(pts))
+    if shape == "cone":
+        t = np.clip((pts[:, 2] - lo[2]) / max(hi[2] - lo[2], 1e-6), 0, 1)
+        top = float(p.get("top_mm") or 0) / max(float(p["size_mm"][0]), 1e-6)
+        scale = 1 - t * (1 - top)
+    rx, ry = r[0] * scale + tol, r[1] * scale + tol
+    return inz & (((pts[:, 0] - c[0]) / rx) ** 2 + ((pts[:, 1] - c[1]) / ry) ** 2 <= 1.0)
+
+
+def _points(p: dict, n: int = 11):
+    import numpy as np
+    lo, hi = _box(p)
+    axes = [np.linspace(lo[i], hi[i], n) for i in range(3)]
+    grid = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
+    return grid[_inside_solid(p, grid, 0.01)]
+
+
+def touches(a: dict, b: dict, tol: float = 2.0) -> bool:
+    """Do two parts touch, by their real shapes (a handle beside the round body of a mug can be inside the
+    body's box but still hang in the air)?"""
+    if _gap(a, b) > tol:
+        return False
+    if a["shape"] == "box" and b["shape"] == "box":
+        return True
+    pa, pb = _points(a), _points(b)
+    return bool(len(pa) and _inside_solid(b, pa, tol).any()) or bool(len(pb) and _inside_solid(a, pb, tol).any())
 
 
 def _box(p: dict) -> tuple[list[float], list[float]]:
@@ -159,7 +279,7 @@ def _floating(parts: list[dict], tol: float) -> list[dict]:
     while todo:
         cur = todo.pop()
         for q in parts:
-            if q not in held and _gap(cur, q) <= tol:
+            if q not in held and touches(cur, q, tol):
                 held.append(q)
                 todo.append(q)
     return [p for p in parts if p not in held]
@@ -172,7 +292,18 @@ def problems(spec: dict, tol: float = 2.0) -> list[str]:
     for p in _floating(parts, tol):
         below = [q["position_mm"][2] + q["size_mm"][2] for q in parts if q is not p and
                  q["position_mm"][2] + q["size_mm"][2] <= p["position_mm"][2] + tol]
-        out.append(f"'{p['name']}' floats {p['position_mm'][2] - max(below, default=0):g} mm above what is below it")
+        beside = [q for q in parts if q is not p and _gap(q, p) <= tol]
+        if beside:
+            near = min(beside, key=lambda q: _gap(q, p))
+            out.append(f"'{p['name']}' doesn't touch the rest of the object (it hangs beside '{near['name']}'; "
+                       "it must overlap the part it is fixed to)")
+        else:
+            out.append(f"'{p['name']}' floats {p['position_mm'][2] - max(below, default=0):g} mm above what is below it")
+    for p in parts:
+        x, y = p["size_mm"][0], p["size_mm"][1]
+        if p.get("squeezed"):
+            out.append(f"'{p['name']}' is round but the overall size squeezed it to {x:g} × {y:g} mm; lay the parts "
+                       "out so the overall size fits with round parts staying round")
     for p in parts:
         hosts = [q for q in parts if q is not p and _volume(q) > _volume(p) * 1.5 and _inside(p, q)]
         if hosts:
@@ -239,6 +370,21 @@ def settle(spec: dict, tol: float = 2.0) -> tuple[dict, list[str]]:
             near = [q for q in parts if q is not p and not _faces_front(q) and _overlaps_xz(p, q)]
             p["position_mm"][1] = round(min(q["position_mm"][1] for q in near) - p["size_mm"][1], 2)
             done.append(f"moved '{p['name']}' onto the front")
+    for p in _floating(parts, tol):
+        beside = [q for q in parts if q is not p and q not in _floating(parts, tol) and _gap(q, p) <= tol]
+        if not beside:
+            continue
+        q = min(beside, key=lambda q: _gap(q, p))
+        (pl, ph), (ql, qh) = _box(p), _box(q)
+        d = [(ql[i] + qh[i]) / 2 - (pl[i] + ph[i]) / 2 for i in range(2)]
+        start = list(p["position_mm"])
+        for step in range(1, 41):   # slide toward the part it hangs beside until they touch
+            p["position_mm"] = [round(start[0] + d[0] * step / 40, 2), round(start[1] + d[1] * step / 40, 2), start[2]]
+            if touches(p, q, tol):
+                done.append(f"moved '{p['name']}' onto '{q['name']}'")
+                break
+        else:
+            p["position_mm"] = start
     for _ in range(len(parts)):
         floating = _floating(parts, tol)
         if not floating:
@@ -325,16 +471,29 @@ def find_part(spec: dict, words: str) -> dict | None:
         def base(name):
             return " ".join(re.sub(r"[^a-z0-9 ]+", " ", re.sub(r"\s+\d+$", "", name.lower())).split())
         hits = [p for p in spec["parts"] if base(p["name"]) and " " + base(p["name"]) + " " in text]
+    if not hits:   # "the top" for "top panel", "the body" for "mug body": a word only one part's name has
+        said = [w for w in text.split() if w not in _NOT_PART_WORDS and not w.isdigit()]
+        for w in said:
+            owners = [p for p in spec["parts"] if w in re.sub(r"[^a-z0-9 ]+", " ", p["name"].lower()).split()]
+            if len(owners) == 1:
+                hits = owners
+                break
     longest = max((len(p["name"]) for p in hits), default=0)
     hits = [p for p in hits if len(p["name"]) == longest]
     return hits[0] if len(hits) == 1 else None
 
 
-def quick_edit(spec: dict, instruction: str) -> dict | None:
+_NOT_PART_WORDS = {"make", "the", "a", "an", "it", "its", "by", "to", "and", "of", "mm", "cm", "m", "in", "more", "bit",
+                   "little", "please", "part", "panel", "piece", "thicker", "thinner", "taller", "shorter", "higher",
+                   "lower", "wider", "narrower", "deeper", "shallower", "longer", "bigger", "smaller", "move", "turn"}
+
+
+def quick_edit(spec: dict, instruction: str, part_name: str | None = None) -> dict | None:
     """'make the knob 10 mm wider', 'the top 2 cm thicker': worked out exactly, without asking Gemma.
-    Round parts grow evenly (a wider knob stays round)."""
+    Round parts grow evenly (a wider knob stays round). part_name: the part Gemma named, when the words
+    alone don't say which part."""
     m = re.search(r"(\d+(?:[.,]\d+)?)\s*(mm|cm|m|in)\b\s*(" + "|".join(_GROW) + r")\b", instruction.lower())
-    part = find_part(spec, instruction) if m else None
+    part = (find_part(spec, instruction) or (find_part(spec, part_name) if part_name else None)) if m else None
     if not m or part is None:
         return None
     from .clients.sketchup import UNIT_MM
@@ -345,8 +504,10 @@ def quick_edit(spec: dict, instruction: str) -> dict | None:
         axes = [0, 1, 2]
     elif part["shape"] in ("cylinder", "cone") and axis in (0, 1):
         axes = [0, 1]
-    elif axis is None:
-        axes = [size.index(min(size))]
+    elif axis is None:   # thicker: a rod or handle grows both thin sides, a board or disc only its thinnest
+        order = sorted(range(3), key=lambda i: size[i])
+        rod = abs(size[order[0]] - size[order[1]]) <= 0.05 * max(size[order[1]], 1e-6)
+        axes = order[:2] if rod else order[:1]
     elif axis == "long":
         axes = [size.index(max(size))]
     else:

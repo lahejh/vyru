@@ -93,8 +93,9 @@ class DesignBlockTests(AppTestCase):
         self.assertTrue(Path(res["before"]).is_file())
         item = self.app.library.get(did)
         handle = next(p for p in item["data"]["spec"]["parts"] if p["name"] == "drawer handle")
-        self.assertEqual(handle["size_mm"][1:], [15.0, 15.0])
-        self.assertEqual(self.su.parts["drawer handle"]["size_mm"][1:], [15.0, 15.0])
+        want = [round(v + 5, 2) for v in old[1:]]           # 5 mm added to both thin sides of the handle, exactly
+        self.assertEqual(handle["size_mm"][1:], want)
+        self.assertEqual(self.su.parts["drawer handle"]["size_mm"][1:], want)
         self.run_job("design3d.edit", {"design": did, "undo": True})
         handle = next(p for p in self.app.library.get(did)["data"]["spec"]["parts"] if p["name"] == "drawer handle")
         self.assertEqual(handle["size_mm"], old)
@@ -282,3 +283,84 @@ class DepthControlTests(unittest.TestCase):
         ctl = next(n for n in g.values() if n["class_type"] == "MOSSImageControl")
         self.assertEqual((ctl["inputs"]["end_percent"], ctl["inputs"]["depth_map"]), (0.6, ["20", 0]))
         self.assertEqual(next(n for n in g.values() if n["class_type"] == "LoraLoaderModelOnly")["inputs"]["lora_name"], MOSS_CONTROL_LORA)
+
+
+class WiderCheckDesignTests(unittest.TestCase):
+    """Made-up designs shaped like what the wider real checks found (22 Nov 2026)."""
+
+    def test_a_turned_back_panel_is_put_straight(self):
+        """A bookshelf's back panel given its real size and a needless quarter turn is built straight"""
+        from app import design3d as d
+        raw = {"parts": [
+            {"name": "left side", "shape": "box", "size_mm": [18, 300, 1800], "position_mm": [0, 0, 0]},
+            {"name": "right side", "shape": "box", "size_mm": [18, 300, 1800], "position_mm": [782, 0, 0]},
+            {"name": "back panel", "shape": "box", "size_mm": [764, 18, 1800], "position_mm": [18, 282, 0],
+             "rotation_deg": [0, 90, 0]},
+            {"name": "top", "shape": "box", "size_mm": [764, 300, 18], "position_mm": [18, 0, 1782]}]}
+        spec = d.clean_spec(raw, {"width": 800, "depth": 300, "height": 1800})
+        back = next(p for p in spec["parts"] if p["name"] == "back panel")
+        self.assertNotIn("rotation_deg", back)
+        self.assertEqual(back["size_mm"], [764.0, 18.0, 1800.0])
+        self.assertEqual(d.overall(spec), [800.0, 300.0, 1800.0])
+
+    def test_a_quarter_turn_becomes_a_plain_box(self):
+        """A board with a quarter turn becomes a plain box of the same sides (Blender gets no turn to misread)"""
+        from app import design3d as d
+        raw = {"parts": [
+            {"name": "base", "shape": "box", "size_mm": [600, 300, 20], "position_mm": [0, 0, 0]},
+            {"name": "post", "shape": "box", "size_mm": [40, 40, 800], "position_mm": [280, 130, 20]},
+            {"name": "sign", "shape": "box", "size_mm": [400, 20, 600], "position_mm": [100, 140, 100],
+             "rotation_deg": [0, 0, 0]},
+            {"name": "board", "shape": "box", "size_mm": [20, 300, 500], "position_mm": [290, 0, 300],
+             "rotation_deg": [0, 0, 90]}]}
+        spec = d.clean_spec(raw, None)
+        board = next(p for p in spec["parts"] if p["name"] == "board")
+        self.assertNotIn("rotation_deg", board)
+        self.assertEqual(sorted(board["size_mm"]), [20.0, 300.0, 500.0])
+
+    def test_a_handle_hanging_beside_a_round_mug_is_found_and_moved_onto_it(self):
+        """By their boxes the handle touches the mug; by their real shapes it hangs in the air beside it"""
+        from app import design3d as d
+        spec = {"parts": [
+            {"name": "mug body", "shape": "cylinder", "size_mm": [90, 90, 100], "position_mm": [0, 0, 0], "round": True},
+            {"name": "handle", "shape": "cylinder", "size_mm": [22, 22, 50], "position_mm": [84, 0, 25]}]}
+        found = d.problems(spec)
+        self.assertTrue(any("handle" in f and "doesn't touch" in f for f in found), found)
+        settled, done = d.settle(spec)
+        self.assertEqual(d.problems(settled), [])
+        self.assertTrue(any("onto 'mug body'" in x for x in done), done)
+
+    def test_round_parts_stay_round_unless_they_set_the_overall_size(self):
+        """A knob squeezed by the overall size is made round again; a mug body that sets the size is reported"""
+        from app import design3d as d
+        raw = {"parts": [
+            {"name": "cabinet", "shape": "box", "size_mm": [400, 300, 500], "position_mm": [0, 10, 0]},
+            {"name": "knob", "shape": "cylinder", "size_mm": [30, 30, 30], "position_mm": [185, -20, 400]}]}
+        spec = d.clean_spec(raw, {"width": 500, "depth": 300, "height": 500})
+        knob = next(p for p in spec["parts"] if p["name"] == "knob")
+        self.assertEqual(knob["size_mm"][0], knob["size_mm"][1])
+        self.assertEqual(d.overall(spec), [500.0, 300.0, 500.0])
+        mug = {"parts": [
+            {"name": "mug body", "shape": "cylinder", "size_mm": [90, 90, 100], "position_mm": [0, 25, 0]},
+            {"name": "handle", "shape": "box", "size_mm": [20, 25, 50], "position_mm": [80, 0, 25]}]}
+        spec = d.clean_spec(mug, {"width": 120, "depth": 90, "height": 100})
+        self.assertTrue(any("mug body" in f and "round" in f for f in d.problems(spec)))
+        self.assertEqual(d.overall(spec), [120.0, 90.0, 100.0])   # your size still wins
+
+    def test_part_named_by_one_of_its_words_and_exact_sizes(self):
+        """'the top' is the top panel, 'the body' the mug body; '1 cm thicker' is worked out exactly"""
+        from app import design3d as d
+        shelf = {"parts": [{"name": n, "shape": "box", "size_mm": [764, 300, 18], "position_mm": [0, 0, 0]}
+                           for n in ("top panel", "bottom panel", "shelf 1", "shelf 2")]}
+        self.assertEqual(d.quick_edit(shelf, "make the top 1 cm thicker")["size_mm"], [764, 300, 28.0])
+        self.assertIsNone(d.find_part(shelf, "make the shelf wider"))       # two shelves: Gemma is asked
+        self.assertEqual(d.quick_edit(shelf, "make it 5 mm thicker", "shelf 2")["part"], "shelf 2")
+        lamp = {"parts": [{"name": "pole", "shape": "cylinder", "size_mm": [20, 20, 420], "position_mm": [0, 0, 0]}]}
+        self.assertEqual(d.quick_edit(lamp, "make the pole 4 mm thicker")["size_mm"], [24.0, 24.0, 420])
+
+    def test_cone_keeps_its_top_width(self):
+        """A lampshade is a cut-off cone: its top width is kept for Blender"""
+        from app import design3d as d
+        spec = d.clean_spec({"parts": [{"name": "shade", "shape": "cone", "size_mm": [220, 220, 160],
+                                        "position_mm": [0, 0, 0], "top_mm": 120}]}, None)
+        self.assertEqual(spec["parts"][0]["top_mm"], 120.0)

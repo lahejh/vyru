@@ -162,7 +162,10 @@ def _design_edit(ctx, params):
             raise PlainError("Say what to change.", "no_change")
         edit = (params.get("edit") or d3.quick_edit(spec, instruction)
                 or _gemma(ctx).json(d3.edit_messages(spec, instruction), d3.EDIT_SCHEMA, temperature=0.2))
-        new, what = d3.apply_edit(spec, edit)
+        # "1 cm thicker" is worked out exactly once Gemma has said which part (a real check: Gemma named the
+        # part but gave a size that couldn't be used)
+        exact = d3.quick_edit(spec, instruction, str(edit.get("part") or "")) if not params.get("edit") else None
+        new, what = d3.apply_edit(spec, exact or edit)
         history.append(spec)
     before = (item["files"].get("image") or [None])[0]
     out = ctx.app.paths.library / "places" / item["id"] / f"v{len(history) + 1}_{int(time.time())}"
@@ -221,9 +224,11 @@ def _design_styled(ctx, params):
         raise PlainError("Build the design first.", "no_render")
     style = params.get("style") or "painted"
     scene = str(params.get("scene") or "").strip()
+    # an object stays an object: drawn as anime or cartoon, a lamp and a mug came back with eyes and a smile
     prompt = (f"Redraw this 3D render as {prompts.style_words(style).rstrip('.') or style}. Keep exactly the same object, "
               "shapes, proportions, parts and colours" + (f"; place it in {scene}" if scene else "; plain soft background")
-              + ". No text.")
+              + ". It is a thing, not a character: no face, eyes or mouth. No text.")
+    negative = MOSS_EDIT_NEGATIVE + ", face, eyes, mouth, smile, cartoon character, mascot, person"
     from .graphs import MOSS_CONTROL_LORA, moss_depth_control
     depth = next((g for g in item["files"].get("guide") or [] if "depth" in Path(g).name and Path(g).is_file()), None)
     if depth and ctx.app.model_index.has(MOSS_CONTROL_LORA) and params.get("control", True):
@@ -231,12 +236,12 @@ def _design_styled(ctx, params):
         mats = ", ".join(sorted({p["material"] for p in item["data"].get("spec", {}).get("parts", [])}))[:200]
         words = (f"{item['data'].get('what') or item['name']}, made of {mats}, drawn as "
                  f"{prompts.style_words(style).rstrip('.') or style}" + (f", in {scene}" if scene else ", plain soft background")
-                 + ". No text.")
-        got, recipe = run_comfy(ctx, moss_depth_control(), prompt=words, negative=MOSS_EDIT_NEGATIVE,
+                 + ". A thing, not a character: no face, eyes or mouth. No text.")
+        got, recipe = run_comfy(ctx, moss_depth_control(), prompt=words, negative=negative,
                                 images=[depth], poll=params.get("poll", 1.0))
         recipe["workflow"] = "moss_depth_control"
     else:
-        got, recipe = run_comfy(ctx, moss_edit(1, size_from_image=True), prompt=prompt, negative=MOSS_EDIT_NEGATIVE,
+        got, recipe = run_comfy(ctx, moss_edit(1, size_from_image=True), prompt=prompt, negative=negative,
                                 images=[render], poll=params.get("poll", 1.0))
     iid = ctx.app.library.add("result", f"{item['name']} ({style})"[:80], recipe={**recipe, "design": item["id"], "style": style},
                               files={"image": got}, tags=["made", "3d", style])
