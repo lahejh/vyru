@@ -291,7 +291,8 @@ class _ComfyHandler(_Handler):
         c = self.owner
         url = urlparse(self.path)
         if url.path == "/system_stats":
-            return self._json({"system": {"comfyui_version": "standin"}, "devices": []})
+            return self._json({"system": {"comfyui_version": getattr(c, "version", "standin"), "python_version": "3.12.9",
+                                          "pytorch_version": "2.9.0+cu128"}, "devices": []})
         if url.path == "/object_info":
             return self._json({n: {} for n in c.node_types})
         if url.path.startswith("/history/"):

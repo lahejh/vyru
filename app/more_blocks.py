@@ -243,6 +243,34 @@ def _backup_run(ctx, params):
     return {k: res[k] for k in ("id", "folder", "files", "new_or_changed", "added_bytes", "store_bytes", "backups")}
 
 
+@register("comfy.update_check", "Check ComfyUI after an update", "System", "standard", "comfyui",
+          "After ComfyUI updates itself: looks for every node Vyru uses, draws one small made-up picture and writes a "
+          "short report in logs (nothing is sent anywhere).", accepts=(), produces=())
+def _comfy_update_check(ctx, params):
+    import json as _json
+    from pathlib import Path as _Path
+    from . import comfywatch
+    from .blocks import load_workflow, run_comfy
+    change_file = _Path(ctx.app.paths.data) / "comfy_change.json"
+    try:
+        change = _json.loads(change_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        change = {"before": {}, "now": comfywatch.read_now(ctx.app.comfy)}
+    ctx.app._comfy_nodes = None   # ComfyUI's node list is read again
+    t0 = time.time()
+    try:
+        files, _ = run_comfy(ctx, load_workflow(ctx, "moss_txt2img"), prompt=comfywatch.TEST_PROMPT,
+                             negative="text, watermark", seed=7, width=512, height=512, poll=params.get("poll"))
+        test = {"ok": bool(files), "seconds": round(time.time() - t0)}
+        for f in files:
+            _Path(f).unlink(missing_ok=True)   # only a test: the picture isn't kept
+    except Exception as e:  # noqa: BLE001 - the failure is what the report is for
+        test = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    out = comfywatch.report(ctx.app, change, test)
+    change_file.unlink(missing_ok=True)
+    return {"report": str(out), "ok": test.get("ok")}
+
+
 @register("models.download", "Download an approved model", "System", "light", None,
           "Fetches a model you approved on the Models card into the right ComfyUI folder, checks it and switches "
           "it on.", accepts=(), produces=("file",))

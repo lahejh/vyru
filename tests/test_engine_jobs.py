@@ -270,3 +270,32 @@ class WatchdogTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ComfyUpdateTests(AppTestCase):
+    def test_an_update_is_noticed_checked_and_reported(self):
+        """ComfyUI updating itself: the first look only remembers; a new version queues a check that looks for the
+        nodes Vyru uses, draws one small made-up picture and writes a short report (nothing sent anywhere)"""
+        from app import comfywatch
+        self.assertIsNone(comfywatch.changed(self.app))          # first look: remembered
+        self.assertIsNone(comfywatch.changed(self.app))          # nothing changed
+        self.comfy.version = "0.9.1"
+        self.app.runner._daily_at = self.app.runner._comfy_at = -1e9
+        self.app.settings.set("backups", "off")
+        self.app.runner._daily()
+        [job] = [j for j in self.app.jobs.list() if j["title"] == "ComfyUI update check"]
+        self.app.runner.run_next()
+        job = self.app.jobs.get(job["id"])
+        self.assertEqual(job["state"], "done", job.get("error_plain"))
+        rep = comfywatch.latest_report(self.app.paths)
+        text = open(rep["file"], encoding="utf-8").read()
+        self.assertIn("standin → 0.9.1", text)
+        self.assertIn("Small test picture", text)
+        self.assertNotIn(str(self.app.paths.data / "comfy_change.json"), text)
+        self.assertFalse((self.app.paths.data / "comfy_change.json").exists())
+
+    def test_vyru_nodes_cover_its_graphs(self):
+        from app import comfywatch
+        used = comfywatch.vyru_nodes(self.app.paths)
+        for node in ("KSampler", "IPAdapterAdvanced", "ControlNetApplyAdvanced", "CFGGuider"):
+            self.assertIn(node, used)

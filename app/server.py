@@ -247,6 +247,9 @@ def route(app, method: str, path: str, query: dict, body: dict):
             return {"working": clean_working_files(app, dry_run=True), "advisor": advisor(app), "backups": _backups(app)}
         if parts == ["backups"]:
             return _backups(app)
+        if parts == ["comfy", "update"]:
+            from .comfywatch import latest_report
+            return {"report": latest_report(app.paths)}
         if len(parts) == 3 and parts[0] == "projects" and parts[2] == "delete-plan":
             from .models_admin import project_plan
             return project_plan(app, parts[1])

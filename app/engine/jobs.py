@@ -434,6 +434,19 @@ class Runner:
                 self.store.create("Daily backup", [{"name": "backup", "block": "backup.run", "params": {}}], "light")
         except Exception as e:  # noqa: BLE001 — a backup problem never stops the queue
             self.log.write("backup_not_started", error=type(e).__name__)
+        if now - getattr(self, "_comfy_at", -1e9) >= 600:   # ComfyUI updated itself? (looked at every ten minutes)
+            self._comfy_at = now
+            try:
+                from ..comfywatch import changed
+                change = changed(self.app)
+                if change:
+                    import json as _json
+                    (self.app.paths.data / "comfy_change.json").write_text(_json.dumps(change), encoding="utf-8")
+                    self.log.write("comfy_updated", before=change["before"].get("version"), now=change["now"]["version"])
+                    self.store.create("ComfyUI update check", [{"name": "check", "block": "comfy.update_check", "params": {}}],
+                                      "standard")
+            except Exception as e:  # noqa: BLE001
+                self.log.write("comfy_watch_failed", error=type(e).__name__)
 
     def publish_job(self, jid: str) -> None:
         job = self.store.get(jid)

@@ -926,6 +926,8 @@ async function systemScreen(c) {
       Object.entries(s).map(([k, up]) => h("li", {}, h("span", { class: "status " + (up ? "good" : "bad") }, up ? "Answering" : "Not answering"), h("span", { class: "grow" }, SERVICE_NAMES[k] || k)))));
     done.push(1); report();
   }).catch(() => { done.push(1); report(); });
+  api("comfy/update").then((u) => { const r = u.report;
+    if (r && Date.now() / 1000 - r.made < 7 * 86400) problems.push(r.ok ? `ComfyUI was updated (${r.summary}); Vyru's check passed. Report: ${r.file}` : `ComfyUI was updated and something Vyru needs changed. Give this report to Claude: ${r.file}`); }).catch(() => {});
   modelsCard(models).then((m) => { const miss = m.installed.filter((x) => x.missing.length);
     if (miss.length) problems.push(`${plural(miss.length, "set of models is", "sets of models are")} missing files (see Models and updates).`); done.push(1); report(); }).catch(() => { done.push(1); report(); });
   cleanupCard(cleanup).then((cl) => { if (cl.advisor.low_space) problems.push(`Space is running low: ${cl.advisor.disk_free_gb} GB free.`); done.push(1); report(); }).catch(() => { done.push(1); report(); });
