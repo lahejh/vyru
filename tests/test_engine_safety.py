@@ -124,6 +124,14 @@ class GameWatchTests(unittest.TestCase):
         w = GameWatch(extra_games=["MyGame.exe"])
         self.assertTrue(w.is_game(GpuProcess(1, "G", r"D:\Stuff\mygame.exe")))
 
+    def test_marked_not_a_game_wins_and_says_why(self):
+        """A program you mark as not a game never counts, even in a game folder; each verdict says why"""
+        w = GameWatch(not_games=["Helper.exe"])
+        p = GpuProcess(1, "C+G", r"C:\Program Files (x86)\Steam\steamapps\common\X\helper.exe")
+        self.assertEqual(w.verdict(p), (False, "you marked it as not a game"))
+        self.assertEqual(w.verdict(GpuProcess(2, "C+G", r"C:\Riot Games\VALORANT\live\VALORANT.exe"))[1],
+                         "it is in a game folder")
+
 
 class OvernightWindowTests(unittest.TestCase):
     def test_window_crossing_midnight(self):

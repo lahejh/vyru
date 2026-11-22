@@ -73,19 +73,34 @@ def parse_process_table(text: str) -> list[GpuProcess]:
 
 
 class GameWatch:
-    def __init__(self, extra_games: list[str] | None = None, own_pids: set[int] | None = None):
+    """Your own choices come first: a program you marked as a game always counts, one you marked as not a
+    game never does. Then Vyru's rules: its own helpers and the launchers never count, a program inside a
+    game folder does."""
+    def __init__(self, extra_games: list[str] | None = None, own_pids: set[int] | None = None,
+                 not_games: list[str] | None = None):
         self.extra = {g.lower() for g in (extra_games or [])}
+        self.not_games = {g.lower() for g in (not_games or [])}
         self.own_pids = own_pids or set()
 
-    def is_game(self, p: GpuProcess) -> bool:
-        if p.pid in self.own_pids or p.name in NEVER_GAMES:
-            return False
+    def verdict(self, p: GpuProcess) -> tuple[bool, str]:
+        """Whether the program counts as a game, and why, in plain words."""
+        if p.pid in self.own_pids:
+            return False, "Vyru itself"
+        if p.name in self.not_games:
+            return False, "you marked it as not a game"
         if p.name in self.extra:
-            return True
+            return True, "you marked it as a game"
+        if p.name in NEVER_GAMES:
+            return False, "a program Vyru uses or a normal Windows program"
         path = p.path.lower().replace("/", "\\")
         if p.name in LAUNCHERS or any(folder in path for folder in LAUNCHER_FOLDERS):
-            return False
-        return any(folder in path for folder in GAME_FOLDERS)
+            return False, "a game launcher (it stays open after the game closes)"
+        if any(folder in path for folder in GAME_FOLDERS):
+            return True, "it is in a game folder"
+        return False, "not in a game folder"
+
+    def is_game(self, p: GpuProcess) -> bool:
+        return self.verdict(p)[0]
 
     def games(self, procs: list[GpuProcess]) -> list[GpuProcess]:
         return [p for p in procs if self.is_game(p)]

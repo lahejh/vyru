@@ -3,7 +3,7 @@
   "name": "Webtoon slices",
   "group": "Export",
   "weight": "light",
-  "description": "Letters a chapter's drawn panels and cuts them into 800×1280 slices for webtoon platforms.",
+  "description": "Adds the speech bubbles to a chapter's drawn panels and cuts them into tall strips for webtoon sites.",
   "keywords": [
     "export",
     "slices",

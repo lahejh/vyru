@@ -86,6 +86,24 @@ class ServerTests(AppTestCase):
         self.assertEqual(self.app.settings.get("theme"), "dark")
         self.assertEqual(self.req("POST", "/api/action", {"action": "rm_rf", "params": {}})[0], 400)
 
+    def test_games_list_and_your_choices(self):
+        """System lists what is on the card and why; marking a program changes the verdict and the pause"""
+        self.smi.processes.append((4, "C+G", r"C:\Program Files (x86)\Steam\steamapps\common\Made Up\madeup.exe", 900))
+        self.smi.processes.append((5, "C+G", r"D:\Tools\renderer.exe", 400))
+        got = json.loads(self.req("GET", "/api/games")[2])
+        rows = {r["name"]: r for r in got["programs"]}
+        self.assertTrue(rows["madeup.exe"]["counts"])
+        self.assertFalse(rows["renderer.exe"]["counts"])
+        got = json.loads(self.req("POST", "/api/games", {"name": "madeup.exe", "counts": False})[2])
+        self.assertFalse({r["name"]: r for r in got["programs"]}["madeup.exe"]["counts"])
+        self.assertNotIn("game", self.app.runner.pause_reasons)
+        got = json.loads(self.req("POST", "/api/games", {"name": "D:\\Tools\\renderer.exe", "counts": True})[2])
+        self.assertEqual(got["my_games"], ["renderer.exe"])
+        self.assertIn("game", self.app.runner.pause_reasons)
+        got = json.loads(self.req("POST", "/api/games", {"name": "renderer.exe", "counts": None, "pause": "off"})[2])
+        self.assertEqual((got["my_games"], got["pause"]), ([], "off"))
+        self.assertEqual(self.req("POST", "/api/games", {"name": "rm -rf /;", "counts": True})[0], 400)
+
     def test_static_files_cannot_escape(self):
         """The page can't be tricked into serving files outside its folder"""
         self.assertEqual(self.req("GET", "/../data/vyru.db")[0], 404)

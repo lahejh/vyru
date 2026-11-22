@@ -42,7 +42,7 @@ class VyruApp:
         self.gpu = GpuScheduler(self.monitor, self.ollama, self.comfy, self.log, self.events, confirm_timeout)
         s = self.settings
         self.thermal = TemperatureWatch(s.get("temp_pause_c"), s.get("temp_resume_c"), s.get("temp_sustain_s"))
-        self.games = GameWatch(s.get("game_list"), own_pids={os.getpid()})
+        self.games = GameWatch(s.get("game_list"), own_pids={os.getpid()}, not_games=s.get("not_games"))
         self.jobs = JobStore(self.db)
         self.blocks = REGISTRY
         self.templates = load_templates(self.paths.templates, self.blocks)
@@ -139,6 +139,7 @@ class VyruApp:
         s = self.settings
         self.thermal.configure(s.get("temp_pause_c"), s.get("temp_resume_c"), s.get("temp_sustain_s"))
         self.games.extra = {g.lower() for g in s.get("game_list")}
+        self.games.not_games = {g.lower() for g in s.get("not_games")}
         self.runner.watchdog.stall_seconds = s.get("stall_seconds")
         from .modelcheck import ModelIndex
         self.model_index = ModelIndex(s.get("comfy_models_dir") or None)
@@ -163,7 +164,9 @@ class VyruApp:
         return {"version": VERSION, "gpu": {"name": r.name, "temp_c": r.temp_c, "used_mb": r.used_mb,
                                             "total_mb": r.total_mb, "profile": r.profile, "holder": self.gpu.holder},
                 "paused": sorted(self.runner.pause_reasons), "jobs": counts, "thermal": self.thermal.summary(),
-                "mode": self.settings.get("mode"), "theme": self.settings.get("theme")}
+                "mode": self.settings.get("mode"), "theme": self.settings.get("theme"),
+                "overnight": [self.settings.get("overnight_start"), self.settings.get("overnight_end")],
+                "game_pause": self.settings.get("game_pause")}
 
     # ------------------------------------------------------------ the fixed action list
     def _build_actions(self) -> ActionList:

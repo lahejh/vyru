@@ -3,7 +3,7 @@
   "name": "Comic page",
   "group": "Comics",
   "weight": "light",
-  "description": "Puts a chapter's panels together on print-size pages (2×3 grid, white gutters).",
+  "description": "Puts a chapter's panels together on print-size pages, six panels to a page with white gaps between.",
   "keywords": [
     "comic page",
     "page layout",

@@ -128,7 +128,7 @@ def make_handler(app):
                 p = explain(e)
                 self._json({"error": p.plain, "code": p.code, "fix": p.fix}, 503)
             except (SettingsError, BadParams, ValueError, KeyError) as e:
-                self._json({"error": str(e)}, 400)
+                self._json({"error": _plain_error(e)}, 400)
             except Exception as e:  # noqa: BLE001
                 app.log.write("api_error", path=url.path, error=type(e).__name__)
                 if app.settings.get("mode") == "advanced":
@@ -212,7 +212,7 @@ def route(app, method: str, path: str, query: dict, body: dict):
         if parts == ["services"]:
             return app.services()
         if parts == ["jobs"]:
-            return app.jobs.list()
+            return _jobs_view(app)
         if len(parts) == 2 and parts[0] == "jobs":
             job = app.jobs.get(parts[1])
             if not job:
@@ -228,6 +228,7 @@ def route(app, method: str, path: str, query: dict, body: dict):
                 raise ApiError(404, "That item isn't in the library any more.")
             item = dict(item)
             item["file_counts"] = {role: len(v) for role, v in item["files"].items()}
+            item["origin"], item["children"] = _item_links(app, item)
             item.pop("files")   # paths stay on the server; the page asks for each file by role and number
             item["versions"] = len(app.library.versions(parts[1]))
             return item
@@ -247,6 +248,8 @@ def route(app, method: str, path: str, query: dict, body: dict):
         if len(parts) == 3 and parts[0] == "projects" and parts[2] == "delete-plan":
             from .models_admin import project_plan
             return project_plan(app, parts[1])
+        if parts == ["games"]:
+            return _games(app)
         if parts == ["sketchup"]:
             from .design_blocks import sketchup
             from .sketchup_install import plugin_folders
@@ -264,10 +267,10 @@ def route(app, method: str, path: str, query: dict, body: dict):
                     for i in app.library.search(kind="character") if i["data"].get("state") == "choose_sheet"]
         if len(parts) == 3 and parts[0] == "library" and parts[2] == "image":
             item = app.library.get(parts[1])
-            files = (item or {}).get("files", {}).get("image") or []
-            if not files:
+            picture = _item_picture(item)
+            if not picture:
                 raise ApiError(404, "That picture isn't in the library.")
-            return FileReply(Path(files[0]))
+            return FileReply(Path(picture))
         if parts == ["review"]:
             return [{"id": i["id"], "name": i["name"], "why": (i["data"].get("checks") or {}).get("why", []),
                      "tries": (i["data"].get("checks") or {}).get("tries", 1),
@@ -305,7 +308,7 @@ def route(app, method: str, path: str, query: dict, body: dict):
     if parts == ["resume-all"]:
         app.runner.resume_all()
         return {"ok": True}
-    if len(parts) == 3 and parts[0] == "jobs" and parts[2] in ("start", "pause", "stop"):
+    if len(parts) == 3 and parts[0] == "jobs" and parts[2] in ("start", "pause", "stop", "tonight", "dismiss"):
         getattr(app.runner, f"{parts[2]}_job")(parts[1])
         return {"ok": True}
     if len(parts) == 3 and parts[0] == "review" and parts[2] in ("accept", "redo"):
@@ -344,6 +347,8 @@ def route(app, method: str, path: str, query: dict, body: dict):
                               "params": {"id": body["id"], "approved": bool(body.get("approved"))}}], "light", start_now=True)
         app.runner.publish_job(jid)
         return {"job": jid}
+    if parts == ["games"]:
+        return _games_post(app, body)
     if parts == ["cleanup", "working"]:
         from .models_admin import clean_working_files
         return clean_working_files(app, dry_run=body.get("dry_run", True) is not False)
@@ -384,10 +389,11 @@ def route(app, method: str, path: str, query: dict, body: dict):
         }[parts[2]]
         if parts[2] == "edit" and not params["change"].strip():
             raise ApiError(400, "Say what to change.")
+        tonight = bool(body.get("overnight")) and weight == "heavy"
         jid = app.jobs.create(title, [{"name": title, "block": block, "params": params}], weight,
-                              project_id=body.get("project"), start_now=True)
+                              project_id=body.get("project"), start_now=not tonight, overnight=tonight)
         app.runner.publish_job(jid)
-        return {"job": jid}
+        return {"job": jid, "tonight": tonight}
     if parts == ["materials"]:
         from .media import resolve_image
         resolve_image(app, body.get("photo"))
@@ -452,6 +458,11 @@ def route(app, method: str, path: str, query: dict, body: dict):
         if value == YOU_CHOOSE and plan.suggestions.get(body["key"]) in (None, ""):
             plan.suggestions[body["key"]] = app.guide.suggest(plan, body["key"])
         return answer(plan, body["key"], value).to_dict()
+    if parts == ["guide", "reopen"]:
+        from .guide.planner import reopen
+        return reopen(_plan(app, body.get("plan")), body["key"]).to_dict()
+    if parts == ["open-folder"]:
+        return _open_folder(app, str(body.get("path") or ""))
     if parts == ["guide", "confirm"]:
         return confirm_guess(_plan(app, body.get("plan")), body["key"]).to_dict()
     if parts == ["guide", "approve"]:
@@ -515,6 +526,20 @@ def _project_get(app, pid, rest, q):
         if n not in store.chapter_numbers():
             raise ApiError(404, "No such chapter.")
         return {**store.status(n), "text": store.chapter_text(n)}
+    if len(rest) == 3 and rest[0] == "chapters" and rest[2] == "webtoon":
+        n = int(rest[1])
+        sb = store.storyboard(n) or {}
+        panels = []
+        for k, p in enumerate(sb.get("panels") or []):
+            vs = p.get("versions") or []
+            if vs:
+                v = vs[min(p.get("chosen", 0), len(vs) - 1)]
+                panels.append({"index": k, "item": v.get("item"), "flagged": (v.get("story") or {}).get("ok") is False})
+        exports = sorted(store.path("exports").glob(f"chapter-{n:04d}-*")) if store.path("exports").is_dir() else []
+        latest = exports[-1] if exports else None
+        return {"chapter": n, "panels": panels, "planned": len(sb.get("panels") or []),
+                "slices_folder": str(latest) if latest else None,
+                "slices": len(list(latest.glob("*"))) if latest else 0}
     if len(rest) == 2 and rest[0] == "drafts":
         name = Path(rest[1]).name
         if not store.path("drafts", name).is_file():
@@ -524,10 +549,11 @@ def _project_get(app, pid, rest, q):
 
 
 def _project_job(app, pid, title, steps, weight, body):
-    jid = app.jobs.create(title, steps, weight, project_id=pid, start_now=bool(body.get("start_now", True)),
-                          overnight=bool(body.get("overnight")))
+    tonight = bool(body.get("overnight"))
+    jid = app.jobs.create(title, steps, weight, project_id=pid, start_now=bool(body.get("start_now", True)) and not tonight,
+                          overnight=tonight)
     app.runner.publish_job(jid)
-    return {"job": jid}
+    return {"job": jid, "tonight": tonight}
 
 
 def _timeline_get(app, tid, rest):
@@ -539,7 +565,7 @@ def _timeline_get(app, tid, rest):
         d["preview_at"] = pv.stat().st_mtime if pv.is_file() else None
         for tr in d["tracks"]:
             for c in tr["clips"]:
-                c["name"] = c.get("text") or Path(c.get("src", "")).stem
+                c["name"] = c.get("text") or _clip_name(app, c)
                 c.pop("src", None)   # paths stay on the server; media is asked for by clip id
         return d
     if rest == ["preview"]:
@@ -614,11 +640,12 @@ def _timeline_post(app, tid, op, body):
                 "timeline": tid, "preset": body.get("preset") or t.data.get("shape"),
                 "burn_subtitles": body.get("burn_subtitles", True)}}]
             weight = "heavy"
+        tonight = bool(body.get("overnight")) and weight == "heavy"
         jid = app.jobs.create({"preview": "Timeline preview", "render": "Timeline render",
                                "transcribe": "Subtitles from voice"}[op], steps, weight,
-                              project_id=t.data.get("project_id"), start_now=True)
+                              project_id=t.data.get("project_id"), start_now=not tonight, overnight=tonight)
         app.runner.publish_job(jid)
-        return {"job": jid}
+        return {"job": jid, "tonight": tonight}
     else:
         raise ApiError(400, "Unknown timeline change.")
     return _timeline_get(app, tid, [])
@@ -626,7 +653,157 @@ def _timeline_post(app, tid, op, body):
 
 LIBRARY_ACTIONS = ("pick", "lock", "unlock", "favourite", "export", "again", "variations", "rename",
                    "lora_package", "test_grid", "try_again", "remove", "fix", "extend", "restyle", "outfit", "voice",
-                   "animate", "carry_on", "smooth")
+                   "animate", "carry_on", "smooth", "card", "more_options", "test_line")
+
+
+def _plain_error(e: Exception) -> str:
+    """A message for the page: Vyru's own sentences as they are, never Python's internals."""
+    text = str(e).strip().strip("'\"")
+    if isinstance(e, KeyError):
+        return "Something the page should have sent was missing. Reload the page and try again."
+    if text[:1].isupper() and text.endswith((".", "?", "!")) and "Error" not in text and "invalid literal" not in text:
+        return text
+    return "That value can't be used. Check what you typed and try again."
+
+
+def _open_folder(app, path: str) -> dict:
+    """Show a file Vyru saved in Windows' file window (only inside Vyru's own folder)."""
+    p = Path(path)
+    try:
+        p.resolve().relative_to(app.paths.root.resolve())
+    except (ValueError, OSError):
+        raise ApiError(400, "Vyru only opens its own folders.") from None
+    folder = p if p.is_dir() else p.parent
+    if not folder.is_dir():
+        raise ApiError(404, "That folder isn't there any more.")
+    if os.name == "nt":
+        os.startfile(str(folder))   # noqa: S606 — this PC's own file window
+        return {"ok": True}
+    return {"ok": False, "folder": str(folder)}
+
+
+PICTURE_ROLES = ("image", "sheet", "view", "option", "sample", "albedo", "reference")
+PICTURE_EXT = (".png", ".jpg", ".jpeg", ".webp")
+
+
+def _item_picture(item) -> str | None:
+    """The picture that stands for an item: its own picture, else a character's sheet, a design's view, a style
+    kit's frame or a material's colour map."""
+    for role in PICTURE_ROLES:
+        for f in (item or {}).get("files", {}).get(role) or []:
+            if Path(f).suffix.lower() in PICTURE_EXT and Path(f).is_file():
+                return f
+    return None
+
+
+def _item_links(app, item) -> tuple[dict | None, list[dict]]:
+    """Where an item came from (the picture an edit or clip was made from) and what was made from it."""
+    rec = item.get("recipe") or {}
+    asked = rec.get("asked") or {}
+    origin = None
+    for ref in (asked.get("image"), asked.get("picture"), asked.get("video"), rec.get("carried_on_from"),
+                rec.get("source"), rec.get("first_frame")):
+        if not ref or not isinstance(ref, str):
+            continue
+        src = app.library.get(ref) if len(ref) <= 40 else None
+        if not src:
+            row = app.db.one("SELECT item_id FROM item_files WHERE path=? AND item_id<>?", (ref, item["id"]))
+            src = app.library.get(row["item_id"]) if row else None
+        if src and src["id"] != item["id"]:
+            origin = {"id": src["id"], "name": src["name"]}
+            break
+    children = [{"id": r["id"], "name": r["name"]} for r in app.db.query(
+        "SELECT id, name FROM items WHERE deleted=0 AND id<>? AND recipe LIKE ? ORDER BY created DESC LIMIT 12",
+        (item["id"], f'%"{item["id"]}"%'))]
+    return origin, children
+
+
+def _clip_name(app, clip: dict) -> str:
+    """A clip on the timeline is called what the Library calls it; a file of your own by its file name."""
+    item = app.library.get(clip["item"]) if clip.get("item") else None
+    if not item and clip.get("src"):
+        row = app.db.one("SELECT i.name FROM item_files f JOIN items i ON i.id=f.item_id WHERE f.path=? AND i.deleted=0",
+                         (clip["src"],))
+        if row:
+            return row["name"]
+    if item:
+        return item["name"]
+    return Path(clip.get("src", "")).stem.replace("_", " ").replace("-", " ")
+
+
+def _jobs_view(app) -> list[dict]:
+    """The Queue's rows: each job with its current step, when it started, and what it made (to open it)."""
+    jobs = app.jobs.list()
+    if not jobs:
+        return jobs
+    ids = [j["id"] for j in jobs]
+    marks = ",".join("?" * len(ids))
+    steps: dict[str, list] = {}
+    for s in app.db.query(f"SELECT job_id, idx, name, state, result, started, finished FROM steps WHERE job_id IN ({marks}) "
+                          "ORDER BY job_id, idx", ids):
+        steps.setdefault(s["job_id"], []).append(s)
+    for j in jobs:
+        st = steps.get(j["id"], [])
+        j["steps_total"] = len(st)
+        cur = next((s for s in st if s["state"] == "running"), None) or (st[j["current_step"]] if j["current_step"] < len(st) else None)
+        j["step_name"] = cur["name"] if cur else ""
+        started = [s["started"] for s in st if s["started"]]
+        j["started"] = min(started) if started else None
+        items = []
+        for s in st:
+            try:
+                res = json.loads(s["result"]) if s["result"] else {}
+            except ValueError:
+                res = {}
+            if isinstance(res, dict):
+                items += [i for i in (res.get("items") or []) if isinstance(i, str)]
+        j["items"] = items[-6:]
+    return jobs
+
+
+def _games(app) -> dict:
+    """What is on the graphics card now and whether each counts as a game (and why), plus your own choices."""
+    try:
+        procs = app.monitor.processes()
+    except Exception:  # noqa: BLE001 — no nvidia-smi: nothing to list
+        procs = []
+    seen, rows = set(), []
+    for p in procs:
+        if p.name in seen:
+            continue
+        seen.add(p.name)
+        counts, why = app.games.verdict(p)
+        rows.append({"name": p.name, "path": p.path, "memory_mb": p.memory_mb, "counts": counts, "why": why})
+    return {"pause": app.settings.get("game_pause"), "resume": app.settings.get("game_resume"), "programs": rows,
+            "my_games": app.settings.get("game_list"), "not_games": app.settings.get("not_games"),
+            "paused_for_game": "game" in app.runner.pause_reasons}
+
+
+def _games_post(app, body) -> dict:
+    """Mark a program as a game, as not a game, or back to Vyru's own rules (counts: null)."""
+    import re as _re
+    if "pause" in body:
+        app.settings.set("game_pause", "off" if body["pause"] == "off" else "auto")
+    if "resume" in body:
+        app.settings.set("game_resume", "ask" if body["resume"] == "ask" else "auto")
+    name = str(body.get("name") or "").strip().lower()
+    if name:
+        name = _re.split(r"[\\/]", name)[-1]
+        if not _re.fullmatch(r"[\w .()+-]{1,80}", name):
+            raise ApiError(400, "That doesn't look like a program name (for example mygame.exe).")
+        if not name.endswith(".exe") and "." not in name:
+            name += ".exe"
+        mine = [g for g in app.settings.get("game_list") if g.lower() != name]
+        nots = [g for g in app.settings.get("not_games") if g.lower() != name]
+        if body.get("counts") is True:
+            mine.append(name)
+        elif body.get("counts") is False:
+            nots.append(name)
+        app.settings.set("game_list", mine)
+        app.settings.set("not_games", nots)
+    app.apply_settings()
+    app.runner.tick(force=True)
+    return _games(app)
 
 
 def _library_action(app, iid, action, body):
@@ -636,10 +813,11 @@ def _library_action(app, iid, action, body):
     name = item["name"]
 
     def job(title, block, params, weight="standard"):
+        tonight = bool(body.get("overnight")) and weight == "heavy"
         jid = app.jobs.create(title, [{"name": title, "block": block, "params": params}], weight,
-                              project_id=body.get("project"), start_now=True)
+                              project_id=body.get("project"), start_now=not tonight, overnight=tonight)
         app.runner.publish_job(jid)
-        return {"job": jid}
+        return {"job": jid, "tonight": tonight}
     if action == "pick":
         if item["kind"] != "character" or not item["files"].get("option"):
             raise ApiError(409, "There are no sheet options to pick from.")
@@ -694,6 +872,26 @@ def _library_action(app, iid, action, body):
                                    if body.get(k) not in (None, "")}}
         return job({"fix": "Fix a spot", "extend": "Extend", "restyle": "Restyle", "outfit": "Swap outfit"}[action],
                    block, params)
+    if action == "card":
+        if item["kind"] != "character":
+            raise ApiError(409, "Only characters have a description.")
+        card = dict(item["data"].get("card") or {})
+        for k in ("look", "outfit"):
+            if k in body:
+                card[k] = str(body[k]).strip()[:600]
+        if "fixed_traits" in body:
+            raw = body["fixed_traits"]
+            card["fixed_traits"] = [x.strip() for x in (raw if isinstance(raw, list) else str(raw).split(",")) if x.strip()][:8]
+        return {"id": app.library.update(iid, data={"card": card})}
+    if action == "more_options":
+        if item["kind"] != "character":
+            raise ApiError(409, "Only characters have sheet options.")
+        return job(f"New sheet options for {name}", "character.more_options", {"character": iid})
+    if action == "test_line":
+        if item["kind"] != "voice":
+            raise ApiError(409, "Only voices can speak a test line.")
+        text = str(body.get("text") or "").strip()[:300] or "Hello. This is how I sound in Vyru."
+        return job(f"Test line: {name}", "audio.voice", {"voice": iid, "text": text})
     if action == "animate":
         if not item["files"].get("image"):
             raise ApiError(409, "There's no picture to animate.")

@@ -55,6 +55,25 @@ def _character_create(ctx, params):
             "waiting": "Pick one of the four sheets in the Library (or on Home)."}
 
 
+@register("character.more_options", "More sheet options", "Characters", "standard", "comfyui",
+          "None of the sheets fit: four more options are drawn from the same description, next to the others.",
+          accepts=("item",), produces=("image",))
+def _character_more(ctx, params):
+    item = ctx.app.library.get(str(params.get("character") or ""))
+    if not item or item["kind"] != "character":
+        raise PlainError("Pick the character first.", "no_character")
+    card = item["data"].get("card") or {}
+    drawn = REGISTRY["image.draw"].run(ctx, {"prompt": ch.appearance(card), "style": item["data"].get("style", "manhwa"),
+                                             "kind": "sheet", "count": int(params.get("count", 4)),
+                                             "checks": params.get("checks"), "poll": params.get("poll", 1.0)})
+    folder = ch.character_folder(ctx.app, item["id"]) / "options"
+    have = list(item["files"].get("option") or [])
+    new = [ch.copy_into(f, folder, f"option_{len(have) + k + 1}.png") for k, f in enumerate(drawn.get("files", []))]
+    ctx.app.library.set_files(item["id"], "option", have + new)
+    ctx.app.library.update(item["id"], data={"state": "choose_sheet"})
+    return {"files": new, "items": [item["id"]]}
+
+
 @register("character.finish", "Finish the character", "Characters", "standard", "comfyui",
           "The sheet you picked becomes the reference sheet, and an expression sheet (calm, happy, angry, "
           "surprised) is drawn from it. Both are used whenever the character is drawn.", accepts=("item",),

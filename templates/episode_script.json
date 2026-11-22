@@ -3,7 +3,7 @@
   "name": "Episode script",
   "group": "Writing",
   "weight": "light",
-  "description": "Gemma drafts an episode as a script (scene headings, action, dialogue), true to the open project's story memory.",
+  "description": "Gemma drafts an episode as a script (scenes, action, dialogue) that fits what has happened so far in the project's story.",
   "keywords": [
     "script",
     "episode",

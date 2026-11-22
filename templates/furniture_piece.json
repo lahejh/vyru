@@ -3,7 +3,7 @@
   "name": "Furniture piece",
   "group": "3D design",
   "weight": "standard",
-  "description": "Designs a piece of furniture in SketchUp from your description, sketch or photo; sizes are confirmed first.",
+  "description": "Designs a piece of furniture from your description, sketch or photo. You confirm the real sizes first; it is built in 3D and pictured.",
   "keywords": [
     "furniture",
     "table",
@@ -50,7 +50,7 @@
   ],
   "steps": [
     {
-      "name": "Build in SketchUp",
+      "name": "Build it in 3D",
       "block": "design3d.build",
       "params": {
         "what": "{what}",

@@ -3,7 +3,7 @@
   "name": "Upscale for print",
   "group": "Edits",
   "weight": "standard",
-  "description": "Makes a picture four times larger and sharper for printing.",
+  "description": "Makes a picture four times larger and sharper, for printing.",
   "keywords": [
     "upscale",
     "print",

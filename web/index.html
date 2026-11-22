@@ -24,17 +24,20 @@
   </nav>
   <div class="main">
     <header class="top">
-      <div class="title"><h1 id="screen-title">Home</h1><span class="muted small" id="pc-line">Checking the card…</span></div>
+      <div class="title"><h1 id="screen-title">Home</h1>
+        <label class="projpick small"><span class="muted">Project</span><select id="project-pick" aria-label="Project new jobs are saved to"></select></label></div>
       <div class="ctl">
-        <div class="seg" role="group" aria-label="Interface mode">
-          <button id="mode-simple" aria-pressed="true">Simple</button><button id="mode-advanced" aria-pressed="false">Advanced</button>
+        <span class="pill warn hidden" id="paused-pill" role="status"></span>
+        <span class="gpu" id="gpu-chip" title="Who is using the graphics card and how hot it is"><span class="led" id="gpu-led"></span><span id="gpu-text">Graphics card</span></span>
+        <button class="btn" id="pause-all" title="Pause every job and free the graphics card">Pause everything</button>
+        <div class="seg" role="group" aria-label="How much to show">
+          <button id="mode-simple" aria-pressed="true" title="Only what you need">Simple</button><button id="mode-advanced" aria-pressed="false" title="Also technical details, temperatures, folders and the self-check">Advanced</button>
         </div>
-        <span class="gpu" id="gpu-chip" title="Who holds the card and how hot it is"><span class="led" id="gpu-led"></span><span id="gpu-text">GPU</span></span>
-        <button class="btn ghost" id="pause-all" title="Pause every job and free the card">Pause everything</button>
-        <button class="icon" id="theme" aria-label="Switch dark or light theme"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/></svg></button>
+        <button class="icon" id="theme" aria-label="Switch to the light theme"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path id="theme-icon" d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/></svg></button>
       </div>
     </header>
-    <main class="content" id="content" aria-live="polite"></main>
+    <main class="content" id="content"></main>
+    <div class="sr" id="announce" aria-live="polite"></div>
   </div>
 </div>
 <div class="toast hidden" id="toast" role="status"></div>

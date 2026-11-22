@@ -3,7 +3,7 @@
   "name": "LoRA training set",
   "group": "Characters",
   "weight": "light",
-  "description": "Packs a training set for a character or style kit to train on HBL (captions without the never-changing traits).",
+  "description": "For advanced use: packs a character's pictures and captions so you can train your own model of that character (with HBL).",
   "keywords": [
     "lora",
     "training set",

@@ -3,7 +3,7 @@
   "name": "Import your own novel",
   "group": "Writing",
   "weight": "heavy",
-  "description": "Splits your Word, text or PDF novel into chapters of the open project; Gemma builds the story memory once and you confirm the characters.",
+  "description": "Splits your Word, text or PDF novel into chapters of the project. Gemma reads it once to take notes on the story, then you confirm the characters.",
   "keywords": [
     "novel",
     "import",

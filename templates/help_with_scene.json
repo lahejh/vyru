@@ -3,7 +3,7 @@
   "name": "Help with a scene",
   "group": "Writing",
   "weight": "light",
-  "description": "Gemma drafts one scene you describe, true to the open project's story memory; it's saved as a draft.",
+  "description": "Gemma drafts one scene you describe, true to the project's story so far; it is saved as a draft and changes nothing else.",
   "keywords": [
     "scene",
     "help",

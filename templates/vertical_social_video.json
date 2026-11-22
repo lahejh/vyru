@@ -3,7 +3,7 @@
   "name": "Vertical social video",
   "group": "Export",
   "weight": "standard",
-  "description": "Fits a video to vertical 1080×1920 for phones.",
+  "description": "Fits a video to a tall phone frame (1080×1920), for TikTok, Reels and Shorts.",
   "keywords": [
     "vertical",
     "tiktok",

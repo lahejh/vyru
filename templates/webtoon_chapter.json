@@ -3,7 +3,7 @@
   "name": "Webtoon chapter",
   "group": "Comics",
   "weight": "heavy",
-  "description": "Turns a chapter of the open project into panels and lettered 800×1280 webtoon slices: storyboard, drawing with checks, Gemma's story check, bubbles.",
+  "description": "Turns a chapter of the project into a webtoon: Gemma plans the panels, they are drawn and checked, and the speech bubbles are added in tall strips ready to post.",
   "keywords": [
     "webtoon",
     "manhwa",

@@ -157,6 +157,16 @@ class PauseTests(AppTestCase):
         self.assertEqual(len(self.comfy.prompts), 2)  # the interrupted picture was drawn again
         self.assertEqual(job["steps"][0]["attempts"], 1)
 
+    def test_game_pause_can_be_switched_off(self):
+        """With Pause for games off, a running game doesn't pause Vyru (Pause everything still works)"""
+        self.app.settings.set("game_pause", "off")
+        self.smi.processes.append((1, "C+G", r"C:\Riot Games\VALORANT\live\VALORANT.exe", 100))
+        self.app.runner.tick(force=True)
+        self.assertNotIn("game", self.app.runner.pause_reasons)
+        self.app.settings.set("game_pause", "auto")
+        self.app.runner.tick(force=True)
+        self.assertIn("game", self.app.runner.pause_reasons)
+
     def test_game_closed_waits_for_resume_when_set_to_ask(self):
         """With 'ask first', Vyru waits for Resume after the game closes"""
         self.app.settings.set("game_resume", "ask")

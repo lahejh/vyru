@@ -304,6 +304,19 @@ def answer(plan: Plan, key: str, value) -> Plan:
     return plan
 
 
+def reopen(plan: Plan, key: str) -> Plan:
+    """Change a settled answer: it becomes a question again, with the old value as the suggestion."""
+    need = plan.template.need(key)
+    if need is None:
+        raise KeyError(key)
+    old = plan.values.pop(key, None)
+    plan.questions = [q for q in plan.questions if q.key != key]
+    if old is not None and need.kind not in ("image", "item", "file"):
+        plan.suggestions[key] = old.value
+    plan.questions.insert(0, _question_for(need, "missing", plan.suggestions.get(key)))
+    return plan
+
+
 def confirm_guess(plan: Plan, key: str) -> Plan:
     """You accept Gemma's guess as it is."""
     v = plan.values.get(key)

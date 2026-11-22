@@ -3,7 +3,7 @@
   "name": "Landscape video",
   "group": "Export",
   "weight": "standard",
-  "description": "Fits a video to landscape 1920×1080.",
+  "description": "Fits a video to a wide 16:9 frame (1920×1080), for screens and YouTube.",
   "keywords": [
     "landscape",
     "youtube",

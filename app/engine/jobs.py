@@ -151,11 +151,13 @@ class Runner:
         self.pause_reasons: set[str] = set()
         self._stop_requests: set[str] = set()
         self._pause_requests: set[str] = set()
+        self._tonight_requests: set[str] = set()
         self._thread: threading.Thread | None = None
         self._halt = threading.Event()
         self._last_tick = 0.0
         self.current_job: str | None = None
         self.overnight_report: list[dict] = []
+        self.started_at = time.time()
         self.store.recover()
 
     # ------------------------------------------------------------ monitoring
@@ -175,7 +177,7 @@ class Runner:
         elif state == "resume":
             self.pause_reasons.discard("heat")
             self.log.write("resumed_heat", temp=reading.temp_c)
-        games = self.gamewatch.games(self.monitor.processes())
+        games = self.gamewatch.games(self.monitor.processes()) if self.settings.get("game_pause") != "off" else []
         if games and "game" not in self.pause_reasons:
             self.pause_reasons.add("game")
             self.log.write("paused_game", count=len(games))
@@ -183,7 +185,7 @@ class Runner:
                 self.gpu.release_all()  # nothing running: free the card straight away
         elif not games and "game" in self.pause_reasons:
             self.pause_reasons.discard("game")
-            if self.settings.get("game_resume") == "ask":
+            if self.settings.get("game_resume") == "ask" and self.settings.get("game_pause") != "off":
                 self.pause_reasons.add("game_closed")  # waits for Resume
             self.log.write("game_closed")
         self.events.publish("gpu", {"temp_c": reading.temp_c, "used_mb": reading.used_mb,
@@ -215,6 +217,26 @@ class Runner:
             self._pause_requests.add(jid)
         elif job["state"] in ("queued", "waiting"):
             self.store.set(jid, state="paused")
+            self.publish_job(jid)
+
+    def tonight_job(self, jid: str) -> None:
+        """Move a job to the overnight window. A running job stops at its next safe point and waits."""
+        job = self.store.get(jid)
+        if not job or job["state"] in ("done", "dismissed"):
+            return
+        self.store.set(jid, overnight=1, started_by_user=0)
+        if job["state"] == "running":
+            self._tonight_requests.add(jid)
+            self._pause_requests.add(jid)
+        else:
+            self.store.set(jid, state="waiting", error_code=None, error_plain=None)
+            self.publish_job(jid)
+
+    def dismiss_job(self, jid: str) -> None:
+        """A failed or stopped job you've seen: it leaves Home and the Queue's waiting list."""
+        job = self.store.get(jid)
+        if job and job["state"] in ("failed", "stopped", "done"):
+            self.store.set(jid, state="dismissed")
             self.publish_job(jid)
 
     def stop_job(self, jid: str) -> None:
@@ -310,6 +332,9 @@ class Runner:
         except JobStopped as e:
             reason = str(e)
             new_state = {"pause": "paused", "window": "waiting"}.get(reason, "stopped")
+            if reason == "pause" and jid in self._tonight_requests:   # moved to tonight while it ran
+                new_state = "waiting"
+                self._tonight_requests.discard(jid)
             self.store.set(jid, state=new_state)
             self._stop_requests.discard(jid)
             self._pause_requests.discard(jid)
@@ -395,6 +420,6 @@ class Runner:
         finished = [e for e in self.overnight_report if e["event"] == "done"]
         failed = [e for e in self.overnight_report if e["event"] == "failed"]
         waiting = [j["id"] for j in self.store.list(states=("waiting", "paused"))]
-        return {"finished": len(finished), "failed": [(e["job"], e["code"]) for e in failed],
+        return {"since": self.started_at, "finished": len(finished), "failed": [(e["job"], e["code"]) for e in failed],
                 "waiting_for_you": waiting, "heat_pauses": sum(e["event"] == "heat_pause" for e in self.overnight_report),
                 "dust_warning": self.thermal.dust_warning()}
