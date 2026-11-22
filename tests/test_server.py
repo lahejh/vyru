@@ -38,6 +38,26 @@ class ServerTests(AppTestCase):
         c.close()
         return r.status, r.getheader("Cache-Control"), data
 
+    def test_cards_show_a_made_up_example_until_you_have_your_own(self):
+        """Made-up example pictures are drawn once for the cards; your newest result with a template replaces it"""
+        import io
+        from PIL import Image as _Image
+        buf = io.BytesIO()
+        _Image.new("RGB", (64, 48), (200, 90, 40)).save(buf, "PNG")
+        self.comfy.image_bytes = buf.getvalue()
+        self.assertEqual(self.req("GET", "/api/templates/poster/example")[0], 404)
+        jid = self.app.jobs.create("examples", [{"name": "e", "block": "templates.examples",
+                                                 "params": {"only": ["poster", "variations"], "poll": 0.02}}], "heavy",
+                                   start_now=True)
+        self.app.runner.run_next()
+        job = self.app.jobs.get(jid)
+        self.assertEqual(job["state"], "done", job["error_plain"])
+        self.assertEqual(job["steps"][0]["result"]["made"], ["poster", "variations"])
+        status, headers, body = self.req("GET", "/api/templates/poster/example")
+        self.assertEqual(status, 200)
+        self.assertTrue(body[:3] == b"\xff\xd8\xff")   # a JPEG
+        self.assertEqual(self.app.library.search(), [])  # nothing added to your library
+
     def test_only_listens_on_this_pc(self):
         """The page answers on 127.0.0.1 only"""
         self.assertEqual(self.httpd.server_address[0], "127.0.0.1")

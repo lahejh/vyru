@@ -52,6 +52,13 @@ const TYPE_ICON = { Picture: "▣", Video: "▶", Sound: "♪", Character: "☺"
 const dateText = (t) => t ? new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "";
 const timeText = (t) => t ? new Date(t * 1000).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
 function minutes(s) { if (s < 60) return "under a minute"; const m = Math.round(s / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; }
+// the running job's clock, ticking every second, with a rough time left once it has made some progress
+function clock(s) { s = Math.max(0, Math.round(s)); const hh = Math.floor(s / 3600), mm = Math.floor(s / 60) % 60, ss = s % 60;
+  return (hh ? `${hh}:${String(mm).padStart(2, "0")}` : `${mm}`) + `:${String(ss).padStart(2, "0")}`; }
+function liveTime(started, progress) { const t = Date.now() / 1000 - started; const p = Number(progress) || 0;
+  return `running ${clock(t)}` + (p > 0.05 && p < 1 && t > 20 ? ` · about ${minutes(t * (1 - p) / p)} left` : ""); }
+setInterval(() => document.querySelectorAll(".live-timer").forEach((el) => {
+  el.textContent = (el.textContent.startsWith(" · ") ? " · " : "") + liveTime(Number(el.dataset.started), el.dataset.progress); }), 1000);
 function plural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }
 function shortValue(v, n = 80) { const s = String(v); return s.length > n ? s.slice(0, n) + "…" : s; }
 function gb(bytes) { return bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.round(bytes / 1e6) + " MB"; }
@@ -494,14 +501,15 @@ function jobRow(j) {
   const pausing = running && state.status && (state.status.paused || []).length;
   if (pausing) meta.push("stopping at the next safe point");
   if (running) { if (j.steps_total > 1) meta.push(`step ${Math.min(j.current_step + 1, j.steps_total)} of ${j.steps_total}${j.step_name ? ": " + j.step_name : ""}`);
-    if (j.started) meta.push(`running ${minutes(Date.now() / 1000 - j.started)}`); }
+  }
   if (tonight) meta.push(`starts tonight at ${tonightAt()}`);
   if (j.state === "waiting" && !tonight) meta.push("long job: it starts when you say so");
   if (j.state === "done") meta.push(`finished ${timeText(j.updated)}`);
   if (j.weight === "heavy" && !tonight && j.state !== "waiting") meta.push("long job");
   return h("li", { "data-id": j.id, "data-sig": `${pausing ? "p" : ""}${j.state}|${Math.round((j.progress || 0) * 100)}|${j.step_name}|${(j.items || []).length}|${j.error_plain || ""}` },
     h("span", { class: "status " + status[0] }, status[1]),
-    h("div", { class: "grow" }, h("div", {}, j.title), meta.length ? h("div", { class: "muted small" }, meta.join(" · ")) : null,
+    h("div", { class: "grow" }, h("div", {}, j.title), meta.length || (running && j.started) ? h("div", { class: "muted small" }, meta.join(" · "),
+        running && j.started ? h("span", { class: "live-timer", "data-started": j.started, "data-progress": j.progress || 0 }, (meta.length ? " · " : "") + liveTime(j.started, j.progress)) : null) : null,
       j.error_plain ? h("div", { class: "bad small" }, j.error_plain) : null),
     running || j.state === "queued" ? (() => { const bar = h("div", { class: busy ? "bar busy" : "bar", role: "progressbar", "aria-label": "Progress",
       "aria-valuenow": busy ? null : Math.round((j.progress || 0) * 100), "aria-valuemin": 0, "aria-valuemax": 100 }, h("span"));
@@ -556,9 +564,10 @@ function templatesScreen(c) {
   const q = h("input", { "aria-label": "Search the templates", placeholder: "Search templates, for example video, comic, voice…" });
   const used = {};
   state.jobs.forEach((j) => { if (j.template_id) used[j.template_id] = (used[j.template_id] || 0) + 1; });
-  const card = (t) => h("button", { class: "tcard", onclick: () => { state.templateHint = t; t.group === "3D design" ? show("design3d") : show("home"); } },
+  const card = (t) => { const pic = h("img", { class: "tpic-ex", src: `/api/templates/${t.id}/example`, alt: "", loading: "lazy", onerror: () => pic.remove() });
+    return h("button", { class: "tcard", onclick: () => { state.templateHint = t; t.group === "3D design" ? show("design3d") : show("home"); } }, pic,
     h("span", { class: "row between" }, h("strong", {}, t.name), t.weight === "heavy" ? h("span", { class: "chip" }, "Long job") : null),
-    h("span", { class: "muted small" }, t.description));
+    h("span", { class: "muted small" }, t.description)); };
   const body = h("div", { class: "screen" });
   const draw = () => {
     const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);

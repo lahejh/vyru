@@ -222,3 +222,5 @@ table.parts caption{text-align:left;padding-bottom:4px}
   .row>.grow{flex:1 1 100%}
   .tourbox{left:12px;right:12px;width:auto}
 }
+
+.tcard .tpic-ex{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px;margin-bottom:6px;display:block}

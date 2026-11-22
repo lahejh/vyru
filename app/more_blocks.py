@@ -271,6 +271,36 @@ def _comfy_update_check(ctx, params):
     return {"report": str(out), "ok": test.get("ok")}
 
 
+@register("templates.examples", "Example pictures for the templates", "System", "heavy", "comfyui",
+          "Draws one made-up example picture for each template card that has none yet (kept in web\\examples on "
+          "this PC; your own results replace them on the cards).", accepts=(), produces=())
+def _template_examples(ctx, params):
+    from PIL import Image
+    from . import prompts
+    from .blocks import load_workflow, run_comfy
+    from .template_examples import EXAMPLES, folder, missing
+    todo = [t for t in (params.get("only") or missing(ctx.app)) if t in EXAMPLES]
+    out = folder(ctx.app.paths)
+    out.mkdir(parents=True, exist_ok=True)
+    graph = load_workflow(ctx, "moss_txt2img")
+    made = []
+    for k, tid in enumerate(todo):
+        ctx.safe_point()
+        words, style = EXAMPLES[tid]
+        files, _ = run_comfy(ctx, graph, prompt=prompts.scene_prompt(words, style), negative=prompts.negative(),
+                             seed=1000 + k, width=1024, height=768, poll=params.get("poll"))
+        if files:
+            with Image.open(files[0]) as im:
+                im = im.convert("RGB")
+                im.thumbnail((640, 640))
+                im.save(out / f"{tid}.jpg", quality=85)
+            for f in files:
+                Path(f).unlink(missing_ok=True)
+            made.append(tid)
+        ctx.progress((k + 1) / len(todo))
+    return {"made": made, "folder": str(out)}
+
+
 @register("models.download", "Download an approved model", "System", "light", None,
           "Fetches a model you approved on the Models card into the right ComfyUI folder, checks it and switches "
           "it on.", accepts=(), produces=("file",))

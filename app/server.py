@@ -270,6 +270,12 @@ def route(app, method: str, path: str, query: dict, body: dict):
         if parts == ["characters", "waiting"]:
             return [{"id": i["id"], "name": i["name"], "options": len(i["files"].get("option", []))}
                     for i in app.library.search(kind="character") if i["data"].get("state") == "choose_sheet"]
+        if len(parts) == 3 and parts[0] == "templates" and parts[2] == "example":
+            from .template_examples import example_file
+            f = example_file(app, parts[1])
+            if not f:
+                raise ApiError(404, "No example picture for that template yet.")
+            return FileReply(f)
         if len(parts) == 3 and parts[0] == "library" and parts[2] == "image":
             item = app.library.get(parts[1])
             picture = _item_picture(item)
