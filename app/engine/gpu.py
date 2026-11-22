@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass
 
 from ..clients.http import ServiceDown, ServiceError
-from .games import GpuProcess, parse_process_table
+from .games import Foreground, GpuProcess, parse_pmon, parse_process_table, windows_foreground
 
 HOLDERS = ("gemma", "comfyui", "blender", "audio", "checks")
 
@@ -51,8 +51,21 @@ class GpuMonitor:
     """Reads the card through nvidia-smi (comes with the NVIDIA driver). The runner
     is swappable so tests use a stand-in."""
 
-    def __init__(self, runner=_run_smi):
+    def __init__(self, runner=_run_smi, foreground=None):
         self.runner = runner
+        self.last: GpuReading | None = None   # the latest reading (the card's overall use)
+        # the program in front (Windows); stand-ins answer for it in tests
+        self._foreground = foreground or getattr(runner, "foreground_window", None) or windows_foreground
+
+    def foreground(self) -> Foreground | None:
+        return self._foreground()
+
+    def usage(self) -> dict[int, int]:
+        """How hard each program draws on the card right now (sm %), from nvidia-smi pmon."""
+        try:
+            return parse_pmon(self.runner(["pmon", "-c", "1", "-s", "u"]))
+        except (OSError, subprocess.SubprocessError):
+            return {}
 
     def read(self) -> GpuReading:
         try:
@@ -70,8 +83,9 @@ class GpuMonitor:
                 return float(s)
             except ValueError:
                 return None
-        return GpuReading(name=parts[0], temp_c=num(parts[1]), total_mb=int(num(parts[2]) or 0),
-                          used_mb=int(num(parts[3]) or 0), util_pct=int(num(parts[4]) or 0))
+        self.last = GpuReading(name=parts[0], temp_c=num(parts[1]), total_mb=int(num(parts[2]) or 0),
+                               used_mb=int(num(parts[3]) or 0), util_pct=int(num(parts[4]) or 0))
+        return self.last
 
     def processes(self) -> list[GpuProcess]:
         try:

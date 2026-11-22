@@ -75,8 +75,7 @@ def run(out_dir: Path | None = None, say=print, ask=input, app: VyruApp | None =
         lines.append(f"{'PASS' if ok else 'FAIL'}  {name}" + (f" — {detail}" if detail else ""))
         say(lines[-1])
 
-    app.runner.tick(force=True)
-    if "game" in app.runner.pause_reasons:
+    if gaming(app):
         say("A game is running. Close it first; the real check needs the card to itself.")
         return 2
     reading = app.monitor.read()
@@ -265,7 +264,7 @@ def heat(n: int = 20, app: VyruApp | None = None, say=print) -> int:
     """n made-up portrait pictures in a row, temperature every two seconds, to set the pause points."""
     app = app or VyruApp()
     app.runner.tick(force=True)
-    if "game" in app.runner.pause_reasons:
+    if gaming(app):
         say("A game is running; the heat check waits for another time.")
         return 2
     out = app.paths.logs / time.strftime("heatcheck-%Y%m%d-%H%M")
@@ -334,7 +333,7 @@ def quality(app: VyruApp | None = None, say=print, parts=QUALITY_PARTS) -> int:
     from .checks import Request
     app = app or VyruApp()
     app.runner.tick(force=True)
-    if "game" in app.runner.pause_reasons:
+    if gaming(app):
         say("A game is running; the quality check waits for another time.")
         return 2
     out = app.paths.logs / time.strftime("qualitycheck-%Y%m%d-%H%M")
@@ -559,7 +558,7 @@ def writing(app: VyruApp | None = None, say=print, parts=("write", "webtoon", "i
     from .story.store import StoryStore
     app = app or VyruApp()
     app.runner.tick(force=True)
-    if "game" in app.runner.pause_reasons:
+    if gaming(app):
         say("A game is running; the writing check waits for another time.")
         return 2
     out = app.paths.logs / time.strftime("writingcheck-%Y%m%d-%H%M")
@@ -810,26 +809,34 @@ def serve_for(minutes: float = 20, app: VyruApp | None = None, say=print, sandbo
     return 0
 
 
+def gaming(app) -> bool:
+    """Is a game being played? (looked at as often as it takes to spot one: twice in a row)"""
+    from .engine.games import SEEN_TIMES
+    for _ in range(SEEN_TIMES):
+        app.runner.tick(force=True)
+    return "game" in app.runner.pause_reasons
+
+
 def games_now(monitor=None, settings=None, say=print) -> int:
-    """Which programs on the card Vyru counts as games right now, and why (to see what keeps it paused)."""
+    """Which programs on the card Vyru counts as games right now and why, and what it sees of the program in
+    front (full screen? how hard it draws), to see what keeps it paused or why a game wasn't spotted."""
     from .config import Settings
-    from .engine.games import GAME_FOLDERS, LAUNCHER_FOLDERS, LAUNCHERS, NEVER_GAMES, GameWatch
+    from .engine.games import GameWatch
     from .engine.gpu import GpuMonitor
     from .paths import Paths
     settings = settings or Settings(Paths().settings_file)
-    watch = GameWatch(settings.get("game_list"))
-    procs = (monitor or GpuMonitor()).processes()
-    lines = [f"Programs using the card now: {len(procs)}"]
+    monitor = monitor or GpuMonitor()
+    watch = GameWatch(settings.get("game_list"), not_games=settings.get("not_games"), seen=settings.get("seen_games"))
+    procs = monitor.processes()
+    front = monitor.foreground()
+    usage = monitor.usage()
+    lines = [f"Programs using the card now: {len(procs)}",
+             f"In front: pid {front.pid if front else '-'}, full screen: {front.full_screen if front else '-'}",
+             f"Drawing (sm %) read for {len(usage)} programs"]
     for p in procs:
-        path = p.path.lower().replace("/", "\\")
-        rule = next((f for f in GAME_FOLDERS if f in path), None)
-        launcher = p.name in LAUNCHERS or any(f in path for f in LAUNCHER_FOLDERS)
-        why = ("never counted" if p.name in NEVER_GAMES else "on your game list" if p.name in watch.extra
-               else "a game launcher, not a game" if launcher
-               else f"in a game folder ({rule})" if rule else "")
-        tail = "\\".join(p.path.replace("/", "\\").split("\\")[-3:])
-        lines.append(f"  {'GAME' if watch.is_game(p) else '    '}  {p.name}  ({p.kind}, {p.memory_mb or '-'} MB)"
-                     f"{'  ' + why if why else ''}{'  ...' + tail if watch.is_game(p) else ''}")
+        counts, why = watch.verdict(p)
+        lines.append(f"  {'GAME' if counts else '    '}  {p.name}  ({p.kind}, {p.memory_mb or '-'} MB, sm {usage.get(p.pid, '-')}%)"
+                     f"{'  IN FRONT' if front and front.pid == p.pid else ''}  {why}")
     say("\n".join(lines))
     return 0
 

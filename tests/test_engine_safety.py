@@ -3,6 +3,7 @@ import datetime as dt
 import unittest
 
 from app.engine.games import GameWatch, GpuProcess, parse_process_table
+from app.engine.gpu import GpuMonitor
 from app.engine.thermal import TemperatureWatch
 from app.engine.window import in_window, next_start, parse_hhmm, window_end
 from app.standins import FakeSmi
@@ -88,49 +89,69 @@ class GameWatchTests(unittest.TestCase):
         self.assertEqual([p.pid for p in procs], [4242, 77])
         self.assertEqual(procs[0].memory_mb, 3000)
 
-    def test_detects_games_in_known_folders(self):
-        """A program from Steam, Epic, Riot or Xbox game folders counts as a game"""
-        w = GameWatch()
-        for path in (r"C:\Program Files (x86)\Steam\steamapps\common\X\x.exe",
-                     r"D:\Epic Games\Fortnite\FortniteClient.exe", r"C:\Riot Games\VALORANT\live\VALORANT.exe",
-                     r"C:\XboxGames\Forza\Content\forza.exe"):
-            self.assertTrue(w.is_game(GpuProcess(1, "C+G", path)), path)
+    def watch_play(self, w, proc, full_screen=True, sm=85, times=2):
+        smi = FakeSmi()
+        smi.play(proc.pid, proc.kind, proc.path, full_screen=full_screen, sm=sm)
+        mon = GpuMonitor(smi)
+        found = []
+        for _ in range(times):
+            found = w.games([proc], mon)
+        return found
+
+    def test_a_program_played_in_front_counts_wherever_it_lives(self):
+        """No list of game folders: a program in front, full screen and drawing hard, seen twice in a row, is a
+        game (wherever it is installed), and stays one when you alt-tab out of it"""
+        remembered = []
+        w = GameWatch(remember=remembered.append)
+        p = GpuProcess(4242, "C+G", r"D:\Somewhere\Made Up Game\bin\madeup.exe")
+        self.assertEqual(self.watch_play(w, p, times=1), [])          # once could be a loading-screen blip
+        self.assertEqual(self.watch_play(w, p, times=1), [p])
+        self.assertEqual(remembered, ["madeup.exe"])
+        self.assertTrue(w.is_game(p))                                  # in the background now: still a game
+        self.assertIn("saw it being played", w.verdict(p)[1])
+
+    def test_windowed_needs_to_draw_harder(self):
+        """In a window, only drawing very hard counts (a 3D tool or a video in a window doesn't)"""
+        p = GpuProcess(5, "C+G", r"D:\x\windowed.exe")
+        self.assertEqual(self.watch_play(GameWatch(), p, full_screen=False, sm=40), [])
+        self.assertEqual(self.watch_play(GameWatch(), p, full_screen=False, sm=75), [p])
+        self.assertEqual(self.watch_play(GameWatch(), p, full_screen=True, sm=10), [])   # a full-screen film
 
     def test_never_counts_vyru_helpers(self):
-        """Ollama, ComfyUI, Blender, browsers and Vyru itself never count as games"""
-        w = GameWatch(own_pids={99})
+        """Ollama, ComfyUI, Blender, browsers and Vyru itself never count as games, even played full screen"""
         for path in (r"C:\x\ollama.exe", r"C:\x\python.exe", r"C:\Program Files\Blender\blender.exe",
                      r"C:\x\msedge.exe"):
-            self.assertFalse(w.is_game(GpuProcess(5, "C", path)), path)
-        self.assertFalse(w.is_game(GpuProcess(99, "C+G", r"C:\steamapps\common\x.exe")))
+            self.assertEqual(self.watch_play(GameWatch(), GpuProcess(5, "C+G", path)), [], path)
+        self.assertEqual(self.watch_play(GameWatch(own_pids={99}), GpuProcess(99, "C+G", r"C:\x\x.exe")), [])
 
     def test_launchers_left_open_are_not_games(self):
-        """Steam, Battle.net, Epic, Riot Client, EA app and other launchers in the tray never keep Vyru paused"""
+        """A launcher in the tray (on the card but not in front, not drawing) never keeps Vyru paused"""
+        smi = FakeSmi()
+        smi.processes = [(7, "C+G", r"C:\Program Files (x86)\Steam\steam.exe", 300),
+                         (8, "C+G", r"C:\Program Files (x86)\Battle.net\Battle.net.exe", 200)]
+        mon = GpuMonitor(smi)
+        procs = mon.processes()
         w = GameWatch()
-        for path in (r"C:\Program Files (x86)\Battle.net\Battle.net.exe",
-                     r"C:\ProgramData\Battle.net\Agent\Agent.9000\Agent.exe",
-                     r"C:\Program Files (x86)\Steam\steam.exe",
-                     r"C:\Program Files (x86)\Steam\bin\cef\cef.win7x64\steamwebhelper.exe",
-                     r"C:\Program Files (x86)\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe",
-                     r"C:\Riot Games\Riot Client\RiotClientServices.exe",
-                     r"C:\Program Files\Electronic Arts\EA Desktop\EA Desktop\EADesktop.exe",
-                     r"C:\Program Files\Rockstar Games\Launcher\Launcher.exe",
-                     r"C:\Program Files\WindowsApps\Microsoft.YourPhone_1.0\PhoneExperienceHost.exe"):
-            self.assertFalse(w.is_game(GpuProcess(7, "C+G", path)), path)
-        self.assertTrue(w.is_game(GpuProcess(8, "C+G", r"C:\Program Files (x86)\Steam\steamapps\common\Made Up\TslGame.exe")))
+        for _ in range(3):
+            self.assertEqual(w.games(procs, mon), [])
 
     def test_your_own_game_list(self):
-        """Programs on your own game list count as games"""
+        """Programs on your own game list count as games straight away"""
         w = GameWatch(extra_games=["MyGame.exe"])
         self.assertTrue(w.is_game(GpuProcess(1, "G", r"D:\Stuff\mygame.exe")))
 
     def test_marked_not_a_game_wins_and_says_why(self):
-        """A program you mark as not a game never counts, even in a game folder; each verdict says why"""
-        w = GameWatch(not_games=["Helper.exe"])
-        p = GpuProcess(1, "C+G", r"C:\Program Files (x86)\Steam\steamapps\common\X\helper.exe")
+        """A program you mark as not a game never counts, even when Vyru saw it played; each verdict says why"""
+        w = GameWatch(not_games=["Helper.exe"], seen=["helper.exe", "other.exe"])
+        p = GpuProcess(1, "C+G", r"D:\x\helper.exe")
         self.assertEqual(w.verdict(p), (False, "you marked it as not a game"))
-        self.assertEqual(w.verdict(GpuProcess(2, "C+G", r"C:\Riot Games\VALORANT\live\VALORANT.exe"))[1],
-                         "it is in a game folder")
+        self.assertEqual(self.watch_play(w, p), [])
+        self.assertTrue(w.verdict(GpuProcess(2, "C+G", r"D:\x\other.exe"))[0])
+
+    def test_reads_how_hard_each_program_draws(self):
+        smi = FakeSmi()
+        smi.play(31, "C+G", r"D:\x\madeup.exe", sm=72)
+        self.assertEqual(GpuMonitor(smi).usage(), {31: 72})
 
 
 class OvernightWindowTests(unittest.TestCase):

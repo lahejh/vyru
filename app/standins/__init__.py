@@ -69,15 +69,35 @@ class FakeSmi:
     def __init__(self, name="NVIDIA GeForce RTX 4070 Ti", temp=55, total=12282, used=900):
         self.name, self.temp, self.total, self.used = name, temp, total, used
         self.processes: list[tuple[int, str, str, int]] = []  # (pid, kind, path, MiB)
+        self.usage: dict[int, int] = {}                        # pid -> sm % (pmon)
+        self.front: tuple[int, bool] | None = None             # (pid, full screen) of the program in front
         self.calls = 0
         self.broken = False
+
+    def play(self, pid: int, kind: str, path: str, mem: int = 3000, full_screen: bool = True, sm: int = 85):
+        """A made-up game being played: on the card, in front, drawing hard."""
+        self.processes.append((pid, kind, path, mem))
+        self.front, self.usage[pid] = (pid, full_screen), sm
+
+    def quit_games(self):
+        self.processes.clear()
+        self.front, self.usage = None, {}
+
+    def foreground_window(self):
+        from app.engine.games import Foreground
+        return Foreground(*self.front) if self.front else None
 
     def __call__(self, args):
         self.calls += 1
         if self.broken:
             raise FileNotFoundError("nvidia-smi")
         if args and args[0].startswith("--query-gpu"):
-            return f"{self.name}, {self.temp}, {self.total}, {self.used}, 40\n"
+            return f"{self.name}, {self.temp}, {self.total}, {self.used}, {max([40] + list(self.usage.values()))}\n"
+        if args and args[0] == "pmon":
+            rows = "\n".join(f"    0      {pid:>6}   {kind:>4}    {self.usage.get(pid, 0):>3}     5      -      -      -      -    "
+                             f"{path.split(chr(92))[-1][:20]}" for pid, kind, path, _ in self.processes)
+            return ("# gpu         pid   type     sm    mem    enc    dec    jpg    ofa    command\n"
+                    "# Idx           #    C/G      %      %      %      %      %      %    name\n" + rows + "\n")
         rows = "\n".join(
             f"|    0   N/A  N/A    {pid:>6}    {kind:<4}  {path:<44}  {mem}MiB |"
             for pid, kind, path, mem in self.processes)

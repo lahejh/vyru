@@ -107,14 +107,17 @@ class QueueTests(AppTestCase):
 
 
 class PauseTests(AppTestCase):
-    def run_with(self, change, undo, ticks=200):
+    def run_with(self, change, undo, ticks=600):
         jid = self.app.jobs.create("made-up job", steps("test.gpu", ticks=ticks, tick_s=0.01), "standard")
         t = threading.Thread(target=self.app.runner.run_next)
         t.start()
         time.sleep(0.08)
         change()
         self.app.runner._last_tick = 0
+        deadline = time.time() + 5   # a busy PC reads the card more slowly (the self-check once ran beside Vyru)
         time.sleep(1.3)
+        while time.time() < deadline and not (self.app.runner.pause_reasons and self.app.gpu.holder is None):
+            time.sleep(0.05)
         paused_state = (sorted(self.app.runner.pause_reasons), self.app.gpu.holder)
         undo()
         self.app.runner._last_tick = 0
@@ -123,9 +126,8 @@ class PauseTests(AppTestCase):
 
     def test_game_pauses_job_and_frees_card(self):
         """When a game starts, the job stops at a safe point, the card is freed, and it resumes after"""
-        game = (5150, "C+G", r"C:\Program Files (x86)\Steam\steamapps\common\Made Up\madeup.exe", 4000)
-        jid, (reasons, holder) = self.run_with(lambda: self.smi.processes.append(game),
-                                               lambda: self.smi.processes.clear())
+        game = (5150, "C+G", r"D:\Made Up\madeup.exe", 4000)
+        jid, (reasons, holder) = self.run_with(lambda: self.smi.play(*game), self.smi.quit_games)
         self.assertIn("game", reasons)
         self.assertIsNone(holder)
         self.assertEqual(self.app.jobs.get(jid)["state"], "done")
@@ -136,20 +138,20 @@ class PauseTests(AppTestCase):
         self.comfy.run_seconds = 3.0
         jid = self.app.jobs.create("made-up picture", [{"name": "draw", "block": "comfy.workflow", "params": {
             "workflow": "test_txt2img", "prompt": "fox", "poll": 0.05}}], "standard")
-        game = (5150, "C+G", r"C:\XboxGames\MadeUp\Content\madeup.exe", 4000)
+        game = (5150, "C+G", r"D:\MadeUp\Content\madeup.exe", 4000)
         t = threading.Thread(target=self.app.runner.run_next)
         t.start()
         started = time.time() + 10   # the game starts once ComfyUI is really drawing (a busy PC needs longer)
         while time.time() < started and not self.comfy.prompts:
             time.sleep(0.02)
-        self.smi.processes.append(game)
+        self.smi.play(*game)
         self.app.runner._last_tick = 0
         deadline = time.time() + 8  # slower PCs need longer before the next safe point
         while time.time() < deadline and not (self.comfy.interrupts and self.app.gpu.holder is None):
             time.sleep(0.05)
         self.assertGreaterEqual(self.comfy.interrupts, 1)
         self.assertIsNone(self.app.gpu.holder)
-        self.smi.processes.clear()
+        self.smi.quit_games()
         self.app.runner._last_tick = 0
         t.join(15)
         job = self.app.jobs.get(jid)
@@ -160,19 +162,22 @@ class PauseTests(AppTestCase):
     def test_game_pause_can_be_switched_off(self):
         """With Pause for games off, a running game doesn't pause Vyru (Pause everything still works)"""
         self.app.settings.set("game_pause", "off")
-        self.smi.processes.append((1, "C+G", r"C:\Riot Games\VALORANT\live\VALORANT.exe", 100))
+        self.smi.play(1, "C+G", r"D:\Made Up\madeup.exe", 100)
+        self.app.runner.tick(force=True)
         self.app.runner.tick(force=True)
         self.assertNotIn("game", self.app.runner.pause_reasons)
         self.app.settings.set("game_pause", "auto")
+        self.app.runner.tick(force=True)
         self.app.runner.tick(force=True)
         self.assertIn("game", self.app.runner.pause_reasons)
 
     def test_game_closed_waits_for_resume_when_set_to_ask(self):
         """With 'ask first', Vyru waits for Resume after the game closes"""
         self.app.settings.set("game_resume", "ask")
-        self.smi.processes.append((1, "C+G", r"C:\Riot Games\x\x.exe", 100))
+        self.smi.play(1, "C+G", r"D:\x\x.exe", 100)
         self.app.runner.tick(force=True)
-        self.smi.processes.clear()
+        self.app.runner.tick(force=True)
+        self.smi.quit_games()
         self.app.runner.tick(force=True)
         self.assertIn("game_closed", self.app.runner.pause_reasons)
         self.app.runner.resume_all()

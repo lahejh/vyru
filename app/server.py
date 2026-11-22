@@ -802,6 +802,7 @@ def _games(app) -> dict:
         rows.append({"name": p.name, "path": p.path, "memory_mb": p.memory_mb, "counts": counts, "why": why})
     return {"pause": app.settings.get("game_pause"), "resume": app.settings.get("game_resume"), "programs": rows,
             "my_games": app.settings.get("game_list"), "not_games": app.settings.get("not_games"),
+            "seen_games": app.settings.get("seen_games"), "in_front": app.games.last_look,
             "paused_for_game": "game" in app.runner.pause_reasons}
 
 
@@ -821,12 +822,14 @@ def _games_post(app, body) -> dict:
             name += ".exe"
         mine = [g for g in app.settings.get("game_list") if g.lower() != name]
         nots = [g for g in app.settings.get("not_games") if g.lower() != name]
+        seen = [g for g in app.settings.get("seen_games") if g.lower() != name]   # your choice replaces Vyru's
         if body.get("counts") is True:
             mine.append(name)
         elif body.get("counts") is False:
             nots.append(name)
         app.settings.set("game_list", mine)
         app.settings.set("not_games", nots)
+        app.settings.set("seen_games", seen)
     app.apply_settings()
     app.runner.tick(force=True)
     return _games(app)

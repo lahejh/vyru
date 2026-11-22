@@ -26,7 +26,7 @@ class RealCheckRehearsal(AppTestCase):
 
     def test_refuses_while_gaming(self):
         """The real check won't start while a game is running"""
-        self.smi.processes.append((7, "C+G", r"C:\XboxGames\MadeUp\madeup.exe", 3000))
+        self.smi.play(7, "C+G", r"D:\MadeUp\madeup.exe", 3000)
         self.assertEqual(realcheck.run(self.root / "x", say=lambda *_: None, ask=lambda _: "", app=self.app), 2)
 
 
@@ -145,25 +145,28 @@ class SandboxTests(unittest.TestCase):
 
 class GamesNowTests(unittest.TestCase):
     def test_lists_what_counts_as_a_game_and_why(self):
-        """The games look-up names each program on the card and why it counts (or doesn't)"""
+        """The games look-up names each program on the card, why it counts (or doesn't), and what it sees of the
+        program in front"""
         from app.config import Settings
-        from app.engine.games import GpuProcess
-
-        class Monitor:
-            def processes(self):
-                return [GpuProcess(1, "C+G", r"C:\Program Files (x86)\Steam\steamapps\common\Made Up\madeup.exe", 900),
-                        GpuProcess(2, "C+G", r"C:\Windows\explorer.exe", 50),
-                        GpuProcess(3, "C+G", r"D:\Games\mine.exe", 400)]
+        from app.engine.gpu import GpuMonitor
+        from app.standins import FakeSmi
+        smi = FakeSmi()
+        smi.processes = [(1, "C+G", r"D:\Made Up\madeup.exe", 900), (2, "C+G", r"C:\Windows\explorer.exe", 50),
+                         (3, "C+G", r"D:\Games\mine.exe", 400)]
+        smi.front, smi.usage = (1, True), {1: 88}
         s = Settings(None)
         s.set("game_list", ["mine.exe"])
+        s.set("seen_games", ["madeup.exe"])
         out = []
-        realcheck.games_now(Monitor(), s, out.append)
+        realcheck.games_now(GpuMonitor(smi), s, out.append)
         text = out[0]
+        self.assertIn("In front: pid 1, full screen: True", text)
         self.assertIn("GAME  madeup.exe", text)
-        self.assertIn("in a game folder (\\steamapps\\common)", text)
-        self.assertIn("never counted", text)
+        self.assertIn("sm 88%", text)
+        self.assertIn("saw it being played", text)
+        self.assertIn("normal Windows program", text)
         self.assertIn("GAME  mine.exe", text)
-        self.assertIn("on your game list", text)
+        self.assertIn("you marked it as a game", text)
 
 
 class PartsRehearsal(AppTestCase):

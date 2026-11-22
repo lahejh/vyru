@@ -88,9 +88,12 @@ class ServerTests(AppTestCase):
 
     def test_games_list_and_your_choices(self):
         """System lists what is on the card and why; marking a program changes the verdict and the pause"""
-        self.smi.processes.append((4, "C+G", r"C:\Program Files (x86)\Steam\steamapps\common\Made Up\madeup.exe", 900))
+        self.smi.play(4, "C+G", r"D:\Made Up\madeup.exe", 900)
         self.smi.processes.append((5, "C+G", r"D:\Tools\renderer.exe", 400))
+        self.app.runner.tick(force=True)
+        self.app.runner.tick(force=True)   # seen being played twice in a row
         got = json.loads(self.req("GET", "/api/games")[2])
+        self.assertEqual(got["seen_games"], ["madeup.exe"])
         rows = {r["name"]: r for r in got["programs"]}
         self.assertTrue(rows["madeup.exe"]["counts"])
         self.assertFalse(rows["renderer.exe"]["counts"])

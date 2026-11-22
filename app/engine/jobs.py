@@ -186,7 +186,8 @@ class Runner:
         elif state == "resume":
             self.pause_reasons.discard("heat")
             self.log.write("resumed_heat", temp=reading.temp_c)
-        games = self.gamewatch.games(self.monitor.processes()) if self.settings.get("game_pause") != "off" else []
+        games = (self.gamewatch.games(self.monitor.processes(), self.monitor)
+                 if self.settings.get("game_pause") != "off" else [])
         if games and "game" not in self.pause_reasons:
             self.pause_reasons.add("game")
             self.log.write("paused_game", count=len(games))

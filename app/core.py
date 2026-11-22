@@ -42,7 +42,8 @@ class VyruApp:
         self.gpu = GpuScheduler(self.monitor, self.ollama, self.comfy, self.log, self.events, confirm_timeout)
         s = self.settings
         self.thermal = TemperatureWatch(s.get("temp_pause_c"), s.get("temp_resume_c"), s.get("temp_sustain_s"))
-        self.games = GameWatch(s.get("game_list"), own_pids={os.getpid()}, not_games=s.get("not_games"))
+        self.games = GameWatch(s.get("game_list"), own_pids={os.getpid()}, not_games=s.get("not_games"),
+                               seen=s.get("seen_games"), remember=self._remember_game)
         self.jobs = JobStore(self.db)
         self.blocks = REGISTRY
         self.templates = load_templates(self.paths.templates, self.blocks)
@@ -155,11 +156,18 @@ class VyruApp:
             raise KeyError(pid)
         return StoryStore(folder / "story")
 
+    def _remember_game(self, name: str) -> None:
+        """A program Vyru saw being played counts as a game from then on (you can mark it otherwise)."""
+        seen = [g for g in self.settings.get("seen_games") if g.lower() != name]
+        self.settings.set("seen_games", seen + [name])
+        self.log.write("game_spotted", name=name)
+
     def apply_settings(self) -> None:
         s = self.settings
         self.thermal.configure(s.get("temp_pause_c"), s.get("temp_resume_c"), s.get("temp_sustain_s"))
         self.games.extra = {g.lower() for g in s.get("game_list")}
         self.games.not_games = {g.lower() for g in s.get("not_games")}
+        self.games.seen = {g.lower() for g in s.get("seen_games")}
         self.runner.watchdog.stall_seconds = s.get("stall_seconds")
         from .modelcheck import ModelIndex
         self.model_index = ModelIndex(s.get("comfy_models_dir") or None)
