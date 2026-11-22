@@ -314,6 +314,73 @@ class SpecialPanelTests(StoryTestCase):
         self.assertTrue(any(n["class_type"] == "ImageScaleBy" for n in g.values()))
 
 
+class TrueScaleTests(unittest.TestCase):
+    HALL = {"width_m": 20, "depth_m": 30, "height_m": 9, "things": [{"name": "throne", "x": 9, "z": 26, "w": 2, "d": 1.5, "h": 2.5}]}
+    ROOM = {"width_m": 3.5, "depth_m": 4, "height_m": 2.6, "things": [{"name": "bed", "x": 0.2, "z": 2.5, "w": 1.6, "d": 1.4, "h": 0.5}]}
+    CAST = [{"name": "Mira", "appearance": "a 24-year-old woman"}, {"name": "Oro", "appearance": "a tall 30-year-old man"}]
+
+    def test_heights_come_from_the_card(self):
+        """180 cm, 1.65 m, 'tall' and a child's age give their heights"""
+        from app.story.scale import height_of
+        self.assertAlmostEqual(height_of({"appearance": "a made-up man, 180 cm"}), 1.8)
+        self.assertAlmostEqual(height_of({"appearance": "a woman, 1.65 m tall"}), 1.65)
+        self.assertGreater(height_of({"appearance": "a tall man"}), height_of({"appearance": "a man"}))
+        self.assertLess(height_of({"appearance": "an 8-year-old boy"}), 1.4)
+
+    def test_a_big_hall_keeps_half_the_panel_above_the_heads(self):
+        """Big place: the camera is found so the heads sit in the lower half, the throne in frame, nobody hidden"""
+        from app.story import scale
+        got = scale.frame(self.HALL, scale.people_for({"action": "Mira walks to Oro."}, self.CAST, self.HALL))
+        self.assertEqual(got["problems"], [])
+        self.assertTrue(all(b[1] >= 832 * 0.5 for b in got["boxes"].values()))
+        self.assertIn("throne", got["things"])
+
+    def test_a_small_room_is_framed_chest_up_with_both_people_in(self):
+        """Small room: everyone fits across, the frame cuts at the chest"""
+        from app.story import scale
+        got = scale.frame(self.ROOM, scale.people_for({"action": "Mira talks to Oro."}, self.CAST, self.ROOM))
+        self.assertEqual(got["problems"], [])
+        for b in got["boxes"].values():
+            self.assertGreaterEqual(b[0], -0.02 * 1216)
+            self.assertLessEqual(b[2], 1.02 * 1216)
+            self.assertGreater(b[3], 832)
+
+    def test_a_person_drawn_elsewhere_is_a_miss(self):
+        """Overlay check: a layout box with no drawn person near it is a miss"""
+        from app.story.scale import misses
+        boxes = {"Mira": (100, 300, 200, 700), "Oro": (800, 300, 900, 700)}
+        self.assertEqual(misses([(110, 310, 205, 690)], boxes), ["Oro"])
+
+
+class TrueScalePanelTests(StoryTestCase):
+    def test_a_wide_shot_in_a_place_with_sizes_starts_from_the_true_scale_sketch(self):
+        """Confirmed place sizes: Anima starts from the sketch at 0.8, Nova keeps the pose map (0.7, ending 0.6)"""
+        install(self.app, "moss", "anima", "nova")
+        self.write_one()
+        self.store.update_story({"lengths": {"panels": "3-4"}})
+        route(self.app, "POST", f"/api/projects/{self.pid}/places", {}, {
+            "name": "harbour", "width_m": 40, "depth_m": 60, "height_m": 12,
+            "things": [{"name": "crane", "x": 30, "z": 40, "w": 4, "d": 4, "h": 12}]})
+        self.run_job(route(self.app, "POST", f"/api/projects/{self.pid}/chapters/1/webtoon", {}, {"style": "manhwa"})["job"])
+
+        def fn(sb):
+            sb["panels"][0].update({"shot": "wide", "setting": "the made-up harbour at dusk", "characters": ["Mira"]})
+            return sb
+        self.store.update_storyboard(1, fn)
+        before = len(self.comfy.prompts)
+        self.run_job(self.app.jobs.create("Redo", [{"name": "Draw", "block": "comic.draw_panels",
+                                                    "params": {"project": self.pid, "chapter": 1, "only": [0]}}],
+                                          "heavy", project_id=self.pid))
+        graphs = list(self.comfy.prompts.values())[before:]
+        anima = graphs[0]
+        self.assertTrue(any(n["_meta"]["title"] == "Sketch" for n in anima.values()))
+        self.assertEqual(next(n for n in anima.values() if n["class_type"] == "KSampler")["inputs"]["denoise"], 0.8)
+        cn = next(n for n in graphs[1].values() if n["class_type"] == "ControlNetApplyAdvanced")["inputs"]
+        self.assertEqual((cn["strength"], cn["end_percent"]), (0.7, 0.6))
+        v = self.store.storyboard(1)["panels"][0]["versions"][-1]
+        self.assertTrue(self.app.library.get(v["item"])["recipe"].get("true_scale"))
+
+
 class LookTestTests(StoryTestCase):
     def test_series_look_test_draws_six_moments_twice_per_model_and_locks_the_pick(self):
         """Each model draws the six moments with seeds 41 and 42 and gets a sheet; locking makes the series' panels

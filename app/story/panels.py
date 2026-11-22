@@ -23,12 +23,14 @@ def place_words(position, facing):
 def age_of(text):
     """Age from a character card ("24-year-old", "about 19", "in his 30s", "aged 40"), or None."""
     t = (text or "").lower()
-    for pat in (r"(\d{1,2})[\s-]*(?:year|yr)s?[\s-]*old", r"\baged?\s+(\d{1,2})\b", r"\babout\s+(\d{1,2})\b",
-                r"\bin (?:his|her|their) (\d)0s\b", r"\bearly (\d)0s\b", r"\bmid[\s-]?(\d)0s\b", r"\blate (\d)0s\b"):
+    for pat in (r"(\d{1,2})[\s-]*(?:year|yr)s?[\s-]*old", r"\baged?\s+(\d{1,2})\b", r"\babout\s+(\d{1,2})\b"):
         m = re.search(pat, t)
         if m:
-            v = int(m.group(1))
-            return v * 10 if v < 10 else v
+            return int(m.group(1))   # (an 8-year-old is 8: only the decade words below are tens)
+    for pat in (r"\bin (?:his|her|their) (\d)0s\b", r"\bearly (\d)0s\b", r"\bmid[\s-]?(\d)0s\b", r"\blate (\d)0s\b"):
+        m = re.search(pat, t)
+        if m:
+            return int(m.group(1)) * 10
     return None
 
 

@@ -1026,6 +1026,38 @@ def _project_post(app, pid, rest, body):
         return _project_job(app, pid, "Look test", [{"name": "Draw the six moments", "block": "comic.look_test",
                                                      "params": {"style": body.get("style") or "",
                                                                 "models": body.get("models") or []}}], "heavy", body)
+    if rest == ["places"]:   # a place's real size (you confirm it; Gemma's guess stays a guess until then)
+        name = str(body.get("name") or "").strip()[:80]
+        if not name:
+            raise ApiError(400, "Give the place a name.")
+        try:
+            place = {"width_m": float(body["width_m"]), "depth_m": float(body["depth_m"]), "height_m": float(body["height_m"])}
+        except (KeyError, TypeError, ValueError):
+            raise ApiError(400, "Width, depth and height in metres are needed.")
+        if not all(0.5 <= v <= 500 for v in place.values()):
+            raise ApiError(400, "Sizes must be between 0.5 and 500 metres.")
+        things = []
+        for t in body.get("things") or []:
+            try:
+                things.append({"name": str(t.get("name", "thing"))[:40], **{k: float(t.get(k, d)) for k, d in
+                               (("x", 0), ("y", 0), ("z", 0), ("w", 1), ("d", 1), ("h", 1))}, "color": str(t.get("color", ""))[:9]})
+            except (TypeError, ValueError, AttributeError):
+                continue
+        place.update({"things": things, "floor": str(body.get("floor", ""))[:9], "walls": str(body.get("walls", ""))[:9],
+                      "confirmed": body.get("confirmed", True) is not False})
+        places = dict(store.story().get("places") or {})
+        places[name] = place
+        store.update_story({"places": places})
+        return {"place": place}
+    if rest == ["places", "suggest"]:
+        from .guide.gemma import parse_json
+        from .story.scale import SIZES_SYSTEM
+        raw = app.ollama.generate(app.guide_model(), json.dumps({"place": str(body.get("name", ""))[:80],
+                                                                  "words": str(body.get("description", ""))[:1500]}),
+                                  system=SIZES_SYSTEM, json_format=True)
+        guess = parse_json(raw) or {}
+        return {"guess": {k: guess.get(k) for k in ("width_m", "depth_m", "height_m", "things", "question")},
+                "confirmed": False}
     if rest == ["look"]:
         from .looktest import lock_series_look
         from .modelcards import chain, card

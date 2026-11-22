@@ -29,7 +29,7 @@ DEFAULT_STORY = {
     "premise": "", "language": "English", "writing_rules": "", "target_chapters": 0, "style": "", "negative": "",
     "guide": {"world": "", "power_system": "", "tone": "", "rules": ""},
     "lengths": {"chapter_words": [2500, 3500], "panels": [40, 60]},
-    "look": {}, "look_test": {}, "panel_model": "",   # the series' locked look (model, style panels) and its test
+    "look": {}, "look_test": {}, "panel_model": "", "places": {},   # the series' locked look (model, style panels) and its test
 }
 
 

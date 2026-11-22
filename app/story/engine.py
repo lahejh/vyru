@@ -102,6 +102,7 @@ def draw_chain(ctx, store, folder: Path, n: int, todo: list[int], style: str, ch
     from ..graphs import ANIMA_NEGATIVE, anima_layout, nova_repaint
     from .blocks import SHAPE_OF, _panel_subject
     from .panels import cast_for, panel_prompt
+    from . import scale
     from .tags import anima_sentences, panel_tags, style_weight
     sb = store.storyboard(n)
     story = store.story()
@@ -116,8 +117,14 @@ def draw_chain(ctx, store, folder: Path, n: int, todo: list[int], style: str, ch
         sentences = anima_sentences(panel_prompt(prompts.style_words(style), panel, cast, change), cards, panel)
         pos, neg = panel_tags(panel, cards, style_tags)
         w, h = SHAPES[SHAPE_OF.get(panel.get("shape"), "square")]
+        kind = special_kind(panel, cards)
+        scaled = None
+        if not kind and scale.wants_scale(panel):   # true-scale layout when the place's sizes are confirmed
+            place = scale.place_for(story, panel)
+            if place:
+                scaled = scale.frame(place, scale.people_for(panel, cards, place), panel.get("shot", "wide"), (w, h))
         plans[i] = {"sentences": sentences, "tags": pos, "negative": neg, "size": (w, h), "cards": cards,
-                    "kind": special_kind(panel, cards), "panel": panel,
+                    "kind": kind, "panel": panel, "scale": scaled,
                     "style": style_weight(cards, float(look.get("style", 1.0))), "hires": hires_for(panel),
                     "request": Request(subject=_panel_subject(panel, [c[0] for c in cast]), style=style,
                                        people=len(cast) or None, kind="panel",
@@ -126,24 +133,63 @@ def draw_chain(ctx, store, folder: Path, n: int, todo: list[int], style: str, ch
     made = {i: [] for i in todo}
     planned = {i: seeds_for(sb["panels"][i]) for i in todo}
 
+    work = folder / "panels" / f"chapter-{n:04d}" / "work"
+
     def layout(i, seed, fixes=()):
         p = plans[i]
-        got, recipe = run_comfy(ctx, anima_layout(), prompt=" ".join([p["sentences"], *fixes]), negative=ANIMA_NEGATIVE,
-                                seed=seed, width=p["size"][0], height=p["size"][1])
+        if p["scale"]:   # the true-scale sketch, then Anima over it at 0.8
+            work.mkdir(parents=True, exist_ok=True)
+            sketch, pose = work / f"p{i + 1:03d}-sketch.png", work / f"p{i + 1:03d}-pose.png"
+            p["scale"]["sketch"].save(sketch)
+            p["scale"]["pose"].save(pose)
+            p["pose_file"] = str(pose)
+            got, recipe = run_comfy(ctx, anima_layout(from_sketch=True, denoise=0.8), prompt=" ".join([p["sentences"], *fixes]),
+                                    negative=ANIMA_NEGATIVE, seed=seed, images=[str(sketch)])
+        else:
+            got, recipe = run_comfy(ctx, anima_layout(), prompt=" ".join([p["sentences"], *fixes]), negative=ANIMA_NEGATIVE,
+                                    seed=seed, width=p["size"][0], height=p["size"][1])
         return _keep(ctx, got, _version_file(folder, n, i, seed, "layout"))
 
     def repaint(i, seed, layout_file, extra_negative=()):
         p = plans[i]
         if p["kind"]:
             return special(i, seed, extra_negative)
-        g = nova_repaint(style_refs=len(refs), style=p["style"], hires=p["hires"])
+        if p["scale"]:   # the pose map holds everyone where the layout put them (OpenPose 0.7, ending at 0.6)
+            small = p["scale"]["small_figures"]
+            g = nova_repaint(style_refs=len(refs), style=p["style"], pose=True, pose_strength=0.7, pose_end=0.6,
+                             denoise=0.55 if small else 0.6, hires=1.5 if small else p["hires"])
+            images = [str(layout_file), p["pose_file"]] + refs
+        else:
+            g = nova_repaint(style_refs=len(refs), style=p["style"], hires=p["hires"])
+            images = [str(layout_file)] + refs
         got, recipe = run_comfy(ctx, g, prompt=p["tags"], negative=", ".join([p["negative"], *extra_negative]),
-                                seed=seed, images=[str(layout_file)] + refs)
+                                seed=seed, images=images)
+        if p["scale"]:
+            recipe["true_scale"] = {"camera": p["scale"]["camera"], "problems": p["scale"]["problems"]}
         return _keep(ctx, got, _version_file(folder, n, i, seed)), recipe
+
+    def scale_check(i, file, report):
+        """The people found in the drawing against the layout's boxes; a miss fails the panel (drawn again)."""
+        p = plans[i]
+        if not p["scale"] or not p["scale"]["boxes"]:
+            return report
+        from ..checks import measures as m
+        scale.overlay(file, p["scale"]["boxes"], work / f"{Path(file).stem}-overlay.jpg")
+        try:
+            img = m.load_rgb(file)
+            sx = img.size[0] / p["size"][0]
+            found = [tuple(v / sx for v in f["box"]) for f in m.people_drawn(img, ctx.app.check_models, 0.3)]
+        except Exception:   # without the detector the layout check is skipped, never guessed
+            return report
+        missed = scale.misses(found, p["scale"]["boxes"])
+        if missed:
+            report = dict(report, ok=False, failed=list(report.get("failed", [])) + ["true_scale"],
+                          results=list(report.get("results", [])) + [{"check": "true_scale", "ok": False, "score": len(missed),
+                                                                      "why": "Not where the layout put them: " + ", ".join(missed)}])
+        return report
 
     def special(i, seed, extra_negative=()):
         p = plans[i]
-        work = folder / "panels" / f"chapter-{n:04d}" / "work"
         got, recipe = draw_special(ctx, p["kind"], p["panel"], p["cards"], p["size"], seed, refs, work,
                                    style=p["style"], extra_negative=list(extra_negative), style_tags=style_tags)
         return _keep(ctx, got, _version_file(folder, n, i, seed)), recipe
@@ -162,7 +208,7 @@ def draw_chain(ctx, store, folder: Path, n: int, todo: list[int], style: str, ch
             for seed in planned[i]:
                 ctx.safe_point()
                 file, recipe = repaint(i, seed, layouts[(i, seed)])
-                report = ctx.app.check(str(file), plans[i]["request"])
+                report = scale_check(i, file, ctx.app.check(str(file), plans[i]["request"]))
                 made[i].append(_add_version(ctx, store, folder, n, i, file, seed, recipe, report, change,
                                             layouts[(i, seed)], plans[i], auto))
         # stage 3: panels with no good version are drawn again (seeds 43 and up), layout then repaint
@@ -177,7 +223,7 @@ def draw_chain(ctx, store, folder: Path, n: int, todo: list[int], style: str, ch
                 fixes = fixes_for(last["report"], plans[i]["request"], None)
                 lay = layout(i, seed, fixes["prompt"]) if not plans[i]["kind"] else None
                 file, recipe = repaint(i, seed, lay, fixes["negative"])
-                report = ctx.app.check(str(file), plans[i]["request"])
+                report = scale_check(i, file, ctx.app.check(str(file), plans[i]["request"]))
                 made[i].append(_add_version(ctx, store, folder, n, i, file, seed, recipe, report, change, lay, plans[i],
                                             auto))
                 seed += 1
