@@ -108,10 +108,25 @@ def stray_letters(found: list[dict], size: tuple[int, int], mark: dict, allowed=
     return out
 
 
+def on_asked_things(stray: list[dict], img, req, store, mark) -> list[dict]:
+    """Letters on a thing your words asked for (a sign, a book, a poster, a shop front: whatever the words
+    name, no list) are part of that thing, not stray: the things are found by their words (Grounding DINO)."""
+    things = req.things or things_in(req.subject)
+    if not stray or not things or not store.has("things"):
+        return stray
+    try:
+        found = m.find_things(img, things, store, box_threshold=mark.get("thing_score", 0.3))
+    except (ModelMissing, ImportError, OSError):
+        return stray
+    boxes = [f["box"] for f in found]
+    return [s for s in stray if not _inside(s["box"], boxes)]
+
+
 def check_stray_text(img, req, store, mark) -> dict:
     if not store.has_ocr():
         return _skip("stray_text", "The text reader (RapidOCR) isn't installed yet.")
     stray = stray_letters(m.read_text(img, store), img.size, mark, req.allowed_text, req.text_areas)
+    stray = on_asked_things(stray, img, req, store, mark)
     ok = not stray
     n = len(stray)
     return _result("stray_text", ok, "" if ok else f"Letters found where none should be ({n} place{'s' * (n != 1)})",
@@ -120,6 +135,32 @@ def check_stray_text(img, req, store, mark) -> dict:
 
 def _tall_enough(boxes, height, min_height):
     return [b for b in boxes if (b["box"][3] - b["box"][1]) / height >= min_height]
+
+
+def singular(word: str) -> str:
+    """'dragons' -> 'dragon', 'boxes' -> 'box', 'puppies' -> 'puppy' (English plural endings, not a list of things)."""
+    w = word.strip().lower()
+    if re.search(r"[^aeiou]ies$", w):
+        return w[:-3] + "y"
+    if re.search(r"(s|x|z|ch|sh)es$", w):
+        return w[:-2]
+    if w.endswith("s") and not w.endswith("ss"):
+        return w[:-1]
+    return w
+
+
+def is_busy(words: str, store, mark) -> bool:
+    """Do the words ask for a place with other people around (a platform at rush hour, a market, a cafeteria)?
+    Measured from what the words mean, not from a list of words."""
+    if not (words or "").strip() or not store.has("prompt_text"):
+        return False
+    try:
+        key = ("busy", words)
+        if key not in store.cache:
+            store.cache[key] = m.busy_score(words, store)
+        return store.cache[key] >= mark.get("min_busy", 0.04)
+    except (ModelMissing, ImportError, OSError):
+        return False
 
 
 def check_count(img, req, store, mark) -> dict:
@@ -141,8 +182,7 @@ def check_count(img, req, store, mark) -> dict:
         elif not have_objects:
             return _skip("count", "The people detector for realistic pictures isn't installed yet.")
         counted["people"] = n
-        from ..prompts import is_crowd
-        crowd = is_crowd(req.subject)   # a busy place: background people are wanted, the number is the main people
+        crowd = is_busy(req.subject, store, mark)   # a busy place: background people are wanted, the number is the main people
         if (n > req.people and not crowd) or (n < req.people and mark["fail_too_few"]):
             problems.append(f"{n} {'person' if n == 1 else 'people'} found, {req.people} asked for")
         if crowd:
@@ -150,10 +190,18 @@ def check_count(img, req, store, mark) -> dict:
     unknown = []
     for word, want in req.objects.items():
         label = m.coco_label(word)
-        if not label or not have_objects:
+        if label and have_objects:
+            n = len([d for d in detected if d["label"] == label])
+        elif store.has("things"):
+            # any other kind of thing, found by its words (Grounding DINO): dragons, lanterns, umbrellas…
+            try:
+                n = len(m.find_things(img, [singular(word)], store, box_threshold=mark.get("thing_score", 0.35)))
+            except (ModelMissing, ImportError, OSError):
+                unknown.append(word)
+                continue
+        else:
             unknown.append(word)
             continue
-        n = len([d for d in detected if d["label"] == label])
         counted[word] = n
         if n != int(want):
             problems.append(f"{n} {word} found, {want} asked for")

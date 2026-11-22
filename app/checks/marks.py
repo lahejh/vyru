@@ -12,7 +12,36 @@ import copy
 import json
 from pathlib import Path
 
-REALISTIC = {"realistic", "photo", "photoreal", "photorealistic", "real"}
+# Vyru's own five styles; any other style (your own style kits, "cinematic film still", "gouache") is placed by
+# what its words mean (SigLIP 2 text, measures.STYLE_KINDS), not by a list of words
+OWN_STYLES = {"realistic": "realistic", "manhwa": "anime", "anime": "anime", "painted": "painted", "cartoon": "cartoon"}
+_meaning = None            # set by the app: words -> "realistic" | "anime" | "painted" | "cartoon"
+_seen: dict[str, str] = {}
+
+
+def style_meaning(measure) -> None:
+    """The app hands over its way of reading a style's words (it needs the check models)."""
+    global _meaning
+    _meaning = measure
+    _seen.clear()
+
+
+def style_kind(style: str | None) -> str:
+    """realistic, anime, painted, cartoon or other (no words given, or nothing to measure them with)."""
+    s = (style or "").strip().lower()
+    if s in OWN_STYLES:
+        return OWN_STYLES[s]
+    if not s or _meaning is None:
+        return "other"
+    if s not in _seen:
+        try:
+            kind = _meaning(s)
+        except Exception:  # noqa: BLE001 - no measuring model: an unknown drawn style, as before
+            return "other"
+        if kind == "other":
+            return kind   # (not kept: the model may be installed later)
+        _seen[s] = kind
+    return _seen[s]
 
 DEFAULTS: dict[str, dict] = {
     # blur: the "blur effect" score (0 = crisp, 1 = completely soft). Made-up test pictures scored 0.25–0.42;
@@ -21,18 +50,22 @@ DEFAULTS: dict[str, dict] = {
     # stray text: a box counts as letters when it reads as a line of text (long and thin, the reader fairly
     # sure) or as a word of three or more letters the reader is sure about. Single shapes that happen to look
     # like one letter (a shield emblem, a robot's screen) never count.
+    # thing_score: how sure the thing finder must be that letters sit on a thing your words asked for
     "stray_text": {"realistic": {"line_ratio": 1.8, "line_score": 0.3, "word_letters": 3, "word_score": 0.5,
-                                 "min_side": 0.008, "max_side": 0.25},
+                                 "min_side": 0.008, "max_side": 0.25, "thing_score": 0.3},
                    "drawn": {"line_ratio": 1.8, "line_score": 0.3, "word_letters": 3, "word_score": 0.5,
-                             "min_side": 0.008, "max_side": 0.25}},
+                             "min_side": 0.008, "max_side": 0.25, "thing_score": 0.3}},
     # count: how sure the detectors must be, and the smallest person that counts (share of the picture's height).
     # Too few people only fails where the detectors are reliable (simplified cartoon figures are often missed).
+    # thing_score: how sure the thing finder (Grounding DINO) must be to count a kind of thing outside COCO's 80.
+    # min_busy: how much more the words read like a busy place than a quiet one (SigLIP 2 text, measures.BUSY):
+    # made-up busy scenes +0.035..+0.152, quiet ones up to +0.036 (one busy hospital corridor sits at +0.035)
     "count": {"realistic": {"person_score": 0.5, "drawn_score": 0.327, "object_score": 0.5, "min_height": 0.06,
-                            "fail_too_few": True},
+                            "fail_too_few": True, "min_busy": 0.04, "thing_score": 0.35},
               "drawn": {"person_score": 0.5, "drawn_score": 0.327, "object_score": 0.5, "min_height": 0.06,
-                        "fail_too_few": True},
+                        "fail_too_few": True, "min_busy": 0.04, "thing_score": 0.35},
               "cartoon": {"person_score": 0.5, "drawn_score": 0.327, "object_score": 0.5, "min_height": 0.06,
-                          "fail_too_few": False}},
+                          "fail_too_few": False, "min_busy": 0.04, "thing_score": 0.35}},
     # prompt match: SigLIP 2 similarity between the picture and your words. Made-up pictures scored 0.16–0.27
     # with their own words and at most 0.03 with someone else's.
     "prompt_match": {"realistic": {"min_similarity": 0.09}, "drawn": {"min_similarity": 0.09},
@@ -65,12 +98,8 @@ DEFAULTS: dict[str, dict] = {
 
 
 def family(style: str | None) -> str:
-    s = (style or "").strip().lower()
-    if s in REALISTIC:
-        return "realistic"
-    if s == "cartoon":
-        return "cartoon"
-    return "drawn"
+    kind = style_kind(style)
+    return kind if kind in ("realistic", "cartoon") else "drawn"
 
 
 class Marks:

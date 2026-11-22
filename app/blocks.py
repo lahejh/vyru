@@ -193,7 +193,8 @@ def _image_draw(ctx, params):
     style = params.get("style")
     people, adults = params.get("people"), bool(params.get("adults"))
     sheet = params.get("kind") == "sheet"
-    text = prompts.sheet_prompt(subject, style) if sheet else prompts.scene_prompt(subject, style, people, adults)
+    text = prompts.sheet_prompt(subject, style) if sheet else prompts.scene_prompt(
+        subject, style, people, adults, busy=bool(people) and ctx.app.is_busy(subject, style))
     neg = prompts.negative(params.get("negative", ""), people, adults)
     request = Request.from_params({**params, "prompt": subject})
     # characters from the library are drawn from their reference sheets (MOSS image edit), not only from words

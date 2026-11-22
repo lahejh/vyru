@@ -227,6 +227,39 @@ def text_vectors(texts: list[str], store) -> np.ndarray:
     return v / (np.linalg.norm(v, axis=1, keepdims=True) + 1e-9)
 
 
+# two sentences on each side, not a list of words: how much more the words read like a place with other people
+# around than like a place with nobody else (SigLIP 2 text vectors). 32 made-up scenes of 22 Nov 2026: busy
+# places +0.035..+0.152 (a market, a cafeteria, an airport, a stadium), quiet ones -0.042..+0.036.
+BUSY = ("a busy place full of other people around", "many people in the background, a crowd")
+QUIET = ("alone in a quiet place with nobody else around", "an empty place, no other people")
+
+
+def busy_score(words: str, store) -> float:
+    key = ("busy", "anchors")
+    if key not in store.cache:
+        store.cache[key] = text_vectors(list(BUSY + QUIET), store)
+    anchors = store.cache[key]
+    v = text_vectors([words], store)[0]
+    s = anchors @ v
+    return float(s[:len(BUSY)].mean() - s[len(BUSY):].mean())
+
+
+# one sentence per kind of style, not a list of style names. 31 made-up style names of 22 Nov 2026: 28 placed
+# as expected (a gouache illustration read as cartoon, ukiyo-e as anime, claymation as realistic)
+STYLE_KINDS = {"realistic": "a photograph of real life, photorealistic",
+               "anime": "an anime, manga or webtoon drawing with clean line art and cel shading",
+               "painted": "a painting with visible brush strokes, oil paint or watercolour",
+               "cartoon": "a simple cartoon with bold outlines and flat bright colours"}
+
+
+def style_kind_of(words: str, store) -> str:
+    key = ("style kinds", "anchors")
+    if key not in store.cache:
+        store.cache[key] = text_vectors(list(STYLE_KINDS.values()), store)
+    s = store.cache[key] @ text_vectors([words], store)[0]
+    return list(STYLE_KINDS)[int(s.argmax())]
+
+
 # ---------------------------------------------------------------- faces (InsightFace buffalo_l)
 
 ARCFACE_DST = np.array([[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366],

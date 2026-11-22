@@ -59,6 +59,11 @@ class VyruApp:
         from .checks import Marks, ModelStore
         self.check_models = ModelStore(self.paths.models / "checks", device=s.get("check_device"))
         self.check_marks = Marks(self.paths.data / "check_marks.json")
+        from .checks import marks as _marks
+        from .checks import measures as _measures
+        # a style that isn't one of Vyru's own is placed by what its words mean (only when the text model is there)
+        _marks.style_meaning(lambda words: _measures.style_kind_of(words, self.check_models)
+                             if self.check_models.has("prompt_text") else "other")
         self.guide = Guide(self.ollama, self.guide_model, self.templates, self.actions, self.docs, self.log, s)
         self.runner = Runner(self, self.jobs, self.blocks, self.gpu, self.monitor, self.thermal, self.games, s,
                              self.log, self.events, clock=clock, poll=runner_poll)
@@ -112,6 +117,14 @@ class VyruApp:
         """Run the quality checks on one picture (measuring models on the processor by default)."""
         from .checks import check_image
         return check_image(path, request, self.check_models, self.check_marks)
+
+    def is_busy(self, words: str, style: str | None = None) -> bool:
+        """Do the words ask for a place with other people around? (from their meaning, with the check models)"""
+        try:
+            from .checks.run import is_busy
+            return is_busy(words, self.check_models, self.check_marks.get("count", style))
+        except Exception:  # noqa: BLE001 - no measuring model: a plain scene
+            return False
 
     def comfy_nodes(self) -> set[str] | None:
         """ComfyUI's node list, read once per session (None if ComfyUI isn't answering yet)."""

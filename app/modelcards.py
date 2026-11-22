@@ -18,19 +18,10 @@ from pathlib import Path
 
 from .downloads import Item
 
-REALISTIC = {"realistic", "photo", "photoreal", "photorealistic", "real"}
-ANIME = {"anime", "manhwa", "manga", "webtoon", "comic"}
-
-
 def family(style: str | None) -> str:
-    s = (style or "").strip().lower()
-    if s in REALISTIC:
-        return "realistic"
-    if s in ANIME:
-        return "anime"
-    if s in ("cartoon", "painted"):
-        return s
-    return "other"
+    """realistic, anime, painted, cartoon or other: Vyru's own styles by name, any other by what its words mean."""
+    from .checks.marks import style_kind
+    return style_kind(style)
 
 
 @dataclass

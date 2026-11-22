@@ -54,20 +54,11 @@ def restyle_words(style: str | None) -> str:
     return LIGHT_AND_CAMERA_WORDS.sub("", style_words(style)).strip(" ,")
 
 
-CROWD_WORDS = re.compile(r"\b(busy|crowded|crowds?|bustling|packed|thronged|full of people|rush hour|commuters?|"
-                         r"passengers|shoppers|audience|spectators|onlookers|tourists|festival|market|parade|"
-                         r"concert|stadium|carnival|fair)\b", re.I)
-
-
-def is_crowd(subject: str) -> bool:
-    """Words that ask for other people around: a number of people then counts the main people only (a real
-    check: 'on a busy train platform' with one person was redrawn four times for its passengers)."""
-    return bool(CROWD_WORDS.search(subject or ""))
-
-
-def scene_prompt(subject: str, style: str | None = None, people: int | None = None, adults: bool = False) -> str:
+def scene_prompt(subject: str, style: str | None = None, people: int | None = None, adults: bool = False,
+                 busy: bool = False) -> str:
+    """busy: the words ask for a place with other people around (App.is_busy measures it from their meaning)."""
     parts = [subject.strip().rstrip(".") + "."]
-    if people and is_crowd(subject):
+    if people and busy:
         main = "one main person" if people == 1 else f"{'two' if people == 2 else people} main people"
         parts.append(f"{main[0].upper() + main[1:]} in front, each appearing only once"
                      + (", clearly grown adults" if adults else "")

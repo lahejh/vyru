@@ -389,7 +389,7 @@ def _restyle(ctx, params):
     words_of_scene, nobody = _scene(ctx, params, src)
     # the same number of people afterwards (a real check: restyled as realistic, one musician became three)
     people = None
-    if not nobody and not prompts.is_crowd(words_of_scene):
+    if not nobody and not ctx.app.is_busy(words_of_scene, style):
         people = _people_count(ctx, params, src)
     if nobody:
         # no words about eyes or skin either: with "expressive eyes", an anime girl sat down on an empty jetty

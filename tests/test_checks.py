@@ -117,6 +117,20 @@ class CheckRuleTests(unittest.TestCase):
         self.assertEqual([s["text"] for s in stray_letters(found, (1024, 1024), mark, allowed=["open"])], ["ok"])
         self.assertEqual(stray_letters(found, (1024, 1024), mark, areas=[[0, 0, 1024, 1024]]), [])
 
+    def test_letters_on_a_thing_you_asked_for_are_not_stray(self):
+        """'a made-up bakery with a shop sign': letters on the sign are part of what was asked for; the same
+        letters elsewhere still count (the sign is found by the words, no list of things that carry letters)"""
+        from app.checks.run import on_asked_things
+        mark = self.marks.get("stray_text", "manhwa")
+        stray = [{"box": [300, 300, 480, 340], "text": "BREAD", "score": 0.9},
+                 {"box": [700, 800, 900, 840], "text": "LOREM", "score": 0.9}]
+        img = Image.new("RGB", (1024, 1024), "white")
+        sign = [{"label": "shop sign", "score": 0.6, "box": [280, 280, 500, 360]}]
+        with mock.patch.object(m, "find_things", return_value=sign) as finder:
+            left = on_asked_things(stray, img, Request(subject="a made-up bakery with a shop sign"), FakeStore(), mark)
+        self.assertEqual([s["text"] for s in left], ["LOREM"])
+        self.assertIn("shop sign", finder.call_args[0][1])
+
     @unittest.skipUnless(HAVE_OCR and HAVE_CV2, "the text reader isn't installed in this Python")
     def test_stray_text_reader_finds_drawn_letters(self):
         """Stray text with the real reader: drawn test words are found; a picture without words passes;
@@ -147,30 +161,52 @@ class CheckRuleTests(unittest.TestCase):
             self.assertTrue(rep["ok"])
             rep = check_image(path, Request(people=3, style="manhwa", checks=["count"]), FakeStore(), self.marks)
             self.assertFalse(rep["ok"])
-            rep = check_image(path, Request(objects={"cats": 2, "dragons": 1}, checks=["count"]), FakeStore(), self.marks)
+            dragon = {"label": "dragon", "score": 0.5, "box": [0, 0, 100, 100]}
+            with mock.patch.object(m, "find_things", return_value=[dragon, dragon]) as finder:
+                rep = check_image(path, Request(objects={"cats": 2, "dragons": 1}, checks=["count"]), FakeStore(), self.marks)
             self.assertIn("1 cats found, 2 asked for", plain(rep)[0])
-            self.assertIn("can't count dragons", plain(rep)[0])
+            self.assertIn("2 dragons found, 1 asked for", plain(rep)[0])   # beyond COCO's 80 kinds, by its words
+            self.assertEqual(finder.call_args[0][1], ["dragon"])
         self.assertEqual(m.coco_label("sofa"), "couch")
         self.assertIsNone(m.coco_label("dragon"))
 
     def test_busy_places_count_the_main_people(self):
-        """'One person on a busy platform': background people are wanted, so only too few people fail"""
+        """'One person on a busy platform': background people are wanted, so only too few people fail. Whether a
+        place is busy comes from what the words mean (no list of words): here a made-up meaning score."""
         from app import prompts
         img = Image.new("RGB", (800, 1000), "white")
         path = self.dir / "busy.png"
         img.save(path)
         person = lambda y: {"label": "person", "score": 0.9, "box": [10, y, 200, y + 400]}  # noqa: E731
-        busy = "a made-up musician playing guitar on a busy train platform"
+        busy = "a made-up musician playing guitar in the school cafeteria at lunchtime"
+        meaning = lambda words, store: 0.09 if "cafeteria" in words else -0.01  # noqa: E731
         with mock.patch.object(m, "objects", return_value=[person(0), person(500), person(300)]), \
-                mock.patch.object(m, "people_drawn", return_value=[]):
+                mock.patch.object(m, "people_drawn", return_value=[]), mock.patch.object(m, "busy_score", side_effect=meaning):
             rep = check_image(path, Request(subject=busy, people=1, style="realistic", checks=["count"]), FakeStore(), self.marks)
             self.assertTrue(rep["ok"], plain(rep))
             rep = check_image(path, Request(subject=busy, people=4, style="realistic", checks=["count"]), FakeStore(), self.marks)
             self.assertFalse(rep["ok"])
-        text = prompts.scene_prompt(busy, "anime", 1)
+            quiet = "a made-up musician on a rooftop"
+            rep = check_image(path, Request(subject=quiet, people=1, style="realistic", checks=["count"]), FakeStore(), self.marks)
+            self.assertFalse(rep["ok"])   # three people where one was asked for, in a quiet place
+        text = prompts.scene_prompt(busy, "anime", 1, busy=True)
         self.assertIn("One main person in front", text)
         self.assertNotIn("Only one person in the picture", text)
         self.assertIn("Only one person", prompts.scene_prompt("a made-up musician on a quiet rooftop", "anime", 1))
+
+    def test_busy_score_reads_meaning(self):
+        """The busy score compares the words with two busy and two quiet sentences (made-up text vectors here)"""
+        import numpy as np
+        def vectors(texts, store):
+            out = []
+            for t in texts:
+                crowd = any(w in t for w in ("busy", "crowd", "cafeteria")) and "nobody" not in t and "no other" not in t
+                v = np.array([1.0, 0.2]) if crowd else np.array([0.2, 1.0])
+                out.append(v / np.linalg.norm(v))
+            return np.array(out)
+        with mock.patch.object(m, "text_vectors", side_effect=vectors):
+            self.assertGreater(m.busy_score("a cafeteria at lunchtime", FakeStore()), 0.04)
+            self.assertLess(m.busy_score("a quiet rooftop", FakeStore()), 0.04)
 
     def test_prompt_and_character_rules(self):
         """Prompt match and character match compare with their marks and say by how much a picture missed"""
@@ -505,3 +541,41 @@ class PlaceKeptTests(unittest.TestCase):
         self.assertIn("place changed", res["why"])
         with mock.patch.object(m, "image_vector", side_effect=[a, a]):
             self.assertTrue(check_layout_kept(img, Request(source=str(src)), FakeStore(), mark)["ok"])
+
+
+class StyleKindTests(unittest.TestCase):
+    """Vyru's own styles are known by name; any other style is placed by what its words mean (no list of names)"""
+
+    def tearDown(self):
+        from app.checks import marks
+        marks.style_meaning(None)
+
+    def test_own_styles_and_measured_ones(self):
+        from app.checks import marks
+        from app import modelcards
+        self.assertEqual(marks.family("manhwa"), "drawn")
+        self.assertEqual(marks.family("realistic"), "realistic")
+        self.assertEqual(modelcards.family("manhwa"), "anime")
+        self.assertEqual(marks.family("cinematic film still"), "drawn")   # nothing to measure with yet
+        asked = []
+        def meaning(words):
+            asked.append(words)
+            return "realistic" if "film" in words else "painted"
+        marks.style_meaning(meaning)
+        self.assertEqual(marks.family("Cinematic film still"), "realistic")
+        self.assertEqual(modelcards.family("gouache"), "painted")
+        self.assertEqual(marks.family("gouache"), "drawn")
+        marks.family("cinematic film still")
+        self.assertEqual(asked, ["cinematic film still", "gouache"])   # each style measured once
+
+    def test_style_kind_of_uses_one_sentence_per_kind(self):
+        import numpy as np
+        def vectors(texts, store):
+            out = []
+            for t in texts:
+                v = np.array([1.0 if ("photo" in t) else 0.1, 1.0 if "anime" in t else 0.1, 0.1, 0.1])
+                out.append(v / np.linalg.norm(v))
+            return np.array(out)
+        with mock.patch.object(m, "text_vectors", side_effect=vectors):
+            self.assertEqual(m.style_kind_of("a 35mm photo", FakeStore()), "realistic")
+            self.assertEqual(m.style_kind_of("90s anime screencap", FakeStore()), "anime")
