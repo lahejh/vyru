@@ -27,7 +27,7 @@ from pathlib import Path
 
 KEEP = {"daily": 7, "weekly": 4, "monthly": 6}
 LEFT_OUT_FOLDERS = {"work", "exports", "sheets", "review", "cache", "tmp", "__pycache__"}   # made again on demand
-LEFT_OUT_ENDINGS = (".tmp", ".part", ".lock", "-journal", "-wal", "-shm")
+LEFT_OUT_ENDINGS = (".tmp", ".part", ".lock", "-journal", "-wal", "-shm", "_preview.mp4")   # (timeline previews: made again)
 PACKED = {".json", ".txt", ".md", ".db", ".sqlite", ".csv", ".srt", ".html", ".svg", ".skp", ".blend", ".obj", ".wav"}
 STORE_NAME = "Vyru backups"
 
