@@ -37,6 +37,7 @@ LABELS = {
     "stall_seconds": "Stuck after (seconds)", "question_level": "Questions before starting",
     "max_redraws": "Automatic redraws", "check_device": "Checks run on", "look_picks": "Look-test picks",
     "low_space_gb": "Low-space warning (GB)", "budget_total_gb": "Total budget (GB)",
+    "backups": "Backups", "backup_limit_gb": "Backup size limit (GB)", "backup_folder": "Backup folder",
     "budget_project_gb": "Budget per project (GB)", "update_check": "Update check", "internet_allowed": "Internet use",
     "mode": "Mode", "theme": "Theme", "storyboard_previews": "Storyboard previews",
     "video_redraws": "Automatic video remakes", "video_quality": "Video quality", "smoothing_model": "Smoothing model",
@@ -86,6 +87,11 @@ SETTINGS: list[Setting] = [
     Setting("low_space_gb", 50, "Warn when free space on the drive drops below this (GB).", minimum=1, maximum=2000),
     Setting("budget_total_gb", 0, "Storage budget for all of Vyru in GB (0 = no limit).", minimum=0),
     Setting("budget_project_gb", 0, "Storage budget per project in GB (0 = no limit).", minimum=0),
+    # backups of what can't be made again (see app/backup.py)
+    Setting("backups", "daily", "Back up your projects, library and settings once a day, on this PC.", choices=("daily", "off")),
+    Setting("backup_limit_gb", 20, "The most space backups may use (GB); the oldest go first, the newest always stays.",
+            minimum=1, maximum=2000),
+    Setting("backup_folder", "", "Where backups go. Empty: a second fixed drive with room, else C:\\Vyru\\backups\\store."),
     # updates and internet
     Setting("update_check", "weekly", "How often Vyru looks for updates and useful new models.", choices=("off", "daily", "weekly", "monthly")),
     Setting("internet_allowed", True, "Allow approved downloads and the update check. Off means Vyru never goes online."),

@@ -244,7 +244,9 @@ def route(app, method: str, path: str, query: dict, body: dict):
             return model_status(app)
         if parts == ["cleanup"]:
             from .models_admin import advisor, clean_working_files
-            return {"working": clean_working_files(app, dry_run=True), "advisor": advisor(app)}
+            return {"working": clean_working_files(app, dry_run=True), "advisor": advisor(app), "backups": _backups(app)}
+        if parts == ["backups"]:
+            return _backups(app)
         if len(parts) == 3 and parts[0] == "projects" and parts[2] == "delete-plan":
             from .models_admin import project_plan
             return project_plan(app, parts[1])
@@ -376,6 +378,17 @@ def route(app, method: str, path: str, query: dict, body: dict):
         if body.get("confirm") != "delete":
             raise ApiError(400, "Deleting a project needs its dry run and your yes first.")
         return delete_project(app, parts[1], list(body.get("items") or []))
+    if parts == ["backups", "run"]:
+        jid = app.jobs.create("Backup", [{"name": "backup", "block": "backup.run", "params": {}}], "light")
+        return {"job": jid}
+    if parts == ["backups", "restore"]:
+        from .backup import restore
+        sid = str(body.get("id") or "")
+        if not any(b["id"] == sid for b in _backups(app)["list"]):
+            raise ApiError(404, "That backup isn't there any more.")
+        out = restore(app.paths, app.settings, sid, str(body.get("path") or "") or None)
+        app.log.write("backup_restored", id=sid)
+        return {"ok": True, "folder": str(out), "note": f"Restored into {out}; nothing was overwritten."}
     if parts == ["sketchup", "install"] or parts == ["sketchup", "remove"]:
         from .sketchup_install import install, plugin_folders, remove
         year = int(body.get("year") or 0)
@@ -785,6 +798,17 @@ def _jobs_view(app) -> list[dict]:
                 items += [i for i in (res.get("items") or []) if isinstance(i, str)]
         j["items"] = items[-6:]
     return jobs
+
+
+def _backups(app) -> dict:
+    """Where backups go, the last one, every backup kept and the space they use."""
+    from .backup import Store, last, store_folder
+    folder = store_folder(app.paths, app.settings)
+    store = Store(folder)
+    have = store.snapshots.is_dir()
+    return {"setting": app.settings.get("backups"), "limit_gb": app.settings.get("backup_limit_gb"), "folder": str(folder),
+            "last": last(app.paths, app.settings), "list": store.list()[::-1] if have else [],
+            "bytes": store.size() if have else 0}
 
 
 def _games(app) -> dict:

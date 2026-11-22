@@ -418,7 +418,22 @@ class Runner:
                 self.log.write("runner_error", error=type(e).__name__)
                 ran = None
             if not ran:
+                self._daily()
                 self._halt.wait(self.poll)
+
+    def _daily(self) -> None:
+        """When the queue is empty and nothing is paused: the daily backup, if it's due (checked once a minute)."""
+        now = time.monotonic()
+        if now - getattr(self, "_daily_at", -1e9) < 60 or self.pause_reasons:
+            return
+        self._daily_at = now
+        try:
+            from ..backup import due
+            if due(self.app.paths, self.settings) and not any(
+                    j["title"] == "Daily backup" and j["state"] in ("queued", "waiting", "running") for j in self.store.list()):
+                self.store.create("Daily backup", [{"name": "backup", "block": "backup.run", "params": {}}], "light")
+        except Exception as e:  # noqa: BLE001 — a backup problem never stops the queue
+            self.log.write("backup_not_started", error=type(e).__name__)
 
     def publish_job(self, jid: str) -> None:
         job = self.store.get(jid)

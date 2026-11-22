@@ -1015,9 +1015,21 @@ async function cleanupCard(box) {
     h("p", { class: c.advisor.low_space ? "warn" : "" }, `${c.advisor.disk_free_gb} GB free on this drive · Vyru's own files: ${c.advisor.vyru_gb} GB` + (c.advisor.low_space ? " — space is running low." : "")),
     h("div", { class: "row" }, h("span", { class: "grow small" }, `Temporary working files older than a week: ${c.working.files} (${gb(c.working.bytes)})`),
       h("button", { class: "btn ghost", onclick: () => run(true) }, "Show what would go"), h("button", { class: "btn", disabled: !c.working.files, onclick: () => run(false) }, "Remove them")),
+    backupRow(c.backups),
     c.advisor.tips.length ? h("div", {}, h("h4", {}, "Suggestions (Vyru never deletes these itself)"),
       h("ul", { class: "list" }, c.advisor.tips.map((t) => h("li", {}, h("div", { class: "grow" }, `${t.what} · ${gb(t.bytes)}`, h("div", { class: "muted small" }, t.why)))))) : null);
   return c;
+}
+
+function backupRow(b) {
+  if (!b) return null;
+  const when = b.last && b.last.ok ? `last ${b.last.id.slice(6, 8)}/${b.last.id.slice(4, 6)} at ${b.last.id.slice(9, 11)}:${b.last.id.slice(11, 13)}` : "none yet";
+  const pick = h("select", { "aria-label": "Backup to restore" }, b.list.map((x) => h("option", { value: x.id }, x.when.replace("T", " "))));
+  return h("div", {}, h("h4", {}, "Backups"),
+    h("div", { class: "row" }, h("span", { class: "grow small" }, `${b.setting === "off" ? "Off" : "Daily"} · ${when} · ${plural(b.list.length, "backup", "backups")} using ${gb(b.bytes)} of ${b.limit_gb} GB · ${b.folder}`),
+      h("button", { class: "btn ghost", onclick: async () => { await api("backups/run", {}); toast("Backing up (it shows in the queue)."); } }, "Back up now")),
+    b.list.length ? h("div", { class: "row" }, h("span", { class: "grow small muted" }, "Bring a backup back into a new folder (nothing is overwritten):"), pick,
+      h("button", { class: "btn ghost", onclick: async () => { const r = await api("backups/restore", { id: pick.value }); toast(r.note); } }, "Restore")) : null);
 }
 
 function laterScreen(c) {

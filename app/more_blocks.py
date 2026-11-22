@@ -231,6 +231,18 @@ def _add_script(ctx, params):
     return {"chapter": n, "files": []}
 
 
+@register("backup.run", "Back up", "System", "light", None,
+          "Keeps what can't be made again (projects, library, settings) on this PC, each file once, thinned to 7 "
+          "daily, 4 weekly and 6 monthly backups under the size limit.", accepts=(), produces=())
+def _backup_run(ctx, params):
+    from . import backup
+    ctx.progress(None)
+    res = backup.run(ctx.app.paths, ctx.app.settings)
+    if not res.get("ok"):
+        raise PlainError(res.get("why") or "The backup couldn't be made.", "backup_failed")
+    return {k: res[k] for k in ("id", "folder", "files", "new_or_changed", "added_bytes", "store_bytes", "backups")}
+
+
 @register("models.download", "Download an approved model", "System", "light", None,
           "Fetches a model you approved on the Models card into the right ComfyUI folder, checks it and switches "
           "it on.", accepts=(), produces=("file",))

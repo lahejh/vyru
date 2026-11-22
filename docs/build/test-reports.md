@@ -1,0 +1,180 @@
+# Test reports
+
+Every full and wider test of Vyru, newest first, in one file (folded together on 23 Nov 2026). Made-up material only.
+
+## Wider real test — 22 Nov 2026
+
+Several examples of each part instead of one, on PC one's graphics card, with made-up characters, places,
+objects and voices only. Runs 60–66 (`logs\partscheck-20261122-1043`, `-1140`, `-1207`, `-1317`, `-1402`,
+`-1420`, `writingcheck-20261122-1432` and `-1453`). Every picture and video was looked at, not only the numbers.
+
+### Results (last run of each)
+
+| Part | What was tried | Result |
+|---|---|---|
+| Characters | Three new made-up characters — realistic (an older woman), anime (a young musician), cartoon (a blacksmith) — with three scenes each | 9 of 9 scenes kept the character; card and sheet in about 2 minutes each |
+| Edits | Fix a spot, extend, restyle, outfit swap on a realistic portrait, an anime scene, a cartoon landscape and a painted room | 14 of 16; see limits |
+| Videos | A person brought to life, nature with nobody, a camera move over a still, carrying on, a 12-second video from words (Gemma's shots), a library character, a character talking, smoothing | 8 of 8 kinds work |
+| Timeline | Clips, narration, rain, music under the voice, a title and subtitles from the narration; landscape with bars and vertical filled | both final videos right (18 s, sound, 1920×1080 and 1080×1920) |
+| Voices | A five-sentence narration, a voice saved from a sample with three lines, a lively line, a German line | all listened to and matched (babble cut) |
+| 3D design | A desk lamp, an open bookshelf, a coffee mug: built from sizes, one change each, drawn in a style with the depth control, turntable | all built and changed; see limits |
+| Webtoon | A made-up chapter from story to lettered strips | 765 words in 2 scenes in about 2 minutes; 9 panels (8–10 asked), Gemma's story check redrew 1; 8 lettered 800×1280 strips in about 8 minutes |
+| Cleanup | Graphics card handed back, old working files (dry run, then removed), archive a project, delete a project with a shared item | all right; the shared item stayed |
+
+### Fixed from looking at the results
+
+1. Carrying on turned an old fisherman into a young woman — the re-anchored frame is now compared with the
+   original and thrown away when it looks less like it.
+2. Faces in photo-like pictures and clips were measured with the drawn-character model when no style was given —
+   now the style the picture was made in decides.
+3. A smoothed video came back as the clip that was put in (ComfyUI also lists its input) — fixed, and a "smoothed"
+   clip without new frames is now an error.
+4. The long video drew a different boat (a motorboat with a face) for a new shot — Gemma now describes the main
+   subjects in full every time and starts a new shot when the place changes; the paper boat now sails from a rainy
+   street into a sunny canal.
+5. Restyling an empty landscape or room added people — the restyle knows when nobody is in the picture.
+6. A restyle replaced a train carriage with a street — a new layout check redraws it.
+7. Extensions drew a new place beside the original (a café beside a train, a street beside a reading room) and left
+   hard lines at the join — the extension now gets the picture's own words, a join check, and the brightness and
+   colour are evened out at the join (the original's pixels stay exact).
+8. A kept extension disappeared when ComfyUI reused a preview name — every try has its own file now.
+9. An outfit swap with a raised hood failed the likeness check — edits and clips are also compared with the picture
+   they started from.
+10. 3D: a bookshelf's back panel was turned sideways and later put at the front; a mug's handle hung beside the cup;
+    a round body was squeezed oval; "the top 1 cm thicker" failed — quarter turns on boxes are straightened, backs go
+    to the back, parts are checked by their real shapes, round parts stay round, part names are found by one word,
+    and size changes are worked out exactly.
+11. Drawn as anime or cartoon, a lamp got eyes — objects are drawn without the style's words about eyes and skin.
+12. Webtoon close-ups made a tan-skinned heroine pale with red hair — close-ups keep the skin tone from her full
+    look; in the next chapter she looked the same in every panel.
+
+### Weak spots fixed afterwards (runs 75–83)
+
+| Weak spot | Fix | Checked on the card (run 83, `logs\partscheck-20261122-1943`) |
+|---|---|---|
+| Anime → realistic moved the scene | the restyle check now also measures the place around the people (SigLIP 2; 15 real restyles: kept 0.83–0.97, moved 0.72–0.81); when it moves, the picture is drawn again from Gemma's description guided by a map of its regions; the number of people is kept | the train-platform picture came out realistic on the same platform (the rainy-sky one too, in run 78) |
+| Busy room extended repeated things | new extension wording (things cut by the edge are completed, nothing appears twice) and a repeat check for furniture the original has once (real extensions: a second armchair or table 0.82–0.87, fine ones none) | left and right extensions without a second armchair |
+| Cartoon mug got a face | objects are drawn as a flat illustration (the word "cartoon" brought faces) and a face check redraws (real drawings: faces +0.009..+0.028, plain −0.078..−0.045) | three mug drawings without a face, first try |
+| One person in a busy place | busy places count the main people; background people are wanted | passes first try with passengers behind |
+
+Tried and dropped: Gemma looking for repeated things (6 right, 5 wrong on extensions Claude had looked at); extending from the blurred canvas (the band came back blank).
+
+### Known limits
+
+- No lip-sync: a character's mouth moves while talking, but not in time with a chosen voice line. The voice and
+  subtitles are laid over the clip on the timeline.
+- The repeat check knows furniture, not lamps: an extended room can still show a second lamp (usually a different
+  one).
+- A mug's handle is a simple post (Vyru builds from boxes, cylinders, spheres and cones).
+- Realistic likeness for an older face with glasses is close to the mark (0.37–0.40 against 0.35); the scenes
+  looked like the same person.
+
+## Full build and test — 22 Nov 2026
+
+Everything in the spec is now built. Made-up characters, stories, designs and sounds only; the live-page test ran
+on a made-up sandbox (`logs\servecheck-*`), so your own projects and library were never shown or opened.
+
+### Results
+
+| What | Result |
+|---|---|
+| Automatic tests, cloud copy | 259 / 259 |
+| Automatic tests on PC one (Windows) | 259 / 259 (final run, check 57) |
+| Characters (GPU) | card + 4 sheet options 96–99 s; picked sheet + expression sheet 35 s; scene from the sheet 81–145 s (same face, skin, hair, scar, coat); LoRA package; style kit |
+| Edits (GPU) | fix a spot 25 s, extend 36 s, restyle 36 s, outfit swap 34 s — all keep the character (check 53) |
+| Video (GPU) | 4 s clip with sound in ~90 s; carried on and joined (8.9 s), nobody new appears |
+| Audio (GPU) | Chatterbox voice listened to and trimmed (every sentence matched); saved voice; sound effect 3–5 s; subtitles by faster-whisper on the card in 4–5 s |
+| Timeline | preview 1 s; vertical final render with sound, titles, subtitles and music under the voice in 3–5 s |
+| 3D and materials | seamless material from a photo in 1 s; bedside table built in Blender in 39–89 s with no part problems; one part edited; painted picture of it; 3 s turntable in ~3.5 min |
+| Models and cleanup | 7 model sets complete; missing model stops with a plain pointer to Models and updates; cleanup dry run |
+| Guide (Gemma) | 6 / 6 requests got a fitting template (the side table went to Furniture piece, which fits better than the expected Product model), 11 / 11 values, no needless questions, ~13 s a plan |
+| Real page on PC one | every screen, plan from words (picture and 3D), timeline, project + delete dry run, cleanup dry run, models card, tour — no page errors |
+| Card temperature | peak 76 °C, average ~54–56 °C |
+
+### Fixed during the test (found by looking at the results)
+
+1. Chatterbox V3 wouldn't load (new file names, two computed buffers) — own loader.
+2. Chatterbox babbled after sentences (17.6 s for 7 s of text) — every sentence is now listened to with
+   faster-whisper; babble is cut and a wrong take is spoken again.
+3. faster-whisper failed on PC one (PyAV change, missing cuBLAS) — reads the audio itself and uses torch's CUDA files.
+4. Carrying on a scene with nobody in it invented a woman — re-anchoring only when there are people, and thrown
+   away if it adds someone. The real check now fails a clip whose checks fail.
+5. Blender 5 has no compositor node tree — the depth guide is drawn another way.
+6. Gemma's first table floated its top 150 mm in the air and hid the knob — parts are checked before building,
+   Gemma fixes what is found, Vyru settles anything left; thin panels and knobs on the front are asked for.
+7. "Make the knob 10 mm wider" failed once — simple size changes are worked out exactly by Vyru.
+8. Renders were washed out and cut off — true colours, metals by name, camera fits the whole design.
+9. Extended sides were blurred — the edit now sees the original picture.
+10. Restyle lightened a dark-skinned character; showing the sheet made outfit swap paste a second figure in —
+    the character's own words, a skin-tone guard and a likeness check instead.
+11. Page: a slow screen could add its cards to the next screen; SketchUp card showed "null"; video items had no
+    player or video actions; delete plans stacked; file pickers unstyled.
+12. Gemma "guessed" a picture from words, and there was no template for a video from words — pictures and
+    library items are only ever picked; new template Video from a description.
+
+### Waiting for you
+
+- Approve in System → Models and updates if you want them: frame smoothing (FILM, 65.7 MB) and the MOSS colour and
+  depth control LoRA (313 MB).
+- Material starter set (item 18): not fetched yet.
+- SketchUp add-on: System → SketchUp add-on → Install, if you use SketchUp.
+- HBL and AI Toolkit for LoRA training: later.
+- Restart Vyru once (the two old copies) and try game pause with a game.
+
+### Known limits
+
+- When you give a number of people, busy places (a market) often show background figures; those pictures are
+  redrawn and may end in the review tray.
+- The likeness check for edits doesn't measure skin tone itself; the words and the guard do.
+- A voice copied from a short sample (under 10 s) sounds less like it; 10–30 s is best.
+- A turntable takes about a minute of rendering per second of video.
+
+## Full test — 21 Nov 2026
+
+Code at the end of the test: `30e05a5` on PC one. Made-up material only. The live-page test ran on a made-up
+sandbox (`logs\servecheck-*`), so your own projects and library were never shown or opened.
+
+### Results
+
+| Part | Result |
+|---|---|
+| Automatic tests, cloud copy | 189 / 189 |
+| Automatic tests on PC one (Windows) | 189 / 189 (195 s) |
+| What's installed | everything present; nothing left to download |
+| Base real check (GPU) | 12 / 12: Gemma plan 13 s, one picture 61 s, six pictures in five styles 156 s, Pause frees the card and the job finishes after Resume, **Stop cancels the picture in ComfyUI and keeps nothing** (new), upscale, cut-out |
+| Quality checks real check | 19 / 19 in 8.7 min: good pictures pass in three styles; blur, wrong words, wrong people count, pasted letters and someone else's face are caught; redraw loop and review tray work |
+| Writing and comics real check | 11 / 11 in 10.6 min: chapter of 729 words (range 700–900) in 128 s with checked memory; 9-panel webtoon end to end in 434 s; Gemma's story check flagged 3 panels, redrew them, 2 left for review; 8 lettered 800×1280 slices; made-up novel imported in 76 s, 4 characters found to confirm |
+| Guide-model comparison (new) | Gemma (huihui gemma-4 12B): 4 / 4 templates, 6 / 6 values, no needless questions, ~12 s a plan. qwen2.5-coder 3B: 3 / 4, misses the style. qwen3-coder 30B is too big for the card and was skipped |
+| Real page on PC one (new) | Every screen; words → plan → question → answer → Start → Queue → picture in Library; full-size viewer; new project; settings; phone width. No page errors |
+| Card temperature | peak 73 °C, average 57–59 °C across the three GPU runs |
+
+### Fixed during the test
+
+1. Project screen: labels and number boxes lost their sizes because the page's own safety rules block inline
+   styles. Now classes; a test guards it.
+2. Gemma quoting just "3" made Vyru ask "how many chapters?" needlessly. A bare number now counts when it appears
+   exactly once in your words. Ranges like "2,000 to 2,500 words", "between 2000 and 2500" and numbers written as
+   words ("three") are read too, in Gemma's answers and in yours.
+3. Library and review-tray pictures could not be opened full size. A click opens them; Esc or a click closes.
+4. Library results were named after ComfyUI's temp files. They are now named from the first words you used, so
+   they can be searched.
+5. The Queue bar sat empty while a picture was drawing. It now moves ("working"); with Windows animations turned
+   off (as on PC one) it shows a striped bar instead.
+6. When Vyru was closed the page went silent. It now says Vyru isn't answering and catches up when it's back.
+7. The cut-out check used a Pillow call that disappears in Pillow 14; replaced.
+
+New test tools: the real Stop check, the guide-model comparison (`{"mode": "guides"}`) and the live-page mode on a
+sandbox (`{"mode": "serve", "minutes": 20}`, stopped early by `inbox\stop-serve`).
+
+### Still open (known, none failing)
+
+- Asked-for signs: letters MOSS draws on a sign you asked for are flagged; after 3 redraws the picture waits in the
+  review tray. Fix with the Edits part (fix a spot) and Gemma asking what a sign should say.
+- A character's look drifts between panels without reference sheets (glasses dropped in a close-up). The character
+  part uses the sheets when drawing.
+- Gemma's story check leaves some panels for you (2 of 9 this run).
+- Realistic faces from words only vary (likeness 0.16; with a sheet 0.63).
+- Check models reload each job step (~8 s).
+- A set people count also counts background crowds (busy square: 11 for 1). Plain pictures set no count, so this
+  only matters when a number is given.
+- Starting with Vyru.bat and pausing for a real game can't be tested from here; worth one look by you.
