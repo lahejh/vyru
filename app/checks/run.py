@@ -267,17 +267,43 @@ def layout_similarity(a, b) -> float:
     return round(best, 3)
 
 
+def place_similarity(a, b, store) -> float:
+    """How alike the place around the people stays (SigLIP 2 likeness of the two pictures with their middle
+    greyed out). Real restyles of 22 Nov 2026: kept scenes 0.832–0.970; a train carriage turned into a street,
+    or a rainy sky into a field, 0.719–0.805."""
+    from PIL import Image
+
+    def edges(img):
+        w, h = img.size
+        out = img.convert("RGB").copy()
+        out.paste((127, 127, 127), (int(w * 0.25), int(h * 0.15), int(w * 0.75), h))
+        return out
+    return round(float(m.image_vector(edges(a), store) @ m.image_vector(edges(b), store)), 3)
+
+
 def check_layout_kept(img, req, store, mark) -> dict:
     if not req.source:
         return _skip("layout_kept", "No starting picture to compare with.")
     from PIL import Image
     try:
-        score = layout_similarity(Image.open(req.source), img if isinstance(img, Image.Image) else Image.fromarray(img))
+        src = Image.open(req.source)
+        src.load()
     except OSError:
         return _skip("layout_kept", "The starting picture can't be read.")
-    ok = score >= mark["min_kept"]
-    return _result("layout_kept", ok, "" if ok else f"The place and layout changed (kept {score:.2f}, needs "
-                                                    f"{mark['min_kept']:.2f}).", score=score, mark=mark)
+    here = img if isinstance(img, Image.Image) else Image.fromarray(img)
+    layout = layout_similarity(src, here)
+    try:
+        place = place_similarity(src, here, store)
+    except (ModelMissing, ImportError):
+        place = None   # without the picture model, the layout alone decides
+    problems = []
+    if layout < mark["min_kept"]:
+        problems.append(f"the layout changed (kept {layout:.2f}, needs {mark['min_kept']:.2f})")
+    if place is not None and place < mark["min_place"]:
+        problems.append(f"the place changed (kept {place:.2f}, needs {mark['min_place']:.2f})")
+    ok = not problems
+    return _result("layout_kept", ok, "" if ok else "The " + " and ".join(problems)[4:] + ".",
+                   score=place if place is not None else layout, layout=layout, mark=mark)
 
 
 def join_scores(img, box) -> dict:

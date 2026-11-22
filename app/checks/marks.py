@@ -46,7 +46,8 @@ DEFAULTS: dict[str, dict] = {
     "character_match": {"realistic": {"min_face": 0.35, "min_face_px": 80}, "drawn": {"max_difference": 0.178}},
     # layout kept (edits that must keep the place): 0–1 likeness of brightness and outlines on a small grid.
     # Good restyles and outfit swaps scored 0.57–0.95; a restyle that moved the scene to a new place 0.40.
-    "layout_kept": {"realistic": {"min_kept": 0.48}, "drawn": {"min_kept": 0.48}},
+    # min_place: SigLIP 2 likeness of the place around the people (kept scenes 0.832–0.970, moved 0.719–0.805).
+    "layout_kept": {"realistic": {"min_kept": 0.48, "min_place": 0.82}, "drawn": {"min_kept": 0.48, "min_place": 0.82}},
     # seam (extended pictures): fails where the new part neither carries the scene on (brightness along the edge,
     # -1–1) nor joins without a visible line (how much sharper the change is at the edge than around it). New
     # places drawn beside the original: 0.65–0.67 with lines of 5.4–7.5; good extensions 0.86–0.98, or 0.24

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import random
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -414,3 +415,26 @@ class RepeatCheckTests(unittest.TestCase):
                 self.assertTrue(check_repeats(img, Request(keep_box=box), FakeStore(), mark)["ok"])
             with mock.patch.object(m, "objects", return_value=[couch(100), couch(500), couch(800)]):
                 self.assertTrue(check_repeats(img, Request(keep_box=box), FakeStore(), mark)["ok"])
+
+
+class PlaceKeptTests(unittest.TestCase):
+    def test_a_restyle_in_a_different_place_fails_even_with_a_similar_layout(self):
+        """Same layout but the place around the people changed (a train turned into a street): the check fails"""
+        import numpy as np
+        from app.checks.marks import Marks
+        from app.checks.run import Request, check_layout_kept
+        d = Path(tempfile.mkdtemp())
+        src = d / "made_up.png"
+        base = Image.new("RGB", (400, 300), (90, 120, 160))
+        base.paste((230, 200, 60), (150, 80, 260, 280))    # a made-up figure in the middle
+        base.paste((30, 40, 50), (0, 0, 400, 50))
+        base.save(src)
+        img = base.copy()
+        mark = Marks().get("layout_kept", "realistic")
+        a, b = np.array([1.0, 0.0]), np.array([0.75, (1 - 0.75 ** 2) ** 0.5])
+        with mock.patch.object(m, "image_vector", side_effect=[a, b]):
+            res = check_layout_kept(img, Request(source=str(src)), FakeStore(), mark)
+        self.assertFalse(res["ok"])
+        self.assertIn("place changed", res["why"])
+        with mock.patch.object(m, "image_vector", side_effect=[a, a]):
+            self.assertTrue(check_layout_kept(img, Request(source=str(src)), FakeStore(), mark)["ok"])
