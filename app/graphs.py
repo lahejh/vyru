@@ -214,12 +214,16 @@ NOVA_CKPT = "NovaAnimeXL_IL_v19.safetensors"
 NOVA_IPADAPTER = "noobIPAMARK1_mark1.safetensors"
 NOVA_CLIP_VISION = "CLIP-ViT-bigG-14-laion2B-39B-b160k.safetensors"
 NOVA_OPENPOSE = "noob_openpose_pre.safetensors"
-ANIMA_QUALITY = ("masterpiece, best quality. One single full-frame illustration of one moment, with no panel borders "
+# both learned from Danbooru, so both get its "safe for everyone" rating and the unsafe ones as negatives (a real
+# check, 23 Nov 2026: Nova put a white splatter on a woman's face in a plain close-up asked as "Mira narrows her eyes")
+ANIMA_QUALITY = ("masterpiece, best quality, safe. One single full-frame illustration of one moment, with no panel borders "
                  "and no split frames. Thin clean lines, smooth soft gradient cel shading.")
-ANIMA_NEGATIVE = "worst quality, low quality, blurry, jpeg artifacts, speech bubble, text"
-NOVA_QUALITY = "masterpiece, best quality, amazing quality, very aesthetic, absurdres, newest"
+ANIMA_NEGATIVE = ("worst quality, low quality, blurry, jpeg artifacts, speech bubble, text, nsfw, explicit, suggestive, "
+                  "nudity, bodily fluids")
+NOVA_QUALITY = "masterpiece, best quality, amazing quality, very aesthetic, absurdres, newest, general"
 NOVA_NEGATIVE = ("worst quality, low quality, lowres, bad anatomy, bad hands, extra digits, jpeg artifacts, watermark, "
-                 "signature, speech bubble, text")
+                 "signature, speech bubble, text, nsfw, explicit, sensitive, suggestive, nude, bodily fluids, cum, "
+                 "saliva, liquid on face")
 
 
 def anima_layout(steps: int = 10, cfg: float = 1.0, shift: float = 3.0, from_sketch: bool = False,

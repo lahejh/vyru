@@ -428,3 +428,19 @@ class LookTestTests(StoryTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SafeRatingTests(unittest.TestCase):
+    def test_danbooru_models_are_asked_for_safe_pictures(self):
+        """Anima and Nova learned from Danbooru: every prompt carries its safe rating and the unsafe ones as
+        negatives (a real check: a plain close-up came back with a white splatter on the face)"""
+        from app.graphs import ANIMA_NEGATIVE, ANIMA_QUALITY
+        from app.modeldraw import tags_from_words
+        from app.story.tags import panel_tags
+        pos, neg = panel_tags({"shot": "close-up"}, [])
+        self.assertIn(", general", pos)
+        self.assertIn("general", tags_from_words("a made-up harbour"))
+        for words in ("nsfw", "explicit", "bodily fluids"):
+            self.assertIn(words, neg)
+            self.assertIn(words, ANIMA_NEGATIVE)
+        self.assertIn("safe.", ANIMA_QUALITY)
