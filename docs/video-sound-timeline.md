@@ -7,7 +7,8 @@ Long videos: describe the whole video and Gemma plans the shots; new shots are d
 Smoothing adds in-between frames. It needs the frame-interpolation model (65.7 MB), which Models and updates fetches only after you approve it.
 
 ## Talking clips (lip sync)
-Give a picture and a voice line: the character speaks it with the mouth in time. With LTX-2.3 the whole character moves and talks (heavy on 12 GB). The other way, best for cartoon shots, hears which of the nine classic mouth shapes each moment needs (Rhubarb Lip Sync), draws the character's mouth once in each shape (only the mouth may change) and puts the right mouth in every frame.
+Give a picture and a voice line: the character speaks it with the mouth in time. With LTX-2.3 the whole character moves and talks (heavy on 12 GB). The other way, best for cartoon shots, hears which of the nine classic mouth shapes each moment needs (Rhubarb Lip Sync), draws the character's mouth once in each shape (only the mouth may change) and puts the right mouth in every frame. Vyru then checks that the mouth really moves (against the face above it, so a swaying head doesn't count): if an LTX-2.3 clip keeps the mouth shut, it is kept with a Review tag and the clip is made again with mouth shapes.
+On the timeline, select a picture or clip on the video track and press Make the mouth follow the voice: the voice playing under it is used, and the talking clip takes the place of that part of the picture (one Undo puts it back).
 
 ## Voices and sound
 Voice lines are spoken by Chatterbox, in the default voice or a voice saved from a sample. Sound effects come from Stable Audio 3 small. Subtitles from speech are written with faster-whisper. Everything runs on this PC.
