@@ -440,6 +440,21 @@ class MouthMotionTests(Base):
         self.assertTrue(talking["moves"], talking)
         self.assertFalse(swaying["moves"], swaying)
 
+    def test_a_box_over_the_whole_character_is_not_the_mouth(self):
+        """Grounding DINO's best 'mouth' on a cartoon fox was the whole fox: that box is passed over"""
+        from unittest import mock
+        from app import lipsync
+        from app.checks import measures
+        img = Image.new("RGB", (768, 512))
+        whole = {"box": [155, 0, 637, 509], "score": 0.44}
+        mouth = {"box": [351, 339, 452, 387], "score": 0.3}
+        with mock.patch.object(self.app.check_models, "has", side_effect=lambda k: k == "things"), \
+                mock.patch.object(measures, "find_things", return_value=[whole, mouth]):
+            self.assertEqual(lipsync.find_mouth(self.app, img), (351, 339, 452, 387))
+        with mock.patch.object(self.app.check_models, "has", side_effect=lambda k: k == "things"), \
+                mock.patch.object(measures, "find_things", return_value=[whole]):
+            self.assertIsNone(lipsync.find_mouth(self.app, img))
+
 
 class TimelineLipSyncTests(LipSyncTests):
     """On the timeline: "Make the mouth follow the voice" uses the voice under the picture (only the overlapping

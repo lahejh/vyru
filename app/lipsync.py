@@ -73,7 +73,11 @@ def find_mouth(app, img) -> tuple[int, int, int, int] | None:
     store = app.check_models
     try:
         if store.has("things"):
-            got = m.find_things(img, ["mouth"], store, box_threshold=0.25)
+            # a mouth is small: a box over most of the character is not it (a real check: Grounding DINO's best
+            # "mouth" on a cartoon fox was the whole fox, so a talking clip measured as hardly moving)
+            W, H = img.size
+            got = [g for g in m.find_things(img, ["mouth"], store, box_threshold=0.2)
+                   if g["box"][2] - g["box"][0] <= 0.35 * W and g["box"][3] - g["box"][1] <= 0.25 * H]
             if got:
                 x0, y0, x1, y1 = got[0]["box"]
                 return int(x0), int(y0), int(x1), int(y1)
@@ -123,8 +127,12 @@ def mouth_motion(app, clip: Path) -> dict:
         frames = sorted(work.glob("*.png"))
         if len(frames) < 6:
             return {"moves": None, "why": "too short to tell"}
-        first = Image.open(frames[0]).convert("RGB")
-        found = find_mouth(app, first)
+        found, r = None, 0
+        for r in sorted({0, *(len(frames) * k // 5 for k in range(1, 5))}):   # a shut mouth is harder to find
+            first = Image.open(frames[r]).convert("RGB")
+            found = find_mouth(app, first)
+            if found:
+                break
         if not found:
             return {"moves": None, "why": "no mouth found"}
         W, H = first.size
@@ -132,7 +140,7 @@ def mouth_motion(app, clip: Path) -> dict:
         w, h = x1 - x0, y1 - y0
         fx0, fy0, fx1, fy1 = max(0, x0 - w), max(0, y0 - 3 * h), min(W, x1 + w), min(H, y1 + h)   # the face around it
         grey = [np.asarray(Image.open(f).convert("L"), float) for f in frames]
-        ref = grey[0][fy0:fy1, fx0:fx1]
+        ref = grey[r][fy0:fy1, fx0:fx1]
         mouth, face = [], []
         for g in grey:
             dx, dy = _shift(ref, g[fy0:fy1, fx0:fx1])
@@ -141,7 +149,10 @@ def mouth_motion(app, clip: Path) -> dict:
             face.append(g[max(0, y0 - 2 * h) + dy:max(1, y0 - h // 2) + dy, x0 + dx:x1 + dx])
         dm = float(np.abs(np.diff(np.stack(mouth), axis=0)).mean())
         du = float(np.abs(np.diff(np.stack(face), axis=0)).mean()) if face[0].size else 0.0
-        return {"moves": dm >= 1.0 and dm >= 1.5 * (du + 0.5), "mouth": round(dm, 2), "face": round(du, 2)}
+        # measured on the real clips of 23 Nov (with the real Grounding DINO): a talking LTX clip 26.8 against 6.2
+        # (its head moves a lot), a frozen one 0.5 against 2.6, a mouth-shapes clip 31 against 0
+        return {"moves": dm >= 1.5 and dm >= 1.3 * du, "mouth": round(dm, 2), "face": round(du, 2),
+                "box": [x0, y0, x1, y1]}
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
