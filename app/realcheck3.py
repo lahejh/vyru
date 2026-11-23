@@ -710,3 +710,47 @@ def small_tests(say=print, parts=("home", "books", "videos", "mic", "person")) -
         report(False, f"People in 3D: {type(e).__name__}: {str(e)[:200]}")
     say(f"Files: {out}")
     return 1 if bad else 0
+
+
+MPFB_INFO = r'''
+import json, sys, inspect, traceback
+import bpy
+job = json.load(open(sys.argv[sys.argv.index("--") + 1], encoding="utf-8"))
+out = {}
+try:
+    from bl_ext.blender_org.mpfb.services.humanservice import HumanService
+    from bl_ext.blender_org.mpfb.services.targetservice import TargetService
+    out["human"] = [n for n in dir(HumanService) if not n.startswith("_")]
+    out["target"] = [n for n in dir(TargetService) if not n.startswith("_")]
+    for n in ("set_macro_value", "reapply_macro_details", "get_macro_value", "set_all_macro_values"):
+        f = getattr(TargetService, n, None)
+        out["sig_" + n] = str(inspect.signature(f)) if f else None
+    out["sig_create_human"] = str(inspect.signature(HumanService.create_human))
+    out["sig_add_builtin_rig"] = str(inspect.signature(HumanService.add_builtin_rig))
+    bpy.ops.wm.read_homefile(use_empty=True)
+    body = HumanService.create_human()
+    out["macros_before"] = {k: v for k, v in (TargetService.get_macro_info_dict_from_basemesh(body) if hasattr(TargetService, "get_macro_info_dict_from_basemesh") else {}).items()} if False else None
+    HumanService.add_builtin_rig(body, "default")
+    arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+    out["bones"] = [b.name for b in arm.pose.bones][:200]
+    out["engines"] = [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items]
+except Exception as e:
+    out["error"] = f"{type(e).__name__}: {e}"
+    out["trace"] = traceback.format_exc()[-1500:]
+json.dump(out, open(job["result_file"], "w"))
+'''
+
+
+def mpfb_info(say=print) -> int:
+    from .core import VyruApp
+    from .design_blocks import blender
+    app = VyruApp.__new__(VyruApp)   # only the settings and paths are needed
+    from .config import Settings
+    from .paths import Paths
+    app.paths = Paths()
+    app.settings = Settings(app.paths.settings_file)
+    script = app.paths.logs / "mpfb_info.py"
+    script.write_text(MPFB_INFO, encoding="utf-8")
+    res = blender(app).run(script, {}, timeout=600, factory=False)
+    say(json.dumps(res, indent=1)[:12000])
+    return 0 if "error" not in res else 1

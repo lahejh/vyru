@@ -470,6 +470,10 @@ def render(app, data: dict, out: Path, preset: str | None = None, preview: bool 
             w, h = 480, 480
     else:
         w, h = PRESETS.get(preset or shape, (data["width"], data["height"]))
+        if preset and preset != shape and preset in ("landscape", "vertical", "square"):
+            # saved in another shape: the frame is filled and cropped where you set it (a real check: a TV video saved
+            # for phone came out as a small strip between black bars)
+            data = {**data, "fit": "fill", "crop_x": data.get("crop_x", 0.5)}
     w, h = w // 2 * 2, h // 2 * 2
     fps = int(data.get("fps", 24))
     tracks = {t["kind"]: t for t in data["tracks"]}

@@ -947,8 +947,11 @@ if __name__ == "__main__":
     except ValueError:
         _peek = {}
     if isinstance(_peek, dict) and _peek.get("mode") in ("games", "comfy-templates", "sketchup", "marks", "node-install",
-                                                        "node-install-direct", "node-details", "aitoolkit", "small-tests"):  # fine while Vyru is open
+                                                        "node-install-direct", "node-details", "aitoolkit", "small-tests", "mpfb-info"):  # fine while Vyru is open
         _note.unlink()
+        if _peek["mode"] == "mpfb-info":   # read-only: what MPFB offers inside Blender (no rendering)
+            from .realcheck3 import mpfb_info
+            raise SystemExit(mpfb_info())
         if _peek["mode"] == "small-tests":   # asked for while Vyru was open (23 Nov 2026); runs in a test copy
             from .realcheck3 import small_tests
             raise SystemExit(small_tests(parts=tuple(_peek.get("parts") or ("home", "books", "videos", "mic", "person"))))
