@@ -2,6 +2,31 @@
 
 Every full and wider test of Vyru, newest first, in one file (folded together on 23 Nov 2026). Made-up material only.
 
+## Carry on fix — 23 Nov 2026 (runs 129–132)
+
+The user's carry-on of an uploaded film made a scene with none of its people. His box text ("cut the video at 3
+minutes 15 seconds") went straight to the video model, it started from the film's last frame (completely black),
+"no people appear" was added, and the check passed it (1 bad frame of 5, compared with the drawn-character model).
+
+Built: Gemma reads the box (start, length, what happens; a time alone asks, with the start frame and four ideas);
+the start is the last clear frame there; the joined video is the video up to the start plus the new part; the
+people come from the video (pictures over the whole kept part, faces grouped and followed between pictures, each
+person's clearest views); Gemma's look at the video goes into every piece; lengths 5 s–2 min in ~5 s pieces that
+follow each other; 12 frames of each piece checked (a face that isn't one of them, or someone new: made again, up
+to 3 tries; faces hard to see twice: kept for a look). Videos prompt bar: scenes chain; a new place starts from a
+new picture of the same people.
+
+- Automatic tests: 451 passed on PC one (run 129), 22 for carry-on.
+- Real check, made-up people only (two made-up people at a cafe table, 5 s clip plus a black second):
+  - Run 130: Gemma read "from 0:04 they clink their glasses and laugh, for 10 seconds" as start 4, 10 s; "cut
+    the video at 0:03" asked with four fitting ideas. Stopped by hand: the face fix between pieces ran 15+ min
+    with the card full and 4 GB of memory left. Fixed: ComfyUI frees the card before and after that edit, the edit
+    works at 0.6 MP, and it only runs when a face at a piece's end isn't one of the people.
+  - Run 131: started at 3.96 s, 10.4 s new part in 2 pieces, both passed first time, no face fix needed, 5 min.
+    Looked at: the same two people all the way, glasses clinked, laughing. Gemma's details right (place, both
+    people's looks, light, look). The woman was grouped as two people (side views and front views).
+  - Run 132: faces are now followed from one picture to the next: 2 people, her views together (34 s).
+
 ## Next build — 23 Nov 2026
 
 The whole "Next build" list in one build (projects as folders, Home, Library, Books, Videos, 3D, content rules,
