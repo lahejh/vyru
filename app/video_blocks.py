@@ -305,13 +305,10 @@ def _bring_back(ctx, frame: Path, people: dict, style: str | None, start_count: 
         return frame
     before = vp.check_frames(ctx.app, [frame], people, start_count, style, end_matters=False)
     row = before["rows"][0] if before["rows"] else {}
-    marks = ctx.app.check_marks.get("character_match", style or people.get("style"))
-    good = (marks.get("min_face", 0.35) + 0.15) if people.get("family") == "realistic" else None
-    known = [v for k, v in row.get("scores", {}).items() if k != "someone else"]
     if not row.get("faces"):
         return frame          # no face to bring back: editing would invent one
-    if not row.get("unknown") and known and (good is None or min(known) >= good):
-        return frame          # still clearly the same people
+    if not row.get("unknown") and not row.get("extra"):
+        return frame          # still the same people: no edit (each one swaps models and can make the join jump)
     if len(sheets) == 1:
         words = ("The people in Picture 1 must match the people in Picture 2 exactly: the same faces, hair, body "
                  "shape and clothes.")
@@ -320,8 +317,12 @@ def _bring_back(ctx, frame: Path, people: dict, style: str | None, start_count: 
                  "Picture 3 must match Picture 3 exactly: the same faces, hair, body shape and clothes.")
     prompt = (f"Keep Picture 1 exactly as it is: same pose, framing, camera angle, light and background. {words} "
               "Change nothing else.")
-    got, _ = run_comfy(ctx, moss_edit(1 + len(sheets), size_from_image=True), prompt=prompt,
+    # the video model and MOSS don't both fit: free the card (and memory) first, so MOSS loads from disk instead of
+    # pushing the video model around (a real check, 23 Nov 2026: 12 GB card full, 4 GB of memory left, 15+ minutes)
+    _free_comfy(ctx)
+    got, _ = run_comfy(ctx, moss_edit(1 + len(sheets), size_from_image=True, megapixels=0.6), prompt=prompt,
                        negative=MOSS_EDIT_NEGATIVE, images=[str(frame)] + sheets, poll=poll)
+    _free_comfy(ctx)
     fixed = Path(got[0])
     after = vp.check_frames(ctx.app, [fixed], people, start_count, style, end_matters=False)
     if vp.likeness(after) > vp.likeness(before):
@@ -329,6 +330,13 @@ def _bring_back(ctx, frame: Path, people: dict, style: str | None, start_count: 
         return fixed
     ctx.app.log.write("reanchor_skipped", job=ctx.job["id"], less_alike=True)
     return frame
+
+
+def _free_comfy(ctx) -> None:
+    try:
+        ctx.app.comfy.free()
+    except Exception as e:  # noqa: BLE001 - only slower without it
+        ctx.app.log.write("comfy_free_failed", error=type(e).__name__)
 
 
 def _join_reports(reports: list[dict | None]) -> dict | None:
@@ -485,6 +493,7 @@ def _video_new_place(ctx, params):
     w0, h0 = media.image_size(end)
     w, h = media.fit_size(w0, h0, 1.0, 16)
     tries = []
+    _free_comfy(ctx)
     for attempt in range(3):
         ctx.safe_point()
         got, recipe = run_comfy(ctx, moss_edit(len(sheets), size_from_image=False), prompt=prompt,
@@ -506,6 +515,7 @@ def _video_new_place(ctx, params):
     from .checks.measures import load_rgb
     start_count = vp.main_people(ctx.app, load_rgb(still), people["family"])
     check = _people_check(ctx, people, start_count, style, work)
+    _free_comfy(ctx)
     clip, recipe, report = _animate(ctx, {**params, "style": style, "seconds": params.get("seconds") or vp.PIECE}, still,
                                     carry_prompt(what or "The scene carries on naturally", details,
                                                  params.get("camera", ""), True), people_from=still, check=check)
