@@ -780,8 +780,7 @@ def _open_folder(app, path: str) -> dict:
     folder = p if p.is_dir() else p.parent
     if not folder.is_dir():
         raise ApiError(404, "That folder isn't there any more.")
-    if os.name == "nt":
-        os.startfile(str(folder))   # noqa: S606 — this PC's own file window
+    if _show(folder):
         return {"ok": True}
     return {"ok": False, "folder": str(folder)}
 
@@ -795,10 +794,18 @@ def _open_file(app, path: str) -> dict:
         raise ApiError(400, "Vyru only opens its own files.") from None
     if not p.is_file() or p.suffix.lower() not in (".html", ".png", ".jpg", ".jpeg", ".webp", ".pdf"):
         raise ApiError(404, "That file isn't there any more.")
-    if os.name == "nt":
-        os.startfile(str(p))   # noqa: S606 — this PC's own browser or picture viewer
+    if _show(p):
         return {"ok": True}
     return {"ok": False, "file": str(p)}
+
+
+def _show(path: Path) -> bool:
+    """Open a folder in Windows' file window, or a file with this PC's own app (tests replace this, so the
+    self-check never opens windows on your desktop)."""
+    if os.name != "nt":
+        return False
+    os.startfile(str(path))   # noqa: S606 — this PC's own file window, browser or picture viewer
+    return True
 
 
 PICTURE_ROLES = ("image", "sheet", "view", "option", "sample", "albedo", "reference")

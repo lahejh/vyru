@@ -136,7 +136,7 @@ class DriveChoiceTests(unittest.TestCase):
         settings = SimpleNamespace(get=lambda k: {"backup_folder": "", "backup_limit_gb": 1}.get(k))
         paths = SimpleNamespace(backups="/x/backups")
         with mock.patch.object(backup, "_fixed_drives", return_value=[]):
-            self.assertEqual(str(backup.store_folder(paths, settings)).replace("\\\\", "/"), "/x/backups/store")
+            self.assertEqual(Path(backup.store_folder(paths, settings)), Path("/x/backups") / "store")
         fake = Path(tempfile.mkdtemp())
         with mock.patch.object(backup, "_fixed_drives", return_value=[fake]):
             self.assertEqual(backup.store_folder(paths, settings), fake / backup.STORE_NAME)

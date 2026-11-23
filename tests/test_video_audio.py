@@ -361,14 +361,24 @@ class LipSyncTests(Base):
     the shapes, MOSS (stand-in) draws the mouth once per shape, the clip has the voice and the right length"""
 
     def fake_rhubarb(self):
+        """Rhubarb stand-in: the program file is there, and running it writes made-up cues (works on Windows too,
+        where a script can't stand in for rhubarb.exe)"""
+        from unittest import mock
+        from app import lipsync
         exe = self.app.paths.tools / "rhubarb" / "Rhubarb-Lip-Sync-1.14.0-Windows" / "rhubarb"
         exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.write_text("stand-in", encoding="utf-8")
         cues = {"mouthCues": [{"start": 0.0, "end": 0.2, "value": "X"}, {"start": 0.2, "end": 0.45, "value": "D"},
                               {"start": 0.45, "end": 0.6, "value": "A"}, {"start": 0.6, "end": 0.9, "value": "E"},
                               {"start": 0.9, "end": 1.0, "value": "X"}]}
-        exe.write_text("#!" + sys.executable + "\nimport json, sys\nout = sys.argv[sys.argv.index('-o') + 1]\n"
-                       f"open(out, 'w').write(json.dumps({cues!r}))\n", encoding="utf-8")
-        exe.chmod(0o755)
+        real = lipsync.mouth_cues
+
+        def run(args, **kw):
+            Path(args[args.index("-o") + 1]).write_text(json.dumps(cues), encoding="utf-8")
+
+        patch = mock.patch.object(lipsync, "mouth_cues", lambda app, audio, text="", runner=None: real(app, audio, text, runner=run))
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def test_mouth_shapes_clip(self):
         from unittest import mock

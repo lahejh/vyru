@@ -18,7 +18,7 @@ def temp_root() -> Path:
     for name in ("templates", "workflows", "web"):
         src = REPO / name
         if src.exists():
-            shutil.copytree(src, root / name)
+            shutil.copytree(src, root / name, ignore=shutil.ignore_patterns("examples"))   # not this PC's example pictures
     (root / "docs").mkdir(exist_ok=True)
     for doc in (REPO / "docs").glob("*.md"):
         shutil.copy(doc, root / "docs" / doc.name)

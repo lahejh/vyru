@@ -289,9 +289,16 @@ class SimplerScreenTests(AppTestCase):
         self.assertTrue(draws and all(s["params"]["style_ref"] == ref for s in draws))
 
     def test_open_file_only_inside_vyru(self):
+        """Opens only Vyru's own pages and pictures (and the self-check never opens a window on the desktop)"""
+        from unittest import mock
         from app.server import ApiError, route
-        with self.assertRaises(ApiError):
-            route(self.app, "POST", "/api/open-file", {}, {"path": "/etc/hostname"})
+        outside = self.root.parent / "made-up-outside.html"
+        outside.write_text("<p>made up</p>", encoding="utf-8")
+        self.addCleanup(outside.unlink)
         page = self.app.paths.root / "made-up-reader.html"
         page.write_text("<p>made up</p>", encoding="utf-8")
-        self.assertEqual(route(self.app, "POST", "/api/open-file", {}, {"path": str(page)})["ok"], False)
+        with mock.patch("app.server._show", return_value=True) as show:
+            with self.assertRaises(ApiError):
+                route(self.app, "POST", "/api/open-file", {}, {"path": str(outside)})
+            self.assertTrue(route(self.app, "POST", "/api/open-file", {}, {"path": str(page)})["ok"])
+        show.assert_called_once_with(page)
