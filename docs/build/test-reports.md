@@ -21,6 +21,16 @@ afterwards (runs 117–122).
   small?". Builds 40–85 s each.
 - AI Toolkit on 12 GB (run 121): 30 training steps on made-up faces at 768 px in 143 s with loading, 2.86 s a step,
   card memory peak 10.9 GB of 12; a LoRA file was made. Training on PC one works.
+- Small real test of what only ran with stand-ins (runs 123–128, test copies, `logs\small-tests-*`): Home — a typed
+  request planned in 13 s, picture in 34 s (it first asked for the style; now the usual style is used and shown as a
+  chip). Books — Gemma's plan 11 s, chapter 1 in 145 s (2,780 words), Word 42 KB and PDF 148 KB. Videos — Gemma's
+  edit from words (slow fades and a title) in 6 s, one Undo takes it back, saved for phone in 3 s (it first came out
+  as a strip between black bars; now another shape fills the frame, cropped where you set it). Microphone — a made-up
+  line spoken by Vyru's voice was heard back word for word in 22 s. People in 3D — MPFB 2.0.16 downloaded and turned
+  on by Blender; a body in 18 s with flat colour and outlines (first runs: no outlines, body settings and pose not
+  applied — fixed through MPFB's own macro dictionary, its rig's bone names and an outline line set). The pose from
+  words is still weak ("arms crossed" came out with the arms out), and bodies have no hair or clothes (that needs
+  MakeHuman's asset pack, another download).
 - Earlier the same day (run 118, before the 3D fixes): one part changed, drawn in a style, turntable (217 s for 3 s).
 
 ## 30-item build — 22–23 Nov 2026
