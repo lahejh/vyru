@@ -503,13 +503,14 @@ function jobRow(j) {
   const meta = [];
   const pausing = running && state.status && (state.status.paused || []).length;
   if (pausing) meta.push("stopping at the next safe point");
+  if (running && j.note) meta.push(j.note);
   if (running) { if (j.steps_total > 1) meta.push(`step ${Math.min(j.current_step + 1, j.steps_total)} of ${j.steps_total}${j.step_name ? ": " + j.step_name : ""}`);
   }
   if (tonight) meta.push(`starts tonight at ${tonightAt()}`);
   if (j.state === "waiting" && !tonight) meta.push("long job: it starts when you say so");
   if (j.state === "done") meta.push(`finished ${timeText(j.updated)}`);
   if (j.weight === "heavy" && !tonight && j.state !== "waiting") meta.push("long job");
-  return h("li", { "data-id": j.id, "data-sig": `${pausing ? "p" : ""}${j.state}|${Math.round((j.progress || 0) * 100)}|${j.step_name}|${(j.items || []).length}|${j.error_plain || ""}` },
+  return h("li", { "data-id": j.id, "data-sig": `${pausing ? "p" : ""}${j.note || ""}${j.state}|${Math.round((j.progress || 0) * 100)}|${j.step_name}|${(j.items || []).length}|${j.error_plain || ""}` },
     h("span", { class: "status " + status[0] }, status[1]),
     h("div", { class: "grow" }, h("div", {}, j.title), meta.length || (running && j.started) ? h("div", { class: "muted small" }, meta.join(" · "),
         running && j.started ? h("span", { class: "live-timer", "data-started": j.started, "data-progress": j.progress || 0 }, (meta.length ? " · " : "") + liveTime(j.started, j.progress)) : null) : null,

@@ -837,6 +837,7 @@ def _jobs_view(app) -> list[dict]:
         gone = {r["id"] for r in app.db.query(f"SELECT id FROM items WHERE deleted=1 AND id IN ({marks})", tuple(every))}
     for j in jobs:
         j["items"] = [i for i in j["items"] if i not in gone]
+        j["note"] = app.runner.notes.get(j["id"], "")   # what a running job waits for
     return jobs
 
 

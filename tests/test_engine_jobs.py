@@ -299,3 +299,65 @@ class ComfyUpdateTests(AppTestCase):
         used = comfywatch.vyru_nodes(self.app.paths)
         for node in ("KSampler", "IPAdapterAdvanced", "ControlNetApplyAdvanced", "CFGGuider"):
             self.assertIn(node, used)
+
+
+class WaitInsteadOfFailTests(AppTestCase):
+    """A job waits (and says why in the Queue) when ComfyUI is restarting or another program fills the card, and
+    carries on by itself; it fails with a clear message only after waiting"""
+
+    def flaky_block(self, error, times=1):
+        from app.blocks import REGISTRY, Block
+        calls = {"n": 0}
+
+        def run(ctx, params):
+            calls["n"] += 1
+            if calls["n"] <= times:
+                raise error
+            return {"ok": True}
+        REGISTRY["test.flaky"] = Block("test.flaky", "Flaky", "System", "light", None, "", run, 0, (), (), "built")
+        self.addCleanup(REGISTRY.pop, "test.flaky", None)
+        return calls
+
+    def test_waits_for_comfyui_to_come_back(self):
+        from unittest import mock
+        from app.clients.http import ServiceDown
+        from app.engine import jobs as J
+        calls = self.flaky_block(ServiceDown("ComfyUI", "http://127.0.0.1:8188"))
+        seen = []
+        alive = iter([False, True])
+        with mock.patch.object(self.app.comfy, "alive", side_effect=lambda: (seen.append(dict(self.app.runner.notes)), next(alive))[1]):
+            with mock.patch.object(self.app.runner, "wait_service_s", 5):
+                jid = self.app.jobs.create("made-up", steps("test.flaky"), "light")
+                self.app.runner.poll = 0.01
+                with mock.patch.object(self.app.runner._halt, "wait", return_value=False):
+                    self.app.runner.run_next()
+        self.assertEqual(self.app.jobs.get(jid)["state"], "done")
+        self.assertEqual(calls["n"], 2)
+        self.assertIn("Waiting for ComfyUI", list(seen[0].values())[0])
+        self.assertEqual(self.app.runner.notes, {})
+
+    def test_gives_up_with_a_clear_message(self):
+        from unittest import mock
+        from app.clients.http import ServiceDown
+        from app.engine import jobs as J
+        self.flaky_block(ServiceDown("ComfyUI", "http://127.0.0.1:8188"), times=9)
+        with mock.patch.object(self.app.comfy, "alive", return_value=False), mock.patch.object(self.app.runner, "wait_service_s", 0.05):
+            jid = self.app.jobs.create("made-up", steps("test.flaky"), "light")
+            with mock.patch.object(self.app.runner._halt, "wait", return_value=False):
+                self.app.runner.run_next()
+        job = self.app.jobs.get(jid)
+        self.assertEqual(job["state"], "failed")
+        self.assertIn("didn't answer for", job["error_plain"])
+
+    def test_waits_for_room_on_the_card(self):
+        from unittest import mock
+        from app.engine.gpu import DoesNotFit
+        calls = self.flaky_block(DoesNotFit(9000, 1200))
+        self.smi.used = 11000          # another program holds most of the card
+        free_later = iter([False, True])
+        with mock.patch.object(self.app.runner, "_card_free", side_effect=lambda need: next(free_later)), \
+                mock.patch.object(self.app.runner._halt, "wait", return_value=False):
+            jid = self.app.jobs.create("made-up", steps("test.flaky"), "light")
+            self.app.runner.run_next()
+        self.assertEqual(self.app.jobs.get(jid)["state"], "done")
+        self.assertEqual(calls["n"], 2)

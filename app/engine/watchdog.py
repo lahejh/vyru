@@ -43,12 +43,15 @@ def explain(error: BaseException) -> Problem:
     """Turn any failure into a plain message. Never includes prompts or story text."""
     if isinstance(error, PlainError):
         return Problem(error.code, error.plain, error.fix)
+    if type(error).__name__ == "DoesNotFit":
+        return Problem("card_busy", "The graphics card doesn't have enough free memory for this job right now "
+                       "(another program is using it).", "close_other")
     if type(error).__name__ == "HandoverFailed":
         return Problem("handover_failed", getattr(error, "plain", str(error)), "open_comfy")
     if isinstance(error, ServiceDown):
         if error.service == "ComfyUI":
-            return Problem("comfy_down", "Comfy Desktop is closed or not answering — open it, then press Retry.",
-                           "open_comfy")
+            return Problem("comfy_down", "ComfyUI isn't answering (Comfy Desktop is closed or still starting) — open "
+                           "it, then press Try again.", "open_comfy")
         if error.service == "Ollama":
             return Problem("ollama_down", "Ollama isn't answering — start it, then press Retry.", "start_ollama")
         if error.service == "SketchUp":
@@ -57,7 +60,8 @@ def explain(error: BaseException) -> Problem:
         return Problem("service_down", f"{error.service} isn't answering.")
     text = f"{type(error).__name__}: {error} {getattr(error, 'body', '')}"
     if OOM.search(text):
-        return Problem("out_of_memory", "The card ran out of memory. Vyru will try once more with lighter settings.",
+        return Problem("out_of_memory", "The graphics card ran out of memory for this job (it may be busy with "
+                       "another program).",
                        "lighter_settings", retry_lighter=True)
     if isinstance(error, TimeoutError):
         return Problem("timeout", "This step took far longer than expected and was stopped.", "lighter_settings",

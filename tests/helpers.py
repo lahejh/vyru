@@ -61,6 +61,7 @@ class AppTestCase(unittest.TestCase):
         # start the stand-in and set its port). The self-check on PC one once built made-up parts into an open model.
         self.app.settings.set("sketchup_port", closed_port())
         self.app.comfy_poll = 0.05   # the stand-in ComfyUI answers at once
+        self.app.runner.wait_service_s = self.app.runner.wait_card_s = 0.3   # waiting for a closed program: briefly
 
     def tearDown(self):
         self.app.close()

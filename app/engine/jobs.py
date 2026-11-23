@@ -14,7 +14,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..db import Database, dumps, loads
-from .watchdog import Problem, Watchdog, explain
+from .watchdog import PlainError, Problem, Watchdog, explain
+
+WAIT_FOR_SERVICE_S = 600    # ComfyUI or Ollama starting or restarting: wait this long before giving up
+WAIT_FOR_CARD_S = 1800      # another program holding the card's memory: wait this long for it to free up
 from .window import in_window
 
 STATES = ("queued", "waiting", "running", "paused", "stopped", "failed", "done")
@@ -165,6 +168,8 @@ class Runner:
         self._halt = threading.Event()
         self._last_tick = 0.0
         self.current_job: str | None = None
+        self.notes: dict[str, str] = {}   # what a running job is waiting for, in plain words (shown in the Queue)
+        self.wait_service_s, self.wait_card_s = WAIT_FOR_SERVICE_S, WAIT_FOR_CARD_S
         self.overnight_report: list[dict] = []
         self.started_at = time.time()
         self.store.recover()
@@ -361,11 +366,42 @@ class Runner:
             self.current_job = None
             self.publish_job(jid)
 
+    def _wait_for(self, jid: str, ready, note: str, limit: float, poll: float = 15.0) -> bool:
+        """Wait (the job stays running, the Queue says why) until ready() or the limit; False if it never got ready
+        or the job was stopped meanwhile."""
+        self.notes[jid] = note
+        self.publish_job(jid)
+        self.log.write("job_waiting", job=jid, why=note[:40])
+        t0 = time.monotonic()
+        try:
+            while time.monotonic() - t0 < limit:
+                if self._halt.is_set() or jid in self._stop_requests:
+                    return False
+                try:
+                    if ready():
+                        return True
+                except Exception:  # noqa: BLE001 - not ready yet
+                    pass
+                self._halt.wait(poll)
+            return bool(ready())
+        except Exception:  # noqa: BLE001
+            return False
+        finally:
+            self.notes.pop(jid, None)
+            self.publish_job(jid)
+
+    def _card_free(self, need_mb: int) -> bool:
+        r = self.monitor.read()
+        if not r.total_mb:
+            return True
+        return r.free_mb >= (need_mb or int(r.total_mb * 0.6))
+
     def _run_step(self, job: dict, idx: int, step: dict) -> None:
         jid = job["id"]
         block = self.blocks[step["block"]]
         attempts = 0
         lighter = False
+        waited_service = waited_card = False
         while True:
             attempts += 1
             ctx = StepContext(self, job, idx, lighter)
@@ -386,11 +422,44 @@ class Runner:
                 continue
             except Exception as e:  # noqa: BLE001
                 problem: Problem = explain(e)
+                # ComfyUI or Ollama starting or restarting: wait for it instead of failing at once
+                if problem.code in ("comfy_down", "ollama_down") and not waited_service:
+                    waited_service = True
+                    client, name = (self.app.comfy, "ComfyUI") if problem.code == "comfy_down" else (self.app.ollama, "Ollama")
+                    self.store.set_step(jid, idx, state="running")
+                    if self._wait_for(jid, client.alive, f"Waiting for {name} to answer (it may be starting or "
+                                      "restarting) — this carries on by itself.", self.wait_service_s,
+                                      poll=min(15.0, max(0.01, self.wait_service_s / 4))):
+                        attempts -= 1
+                        continue
+                    self.store.set_step(jid, idx, state="failed", finished=time.time())
+                    raise PlainError(f"{name} didn't answer for {max(1, round(self.wait_service_s / 60))} minutes. "
+                                     + ("Open Comfy Desktop (or let it finish starting)" if name == "ComfyUI"
+                                        else "Start Ollama") + ", then press Try again.",
+                                     problem.code, problem.fix) from e
                 self.store.set_step(jid, idx, state="failed", finished=time.time())
                 if problem.retry_lighter and attempts == 1:
                     self.log.write("retry_lighter", job=jid, step=idx, code=problem.code)
                     lighter = True
                     continue
+                # not enough card memory: another program may be using the card, so free Vyru's own models and
+                # wait for room instead of failing
+                if problem.code in ("out_of_memory", "card_busy") and not waited_card:
+                    waited_card = True
+                    need = int(getattr(e, "need_mb", 0) or 0)
+                    try:
+                        self.gpu.release_all()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    self.store.set_step(jid, idx, state="running")
+                    if self._wait_for(jid, lambda: self._card_free(need), "The graphics card is busy with another "
+                                      "program; this starts as soon as there is room.", self.wait_card_s,
+                                      poll=min(20.0, max(0.01, self.wait_card_s / 4))):
+                        attempts -= 1
+                        continue
+                    self.store.set_step(jid, idx, state="failed", finished=time.time())
+                    raise PlainError("The graphics card stayed too full for this job for half an hour (another "
+                                     "program is using it). Close it, then press Try again.", "card_busy") from e
                 raise
             finally:
                 self.watchdog.done(ctx.key)
@@ -455,8 +524,9 @@ class Runner:
     def publish_job(self, jid: str) -> None:
         job = self.store.get(jid)
         if job:
-            self.events.publish(f"job:{jid}", {k: job[k] for k in ("id", "title", "state", "progress", "weight",
-                                                                   "current_step", "error_plain")})
+            self.events.publish(f"job:{jid}", {**{k: job[k] for k in ("id", "title", "state", "progress", "weight",
+                                                                      "current_step", "error_plain")},
+                                                "note": self.notes.get(jid, "")})
 
     def morning_summary(self) -> dict:
         finished = [e for e in self.overnight_report if e["event"] == "done"]
