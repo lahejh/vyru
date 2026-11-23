@@ -14,7 +14,7 @@ MOSS_UNET = "moss_image_sft_int8_convrot.safetensors"
 MOSS_CLIP = "qwen3.5_9b_w4a8_gptq.safetensors"
 MOSS_VAE = "flux2-vae_small.safetensors"
 MOSS_EDIT_LORA = "moss_image_edit_lora_rank_64_bf16.safetensors"
-MOSS_EDIT_NEGATIVE = "nsfw, worst quality, bad anatomy, watermark, jpeg artifact"
+MOSS_EDIT_NEGATIVE = "worst quality, bad anatomy, watermark, jpeg artifact"
 
 H3_UNET = "minimax_h3_fl2va_pruned_int8_convrot.safetensors"
 H3_CLIP = "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors"
@@ -214,16 +214,16 @@ NOVA_CKPT = "NovaAnimeXL_IL_v19.safetensors"
 NOVA_IPADAPTER = "noobIPAMARK1_mark1.safetensors"
 NOVA_CLIP_VISION = "CLIP-ViT-bigG-14-laion2B-39B-b160k.safetensors"
 NOVA_OPENPOSE = "noob_openpose_pre.safetensors"
-# both learned from Danbooru, so both get its "safe for everyone" rating and the unsafe ones as negatives (a real
-# check, 23 Nov 2026: Nova put a white splatter on a woman's face in a plain close-up asked as "Mira narrows her eyes")
-ANIMA_QUALITY = ("masterpiece, best quality, safe. One single full-frame illustration of one moment, with no panel borders "
+# Content comes from the words asked (the user's decision, 23 Nov 2026): no built-in rating or content negatives. The one
+# rule kept: nothing sexual with characters who are children (by the age on their card) — see CHILD_* and story/tags.py.
+ANIMA_QUALITY = ("masterpiece, best quality. One single full-frame illustration of one moment, with no panel borders "
                  "and no split frames. Thin clean lines, smooth soft gradient cel shading.")
-ANIMA_NEGATIVE = ("worst quality, low quality, blurry, jpeg artifacts, speech bubble, text, nsfw, explicit, suggestive, "
-                  "nudity, bodily fluids")
-NOVA_QUALITY = "masterpiece, best quality, amazing quality, very aesthetic, absurdres, newest, general"
+ANIMA_NEGATIVE = "worst quality, low quality, blurry, jpeg artifacts, speech bubble, text"
+NOVA_QUALITY = "masterpiece, best quality, amazing quality, very aesthetic, absurdres, newest"
 NOVA_NEGATIVE = ("worst quality, low quality, lowres, bad anatomy, bad hands, extra digits, jpeg artifacts, watermark, "
-                 "signature, speech bubble, text, nsfw, explicit, sensitive, suggestive, nude, bodily fluids, cum, "
-                 "saliva, liquid on face")
+                 "signature, speech bubble, text")
+CHILD_RATING = {"anima": "safe", "nova": "general"}   # only when a character under 18 is in the picture
+CHILD_NEGATIVE = "nsfw, explicit, sensitive, suggestive, nude, sexual"
 
 
 def anima_layout(steps: int = 10, cfg: float = 1.0, shift: float = 3.0, from_sketch: bool = False,

@@ -346,12 +346,6 @@ def _likeness(ctx, params, src: Path) -> list[dict]:
     return chars or [{"name": "the person", "references": [str(src)]}]
 
 
-SKIN = re.compile(r"\b(very dark|dark brown|dark|deep brown|brown|black|tan|tanned|olive|light brown|pale|fair|light|"
-                  r"porcelain)[- ]skin(ned)?\b", re.I)
-DARK_WORDS = ("very dark", "dark brown", "dark", "deep brown", "brown", "black")
-LIGHT_WORDS = ("pale", "fair", "light", "porcelain")
-
-
 def _people_words(ctx, params) -> tuple[str, list[str]]:
     """When the picture came from Vyru with library characters, their own words (look, outfit, never-changing
     traits) go into the instruction, and a skin tone they have is guarded in the negative prompt: the first
@@ -365,14 +359,16 @@ def _people_words(ctx, params) -> tuple[str, list[str]]:
     for c in chars:
         card = c.get("card") or {}
         look = ch.appearance(card)
-        text = " ".join([look, str(card.get("description") or "")])
-        tone = SKIN.search(text)
-        skin = f"{tone.group(1).lower()} skin" if tone else ""
+        from .story.reader import read_look
+        read = read_look(ctx, {"appearance": look, "description": card.get("description"), "read": card.get("read")})
+        skin = str(read.get("skin") or "").strip()   # Gemma read the card's words (no word list)
+        if skin and "skin" not in skin.lower():
+            skin += " skin"
         if look or skin:
             lines.append(f"{c['name']} keeps their look: {look or skin}" + (f"; their skin stays {skin}" if skin and skin not in look else "") + ".")
-        if tone and tone.group(1).lower() in DARK_WORDS:
+        if read.get("skin_tone") == "dark":
             negative += ["pale skin", "light skin", "fair skin", "lighter skin tone"]
-        elif tone and tone.group(1).lower() in LIGHT_WORDS:
+        elif read.get("skin_tone") == "light":
             negative += ["dark skin", "tanned skin", "darker skin tone"]
     return " ".join(lines), negative
 

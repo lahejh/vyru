@@ -29,27 +29,27 @@ class Setting:
 
 
 LABELS = {
-    "ollama_url": "Ollama address", "comfy_url": "ComfyUI address", "comfy_output_dir": "ComfyUI output folder",
-    "comfy_models_dir": "ComfyUI models folder", "blender_exe": "Blender program", "sketchup_port": "SketchUp add-on port",
-    "guide_model": "Guide model", "port": "Vyru page port", "temp_pause_c": "Pause at (°C)",
+    "ollama_url": "Gemma's address (Ollama)", "comfy_url": "Picture and video maker's address (ComfyUI)", "comfy_output_dir": "Picture maker's output folder",
+    "comfy_models_dir": "Picture maker's models folder", "blender_exe": "Blender program", "sketchup_port": "SketchUp add-on port",
+    "guide_model": "Model that guides you", "port": "Vyru page port", "temp_pause_c": "Pause at (°C)",
     "temp_resume_c": "Carry on under (°C)", "temp_sustain_s": "Hot for (seconds)", "game_resume": "After a game",
     "game_list": "My games", "not_games": "Not games", "seen_games": "Games Vyru has seen", "game_pause": "Pause for games", "overnight_start": "Overnight from", "overnight_end": "Overnight until",
     "stall_seconds": "Stuck after (seconds)", "question_level": "Questions before starting",
-    "max_redraws": "Automatic redraws", "check_device": "Checks run on", "look_picks": "Look-test picks",
+    "max_redraws": "Automatic redraws", "check_device": "Quality checks run on", "look_picks": "Look-test picks",
     "low_space_gb": "Low-space warning (GB)", "budget_total_gb": "Total budget (GB)",
     "backups": "Backups", "backup_limit_gb": "Backup size limit (GB)", "backup_folder": "Backup folder",
     "budget_project_gb": "Budget per project (GB)", "update_check": "Update check", "internet_allowed": "Internet use",
     "mode": "Mode", "theme": "Theme", "text_size": "Text size", "aitoolkit_dir": "AI Toolkit folder",
     "aitoolkit_python": "AI Toolkit's Python", "storyboard_previews": "Storyboard previews",
-    "video_redraws": "Automatic video remakes", "video_quality": "Video quality", "smoothing_model": "Smoothing model",
-    "audio_python": "Audio Python", "voice_language": "Voice language", "music_duck_db": "Music under voices (dB)",
+    "video_redraws": "Automatic video remakes", "video_quality": "Video quality", "smoothing_model": "Smoother video",
+    "audio_python": "Voices and sounds: Python", "voice_language": "Voice language", "music_duck_db": "Music under voices (dB)",
 }
 
 
 SETTINGS: list[Setting] = [
     # connections (this PC only)
-    Setting("ollama_url", "http://127.0.0.1:11434", "Where Ollama answers on this PC."),
-    Setting("comfy_url", "http://127.0.0.1:8188", "Where ComfyUI (Comfy Desktop) answers on this PC."),
+    Setting("ollama_url", "http://127.0.0.1:11434", "Where Gemma (through Ollama) answers on this PC."),
+    Setting("comfy_url", "http://127.0.0.1:8188", "Where the part of Vyru that makes pictures and videos (Comfy Desktop) answers on this PC."),
     Setting("comfy_output_dir", "", "ComfyUI's output folder; Vyru deletes ComfyUI's own copies after saving."),
     Setting("comfy_models_dir", "", "ComfyUI's models folder, used to check and install models."),
     Setting("blender_exe", "", "Path to blender.exe, run in the background without its window."),
@@ -57,9 +57,9 @@ SETTINGS: list[Setting] = [
     Setting("guide_model", "", "Local model that guides you. Empty means the Gemma model Ollama has."),
     Setting("port", 8790, "Port of Vyru's page on this PC.", minimum=1024, maximum=65535),
     # engine room
-    Setting("temp_pause_c", 85, "Pause at the next safe point if the card stays this hot (°C) for the time below.", minimum=60, maximum=89),
-    Setting("temp_resume_c", 75, "Carry on once the card is back under this temperature (°C).", minimum=50, maximum=85),
-    Setting("temp_sustain_s", 60, "How long (seconds) the card must stay hot before Vyru pauses; shorter spikes are ignored.", minimum=10, maximum=600),
+    Setting("temp_pause_c", 85, "Pause at the next safe point if the graphics card stays this hot (°C) for the time below.", minimum=60, maximum=89),
+    Setting("temp_resume_c", 75, "Carry on once the graphics card is back under this temperature (°C).", minimum=50, maximum=85),
+    Setting("temp_sustain_s", 60, "How long (seconds) the graphics card must stay hot before Vyru pauses; shorter spikes are ignored.", minimum=10, maximum=600),
     Setting("game_pause", "auto", "Automatic: when a game starts, Vyru stops at the next safe point and frees the graphics "
             "card. Off: only Pause everything pauses (a game and a big job may then fight over the card's memory).",
             choices=("auto", "off")),
@@ -75,15 +75,15 @@ SETTINGS: list[Setting] = [
     Setting("max_redraws", 3, "Automatic redraws of a picture that fails the checks, before it waits for you.", minimum=0, maximum=10),
     Setting("look_picks", {}, "The model you picked in a look test, per kind of picture (for example the realistic "
             "look test); Vyru then uses it for that kind of picture until you change it."),
-    Setting("check_device", "cpu", "Where the quality checks' measuring models run: the processor keeps the card free for "
-            "ComfyUI between redraws; the card (DirectML) is faster but shares memory with ComfyUI.", choices=("cpu", "gpu")),
+    Setting("check_device", "cpu", "Where the quality checks run: the processor keeps the graphics card free for making "
+            "pictures between redraws; the graphics card is faster but shares its memory with them.", choices=("cpu", "gpu")),
     # video and audio
-    Setting("video_redraws", 1, "Times a clip whose faces drift from the reference is made again (video is slow on 12 GB).", minimum=0, maximum=3),
-    Setting("video_quality", "normal", "Video size: draft (fast), normal or high (slow on 12 GB).", choices=("draft", "normal", "high")),
-    Setting("smoothing_model", "", "Frame-interpolation model for smoother video (installed through Models and updates)."),
+    Setting("video_redraws", 1, "Times a clip is made again when its faces drift from the reference (video is slow on this graphics card).", minimum=0, maximum=3),
+    Setting("video_quality", "normal", "Video size: draft (fast), normal or high (slow on this graphics card).", choices=("draft", "normal", "high")),
+    Setting("smoothing_model", "", "Adds in-between frames for smoother video (get it under Models)."),
     Setting("audio_python", "", "Python of Vyru's audio environment (python\\audio); empty means the usual place."),
     Setting("voice_language", "en", "Language voices speak when a voice has none of its own."),
-    Setting("music_duck_db", -14, "How far music dips under voices on the timeline (dB).", minimum=-40, maximum=0),
+    Setting("music_duck_db", -14, "How far music dips under voices in a video (dB).", minimum=-40, maximum=0),
     Setting("starter_removed", [], "Starter materials you deleted for good; they are not added again."),
     # storage
     Setting("low_space_gb", 50, "Warn when free space on the drive drops below this (GB).", minimum=1, maximum=2000),

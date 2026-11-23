@@ -5,10 +5,9 @@ panel, long lines split). The style words now come from Vyru's style kits (promp
 """
 import re
 
-from ..prompts import EXTRA_NEGATIVE, FRAME, NO_TEXT, PEOPLE_NEGATIVE, YOUNG_NEGATIVE
+from ..prompts import EXTRA_NEGATIVE, FRAME, NO_TEXT, PEOPLE_NEGATIVE
 from .store import find_character, norm
 
-GENERIC = ("unnamed", "unknown", "extra", "crowd", "people", "soldiers", "guards", "students", "villagers", "team", "group")
 _PEOPLE_WORDS = re.compile(r"\b(face|faces|hair|expressions?|adults?|armou?r|metal|costumes?|clothing|skin|eyes)\b", re.I)
 
 
@@ -77,17 +76,15 @@ def panel_prompt(style, panel, cast, change=""):
         parts.append(" ".join(f"{name}" + (f" ({place})" if place else "") + ": "
                               + ((face if (close and face) else look).strip().rstrip(".")) + "."
                               for name, look, place, age, face in cast))
-        generic = any(any(g in name.lower() for g in GENERIC) for name, *_ in cast)
-        if not generic:
+        crowd = bool((panel.get("read") or {}).get("crowd")) or any(name == "Unnamed person" for name, *_ in cast)
+        if not crowd:
             n = len(cast)
             humans = all(age is not None for _, _, _, age, _ in cast)
-            adults = humans and all(age >= 18 for _, _, _, age, _ in cast)
             if n == 1:
-                line = "Only one person in the picture, no duplicates" + (", clearly a grown adult" if adults else "")
+                line = "Only one person in the picture, no duplicates"
             else:
                 word = "people" if humans else "figures"
-                line = (f"Exactly {'two' if n == 2 else n} {word} in the picture, each appearing only once"
-                        + (", clearly grown adults, not teenagers" if adults else ""))
+                line = f"Exactly {'two' if n == 2 else n} {word} in the picture, each appearing only once"
             parts.append(line + ".")
         parts.append("Characters look at each other or at what they react to, not at the camera"
                      + (" unless they face the viewer." if any("viewer" in pl for _, _, pl, _, _ in cast) else "."))
@@ -102,7 +99,7 @@ def panel_prompt(style, panel, cast, change=""):
         parts.append(f"Mood: {panel['mood'].strip().rstrip('.')}.")
     if change:
         parts.append("Important: " + change.strip())
-    parts += [FRAME, NO_TEXT]
+    parts += [FRAME, "" if (panel.get("read") or {}).get("text_wanted") else NO_TEXT]   # text only when the words ask
     return " ".join(x for x in parts if x)
 
 
@@ -111,47 +108,49 @@ def panel_negative(base, cast):
     neg.append(EXTRA_NEGATIVE)  # Vyru's proven lines: no comic page, no duplicates, no text
     if not cast:
         neg.append(PEOPLE_NEGATIVE)
-    elif all(age is not None and age >= 18 for _, _, _, age, _ in cast) and "teenager" not in base:
-        neg.append(YOUNG_NEGATIVE)
     return ", ".join(neg)
 
 
-_SKIN = re.compile(r"((?:[\w-]+,?\s+){1,3})skin\b", re.I)
-_NOT_SKIN_WORDS = {"with", "has", "have", "and", "a", "an", "the", "she", "he", "they", "her", "his", "their", "of"}
-
-
-def close_up_face(face: str, look: str) -> str:
+def close_up_face(face: str, skin: str) -> str:
     """The close-up words keep the skin tone of the full look (a real check: a woman with warm, toasted-almond
-    skin came out pale in every close-up, because her face line didn't say it)."""
+    skin came out pale in every close-up, because her face line didn't say it). skin: the card's skin words as
+    Gemma read them."""
     face = face.strip()
-    if not face or "skin" in face.lower():
+    if not face or "skin" in face.lower() or not (skin or "").strip():
         return face
-    m = _SKIN.search(look or "")
-    if not m:
-        return face
-    words = m.group(1).split()
-    while words and words[0].strip(",").lower() in _NOT_SKIN_WORDS:
-        words.pop(0)
-    if not words:
-        return face
-    return face.rstrip(".") + f"; {' '.join(words)} skin."
+    skin = skin.strip().rstrip(".")
+    return face.rstrip(".") + f"; {skin}{'' if 'skin' in skin.lower() else ' skin'}."
 
 
 def cast_for(chars, panel):
-    """Who is in a panel, as (name, look, place, age, face) for the prompt."""
+    """Who is in a panel, as (name, look, place, age, face) for the prompt. What the scene says about them right now
+    (wet hair, a bleeding cut) comes first and replaces their usual look where the two differ; a state the story
+    started earlier carries on until the story ends it (or you press End this now); scars stay."""
     cast = []
     placement = panel.get("placement") or {}
+    looks = {norm(x.get("name", "")): (x.get("now") or "").strip() for x in panel.get("looks") or [] if isinstance(x, dict)}
     for name in panel.get("characters", []):
         c = find_character(chars, name)
         pl = placement.get(name) or {}
         place = place_words(pl.get("position"), pl.get("facing"))
         if c and c.get("appearance"):
             look = re.sub(r"^\s*" + re.escape(c["name"]) + r"\s*[:\-–]\s*", "", c["appearance"])
+            now = looks.get(norm(name)) or looks.get(norm(c["name"])) or (c.get("look_now") or "").strip()
+            marks = [m for m in c.get("marks") or [] if m]
+            if marks:
+                look = look.rstrip(". ") + ". Always: " + "; ".join(marks)
+            if now:
+                look = f"Right now: {now.rstrip('.')} (this replaces their usual look where the two differ). Usually: " + look
             age = age_of(c["appearance"]) or age_of(c.get("face")) or age_of(c.get("description"))
-            cast.append((c["name"], look, place, age, close_up_face(c.get("face") or "", look)))
+            face = close_up_face(c.get("face") or "", (c.get("read") or {}).get("skin") or "")
+            if now and face:
+                face = f"Right now: {now.rstrip('.')}. " + face
+            cast.append((c["name"], look, place, age, face))
         elif name:
+            now = looks.get(norm(name))
             cast.append(("Unnamed person" if norm(name) in ("unnamed", "unknown", "extra") else name,
-                         "a background character in plain clothes drawn as simple flat shapes", place, None, ""))
+                         (f"{now}; " if now else "") + "a background character in plain clothes drawn as simple flat shapes",
+                         place, None, ""))
     return cast
 
 

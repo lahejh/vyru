@@ -20,8 +20,8 @@ from .store import StoryStore, find_character, norm
 
 
 def _proper_name(name: str) -> bool:
-    from .panels import GENERIC
-    return bool(name) and name[0].isupper() and len(name) <= 40 and not any(g in name.lower() for g in GENERIC)
+    """Looks like a name (Gemma already listed them as people in its character updates)."""
+    return bool(name) and name[0].isupper() and len(name) <= 40
 
 
 def words(text: str) -> int:
@@ -143,6 +143,9 @@ class Writer:
             self.store.snapshot(n)
             self._log("chapter_done", n=n, secs=round(time.time() - t0))
             done.append(n)
+            if self.store.story().get("stop_after_chapter"):   # "Stop after this chapter"
+                self.store.update_story({"stop_after_chapter": False})
+                break
         return done
 
     def ensure_outline(self, n: int, batch_end: int, note: str) -> None:
@@ -215,7 +218,9 @@ class Writer:
             ch["scenes_text"][i] = text
             self.store.save_chapter(n, ch)  # saved after every scene
 
-        body = self.polish("\n\n* * *\n\n".join(ch["scenes_text"]))
+        from .rules import is_on
+        joined = "\n\n* * *\n\n".join(ch["scenes_text"])
+        body = self.polish(joined) if is_on(s, "repeats") else joined
         self.store.save_chapter_text(n, f"# Chapter {n}: {ch['title']}\n\n{body}\n")
         ch["written"], ch["words"] = True, words(body)
         self.store.save_chapter(n, ch)
@@ -298,6 +303,14 @@ class Writer:
                 if c:
                     c["state"] = (cu.get("state") or c.get("state", "")).strip()
                     c["last_seen"] = n
+                    # what you'd see now: it goes into every panel until the story ends it (or you press End this now)
+                    if cu.get("look_ends"):
+                        c["look_now"] = ""
+                    elif (cu.get("look_now") or "").strip():
+                        c["look_now"], c["look_since"] = cu["look_now"].strip(), n
+                    lasting = (cu.get("lasting") or "").strip()
+                    if lasting and lasting.lower() not in [m.lower() for m in c.get("marks") or []]:
+                        c["marks"] = list(c.get("marks") or []) + [lasting]   # injuries become scars that stay
                 elif _proper_name(name) and norm(name) not in known and not any(
                         norm(name) == norm(x.get("name", "")) for x in upd.get("new_characters", []) or []):
                     # someone the memory already treats as known, but who has no card yet (the hero of an
@@ -315,6 +328,12 @@ class Writer:
                              "description": "", "personality": nc.get("personality", ""),
                              "appearance": nc.get("appearance", ""), "face": "", "state": "", "origin": origin,
                              "confirmed": origin != "import", "first_chapter": n, "last_seen": n, "library_id": ""})
+            if (upd.get("time") or upd.get("weather") or "").strip():
+                mem.setdefault("timeline", {})[str(n)] = {"time": (upd.get("time") or "").strip(),
+                                                          "weather": (upd.get("weather") or "").strip()}
+            for k in upd.get("knows", []) or []:
+                if (k.get("who") or "").strip() and (k.get("what") or "").strip():
+                    mem.setdefault("knows", []).append({"who": k["who"].strip(), "what": k["what"].strip(), "since": n})
             for t in upd.get("threads_opened", []) or []:
                 if (t or "").strip():
                     mem["threads"].append({"id": f"T{mem['next_thread']}", "text": t.strip(), "opened": n,

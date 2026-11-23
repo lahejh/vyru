@@ -25,7 +25,9 @@ OUTLINE_SCHEMA = obj({"arc_title": S, "arc_goal": S, "chapters": arr(obj({"numbe
 SCENE_PLAN_SCHEMA = obj({"title": S, "scenes": arr(obj({"beat": S, "location": S, "characters": arr(S), "is_fight": B}))})
 MEMORY_SCHEMA = obj({
     "summary": S,
-    "character_updates": arr(obj({"name": S, "state": S})),
+    "character_updates": arr(obj({"name": S, "state": S, "look_now": S, "look_ends": B, "lasting": S})),
+    "time": S, "weather": S,
+    "knows": arr(obj({"who": S, "what": S})),
     "new_characters": arr(obj({"name": S, "role": S, "personality": S, "appearance": S})),
     "threads_opened": arr(S),
     "threads_resolved": arr(S),
@@ -41,12 +43,15 @@ SCRIPT_SCHEMA = obj({"panels": arr(obj({
                            "position": {"type": "string", "enum": ["left", "center", "right", "background"]},
                            "facing": {"type": "string", "enum": ["left", "right", "viewer", "away"]}})),
     "action": S, "mood": S,
+    "looks": arr(obj({"name": S, "now": S})),
+    "hook": B, "cliffhanger": B, "space_after": {"type": "string", "enum": ["none", "short", "long"]},
     "dialogue": arr(obj({"speaker": S, "type": {"type": "string",
                                                  "enum": ["speech", "thought", "shout", "monologue", "threat",
                                                           "narration", "caption", "system", "sfx"]},
                          "text": S})),
 }))})
 CHECK_SCHEMA = obj({"has_text": B, "matches": B, "facing_ok": B, "single_image": B, "duplicate": B, "problem": S,
+                    "looks_ok": B, "extra": S,
                     "speaker_side": {"type": "string", "enum": ["left", "center", "right", "none"]},
                     "free_corner": {"type": "string", "enum": ["top-left", "top-right"]}})
 
@@ -69,6 +74,15 @@ def memory_pack(project, chars, mem, upto, recent=5, max_chars=24):
     for label, key in (("World", "world"), ("Power system", "power_system"), ("Tone", "tone"), ("World rules", "rules")):
         if g.get(key):
             out.append(f"{label}: {_clip(g[key], 1500)}")
+    plan = project.get("plan") or {}
+    bits = [f"Point of view: {plan['pov']}" if plan.get("pov") else "", f"Tense: {plan['tense']}" if plan.get("tense") else ""]
+    for label, key in (("The ending", "ending"), ("How the main character changes", "change"), ("The first big turn", "turn")):
+        v = (plan.get("answers") or {}).get(key)
+        if v and v != "not sure yet":
+            bits.append(f"{label}: {_clip(v, 400)}")
+    if any(bits):
+        out.append("\n=== THE PLAN ===")
+        out += [b for b in bits if b]
 
     out.append("\n=== CHARACTERS (current state) ===")
     ranked = sorted(chars, key=lambda c: (c.get("origin") != "user", -(c.get("last_seen") or 0)))[:max_chars]
@@ -80,6 +94,8 @@ def memory_pack(project, chars, mem, upto, recent=5, max_chars=24):
             line += ": " + _clip(c["personality"], 450)
         if c.get("state"):
             line += " | NOW: " + _clip(c["state"], 450)
+        if c.get("look_now"):
+            line += " | LOOKS NOW: " + _clip(c["look_now"], 200)
         out.append(line)
 
     covered = set()
@@ -101,6 +117,14 @@ def memory_pack(project, chars, mem, upto, recent=5, max_chars=24):
     if not nums and not mem.get("arcs"):
         out.append("\n(This is the very beginning of the story.)")
 
+    knows = [k for k in mem.get("knows", []) if int(k.get("since") or 0) < upto][-40:]
+    if knows:
+        out.append("\n=== WHO KNOWS WHAT ===")
+        for k in knows:
+            out.append(f"- {k['who']} knows (since ch {k.get('since', '?')}): {_clip(k['what'], 200)}")
+    t = mem.get("timeline", {}).get(str(upto - 1)) if mem.get("timeline") else None
+    if t:
+        out.append(f"\nAT THE END OF THE LAST CHAPTER: {t.get('time') or ''} {('· ' + t['weather']) if t.get('weather') else ''}".rstrip())
     open_threads = [t for t in mem.get("threads", []) if not t.get("resolved")]
     if open_threads:
         out.append("\n=== OPEN PLOT THREADS ===")
@@ -110,15 +134,9 @@ def memory_pack(project, chars, mem, upto, recent=5, max_chars=24):
 
 
 def writer_system(project):
+    from .rules import instructions
     return (f"You are the author of a long-running serialized web novel that may be adapted into a webtoon. "
-            f"Write in {project.get('language') or 'English'}.\n"
-            "Keep strict continuity with the story memory you are given: names, power levels, injuries, items, "
-            "relationships, locations and open plot threads. Never contradict it.\n"
-            # added in Vyru after the first real check: small models repeat their favourite constructions
-            "Write clean, varied prose: never reuse a sentence pattern (such as \"it didn't just X; it Y\") or a "
-            "striking word within a chapter, and prefer concrete action and dialogue to stacked adjectives.\n"
-            "Follow the author's writing rules exactly, including tone and humour:\n"
-            + ((project.get("writing_rules") or "").strip() or "(none given)"))
+            f"Write in {project.get('language') or 'English'}.\n" + instructions(project))
 
 
 # ---------------------------------------------------------------- setup
@@ -260,6 +278,9 @@ CHAPTER {n} TEXT:
 TASK: Update the story memory after chapter {n}.
 - summary: 120-200 words covering every important event, reveal and change in this chapter, in order.
 - character_updates: for every known character whose situation changed, their FULL current state in 1-3 sentences: power level or rank, skills, injuries, items, location, relationships, current goal. Exact names.
+  look_now: what you would SEE now that differs from their usual look, in plain words (wet hair, a bandaged arm, a torn sleeve, blood on the cheek), or "" when nothing differs. look_ends: true when the chapter says it's over (washed, healed, changed clothes). lasting: a mark that stays for good from now on (a scar), else "".
+- time: when the chapter ends (time of day, and the day or date if the story says). weather: the weather then, if the story says.
+- knows: each new thing a character learned in this chapter that they didn't know before, as {{"who", "what"}}.
 - new_characters: only characters who appear for the first time in this chapter and will matter again. role; personality (motivation, flaw, how they speak); appearance (visual only: start with the exact age, e.g. "a 30-year-old Korean man", then build, hair, eyes, distinctive marks, and the outfit garment by garment as plain flat shapes with colours).
 - threads_opened: new mysteries, promises, enemies or setups that need a payoff later. One sentence each.
 - threads_resolved: ids of open threads this chapter paid off. Open thread ids: {ids}."""
@@ -328,7 +349,8 @@ CAMERA (vary it like a real manhwa)
 ACTING
 - "action" says what we see: the pose, the expression, what is in whose hands, important objects. 1-3 sentences.
 - Characters act and look at each other or at what they react to. Nobody poses for the camera.
-- Refer to characters only by name. Never describe their looks; the artist has their model sheets.
+- Refer to characters only by name. Never describe their usual looks; the artist has their model sheets.
+- "looks": for each person whose look in THIS panel differs from usual because of what the text says (hair wet in the shower, a fresh cut that bleeds, a bandage, sleepwear, a rain-soaked coat, a towel), say in plain words what we see. Take it from the chapter's words only; leave it empty when nothing differs.
 - "characters": everyone visible, each with "position" (left, center, right, or background) and "facing" (left, right, viewer, or away = seen from behind). People who talk or fight face each other: the one on the left faces right, the one on the right faces left.
 - Keep screen direction inside a scene: whoever starts on the left stays on the left unless the text says they move.
 - "characters" can be empty for scenery or object close-ups. Use "Unnamed" for extras.
@@ -345,7 +367,11 @@ DIALOGUE
 - At most 3 entries per panel, and each at most 15 words. Split longer lines across panels. Types: speech, thought, shout, monologue (a character's inner voice), threat (a menacing line), narration, caption (a place or time label), system (a game-style system message, only in stories that have them), sfx.
 - "flashback" is true on panels set in the past.
 - Keep the important lines and each character's voice; cut exposition.
-- Keep continuity from panel to panel: hands, weapons, injuries, clothes, positions, light direction."""
+- Keep continuity from panel to panel: hands, weapons, injuries, clothes, positions, light direction.
+
+PACING
+- "hook": true on the opening panel when it is built to grab the reader. "cliffhanger": true on the last panel when the chapter ends on suspense.
+- "space_after": "long" after a reveal or before a big moment (the scroll pauses), "short" between quick beats, "none" inside a fast run."""
     return [{"role": "system", "content": "You are a webtoon storyboard writer adapting a novel chapter into a Korean webtoon episode."},
             {"role": "user", "content": user}]
 
@@ -366,6 +392,8 @@ Look at the image and answer:
 - facing_ok: does every character face the way the description says (left/right, toward the person they talk to or the thing they attack)? False if someone faces the wrong way.
 - single_image: is this ONE single picture? False if it looks like a comic page with several panels, a grid, a split screen or inset frames.
 - duplicate: is the same character drawn twice in the picture?
+- looks_ok: does each person look the way "right now" says for them (for example wet hair, a bleeding cut)? True if nothing is said about it.
+- extra: anything the picture shows that this moment didn't ask for (someone extra, bare skin, blood, a weapon, an object that doesn't belong), in a few words; empty if nothing.
 - problem: if something is wrong, one short sentence saying what to fix. Otherwise an empty string.
 - speaker_side: where is {first or "the person who speaks"}'s face in the image: left, center or right? "none" if nobody speaks or you can't tell.
 - free_corner: which top corner has no face or important detail, so a speech bubble can go there: top-left or top-right?"""

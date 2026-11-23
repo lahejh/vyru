@@ -55,6 +55,11 @@ class PageSmoke(AppTestCase):
         lib.add("material", "Made-up oak", files={"image": [str(f)]}, builtin=True, tags=["material", "starter"])
         lib.add("character", "Made-up Mira", files={"sheet": [str(f)]}, data={"state": "ready", "card": {"look": "short silver hair"}})
         self.pid = pid
+        import copy
+        from app import layout3d as L
+        spec = L.build_spec(copy.deepcopy(L.EXAMPLES[0]["answer"]), {"width": 120, "depth": 90, "height": 100})
+        self.design = lib.add("place", "Made-up mug", data={"spec": spec, "history": [], "what": "a mug", "fixed": "The handle now touches the cup."},
+                              files={"image": [str(f)]}, tags=["design", "3d"], project_id=pid)
         self.httpd = serve(self.app, port=closed_port())
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}/"
 
@@ -93,6 +98,35 @@ class PageSmoke(AppTestCase):
             self.assertIn("Say what to change", page.inner_html("#content"))
             if SHOTS:
                 page.screenshot(path=str(SHOTS / "item.png"), full_page=True)
+            # a video in progress: player, Save video, the + line, a clip's strip under the player
+            vid = page.evaluate(f"api('videos', {{name: 'Made-up harbour film', project: '{self.pid}', add: ['{self.pic}', '{self.pic}']}}).then((v) => v.id)")
+            page.evaluate(f"state.project = '{self.pid}'; show('videos', {{id: '{vid}'}})")
+            page.wait_for_selector(".clip.video", timeout=5000)
+            text = page.inner_text("#content")
+            for words in ("← All my videos", "Save video", "+ Voice", "+ Music", "+ Sound", "+ Text", "Your clips"):
+                self.assertIn(words, text)
+            page.click(".clip.video >> nth=0")
+            page.wait_for_selector(".clipstrip:not(.hidden)")
+            self.assertIn("Fade:", page.inner_text(".clipstrip"))
+            self.assertIn("Move the camera", page.inner_text(".clipstrip"))
+            if SHOTS:
+                page.screenshot(path=str(SHOTS / "video-editor.png"), full_page=True)
+            # a design: the 3D view, the size line, the three buttons, a part's exact numbers
+            page.evaluate(f"state.project = '{self.pid}'; show('design3d', {{id: '{self.design}'}})")
+            page.wait_for_selector(".v3dwrap", timeout=5000)
+            text = page.inner_text("#content")
+            for words in ("12 × 9 × 10 cm overall", "Turn it around", "Change it", "Export", "Gemma fixed"):
+                self.assertIn(words, text)
+            if page.query_selector("canvas.v3d"):
+                page.mouse.move(*(lambda b: (b["x"] + b["width"] / 2, b["y"] + b["height"] / 2))(page.query_selector("canvas.v3d").bounding_box()))
+                page.wait_for_timeout(300)
+            if SHOTS:
+                page.screenshot(path=str(SHOTS / "design.png"), full_page=True)
+            page.click("text=Export")
+            page.wait_for_selector("text=For 3D printing (STL)")
+            if SHOTS:
+                page.screenshot(path=str(SHOTS / "design-export.png"))
+            page.keyboard.press("Escape")
             page.evaluate("show('home')")
             page.wait_for_selector("#cmd")
             page.fill("#cmd", "a made-up lighthouse at dusk")

@@ -191,17 +191,26 @@ def _timeline_render(ctx, params):
     preset = params.get("preset") or t.data.get("shape", "landscape")
     folder = ctx.app.output_folder(ctx.job)
     folder.mkdir(parents=True, exist_ok=True)
-    out = folder / f"{''.join(ch for ch in t.data['name'] if ch.isalnum() or ch in ' -_')[:40].strip() or 'video'}_{preset}.mp4"
+    name = str(params.get("name") or f"{t.data['name']} ({preset})")
+    safe = "".join(ch for ch in name if ch.isalnum() or ch in " -_,()")[:60].strip() or "video"
+    out = folder / f"{safe}.mp4"
+    n = 2
+    while out.exists():
+        out = folder / f"{safe} ({n}).mp4"
+        n += 1
     ctx.safe_point()
     t.render(out, preset=preset, burn_subtitles=params.get("burn_subtitles", True))
     files = [str(out)]
-    if t.track("subtitles")["clips"]:
+    if t.track("subtitles")["clips"] and params.get("srt", True):
         srt = out.with_suffix(".srt")
         srt.write_text(t.srt(), encoding="utf-8")
         files.append(str(srt))
     still = media.poster(ctx.app, out, out.with_suffix(".jpg"), at=min(1.0, t.duration() / 2))
-    iid = ctx.app.library.add("result", f"{t.data['name']} ({preset})", recipe={"timeline": t.data["id"], "preset": preset},
+    iid = ctx.app.library.add("result", name, recipe={"timeline": t.data["id"], "preset": preset},
                               files={"video": [str(out)], "image": [str(still)]}, tags=["made", "video", "timeline"])
+    t = Timeline.load(ctx.app, params.get("timeline"))
+    t.data.setdefault("exports", {})[preset] = iid   # saving this shape again asks: replace it, or keep both
+    t.save()
     ctx.progress(1.0)
     return {"files": files, "items": [iid]}
 

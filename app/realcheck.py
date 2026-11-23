@@ -23,6 +23,7 @@ import csv
 import json
 import shutil
 import threading
+import os
 import time
 from pathlib import Path
 
@@ -62,7 +63,7 @@ class TempLog(threading.Thread):
 
 
 def run(out_dir: Path | None = None, say=print, ask=input, app: VyruApp | None = None) -> int:
-    app = app or VyruApp()
+    app = app or sandbox_app('realcheck')
     app.sketchup_off = True   # made-up designs never go into a SketchUp you have open
     stamp = time.strftime("%Y%m%d-%H%M")
     out = out_dir or app.paths.logs / f"realcheck-{stamp}"
@@ -253,7 +254,7 @@ def report_files(out: Path) -> list[str]:
 
 def node_info(app: VyruApp | None = None) -> int:
     """Save ComfyUI's full node descriptions (inputs and outputs) for Claude to read. Read-only."""
-    app = app or VyruApp()
+    app = app or sandbox_app('realcheck')
     out = app.paths.logs / "comfy-object-info.json"
     out.write_text(json.dumps(app.comfy.get("/object_info", timeout=300), indent=0), encoding="utf-8")
     print(f"Saved {out}")
@@ -262,7 +263,7 @@ def node_info(app: VyruApp | None = None) -> int:
 
 def heat(n: int = 20, app: VyruApp | None = None, say=print) -> int:
     """n made-up portrait pictures in a row, temperature every two seconds, to set the pause points."""
-    app = app or VyruApp()
+    app = app or sandbox_app('realcheck')
     app.runner.tick(force=True)
     if gaming(app):
         say("A game is running; the heat check waits for another time.")
@@ -331,7 +332,7 @@ def quality(app: VyruApp | None = None, say=print, parts=QUALITY_PARTS) -> int:
     parts picks which sections run (good and bad pictures, provoked letters, characters, the redraw loop)."""
     from PIL import Image, ImageDraw, ImageFilter, ImageFont
     from .checks import Request
-    app = app or VyruApp()
+    app = app or sandbox_app('realcheck')
     app.runner.tick(force=True)
     if gaming(app):
         say("A game is running; the quality check waits for another time.")
@@ -556,7 +557,7 @@ def writing(app: VyruApp | None = None, say=print, parts=("write", "webtoon", "i
     its checked memory, that chapter made into a lettered webtoon, and a short made-up novel imported.
     Every file it makes is copied into the log folder for Claude to read and look at."""
     from .story.store import StoryStore
-    app = app or VyruApp()
+    app = app or sandbox_app('realcheck')
     app.runner.tick(force=True)
     if gaming(app):
         say("A game is running; the writing check waits for another time.")
@@ -717,7 +718,7 @@ GUIDE_TASKS = [
 def compare_guides(app: VyruApp | None = None, say=print, max_models: int = 4, only_guide: bool = False) -> int:
     """The same made-up requests planned by each local model that fits the card: right template, the right
     values taken from the words, nothing guessed silently, how long it took. Nothing is downloaded."""
-    app = app or VyruApp()
+    app = app or sandbox_app('realcheck')
     out = app.paths.logs / time.strftime("guidecheck-%Y%m%d-%H%M")
     out.mkdir(parents=True, exist_ok=True)
     tags = (app.ollama.get("/api/tags") or {}).get("models", [])
@@ -770,17 +771,35 @@ def compare_guides(app: VyruApp | None = None, say=print, max_models: int = 4, o
 
 
 def sandbox_app(name: str = "servecheck") -> VyruApp:
-    """Vyru with its real code, models, settings and connections, but a made-up sandbox (in logs\\) for
-    projects, library and history, so a test of the real page never shows or touches your own work."""
+    """Vyru with its real code, models, settings and connections, but a separate test copy (in logs\\) for
+    projects, library and history, so a real check never shows in or touches your own lists. Every real check runs
+    in one (23 Nov 2026); it is wiped when the check ends (VYRU_KEEP_SANDBOX=1 keeps it for a look until the next
+    check), and older ones are wiped when a new one starts."""
+    import atexit
     import shutil
     from .paths import Paths, SandboxPaths
     real = Paths()
-    box = real.logs / f"{name}-{time.strftime('%Y%m%d-%H%M')}"
+    for old in real.logs.glob("*-20*"):
+        if old.is_dir() and (old / ".vyru-sandbox").is_file():
+            shutil.rmtree(old, ignore_errors=True)
+    box = real.logs / f"{name}-{time.strftime('%Y%m%d-%H%M%S')}"
     paths = SandboxPaths(box, real.root)
     paths.data.mkdir(parents=True, exist_ok=True)
+    (box / ".vyru-sandbox").write_text("a test copy of Vyru for a real check; wiped afterwards", encoding="utf-8")
+    keep = os.environ.get("VYRU_KEEP_SANDBOX") == "1"
     if real.settings_file.exists() and not paths.settings_file.exists():
         shutil.copyfile(real.settings_file, paths.settings_file)
-    return VyruApp(paths)
+    app = VyruApp(paths)
+
+    def wipe():
+        try:
+            app.close()   # the database is let go first, so Windows lets the folder be deleted
+        except Exception:  # noqa: BLE001
+            pass
+        shutil.rmtree(box, ignore_errors=True)
+    if not keep:
+        atexit.register(wipe)
+    return app
 
 
 def serve_for(minutes: float = 20, app: VyruApp | None = None, say=print, sandbox: bool = True) -> int:
@@ -915,7 +934,7 @@ def queued_mode(paths) -> dict | None:
     finally:
         note.unlink()
     return data if isinstance(data, dict) and data.get("mode") in ("node-info", "heat", "quality", "writing", "guides", "serve", "parts",
-                                                                 "tidy-tests") else None
+                                                                 "tidy-tests", "aitoolkit-test", "design-files") else None
 
 
 if __name__ == "__main__":
@@ -972,6 +991,12 @@ if __name__ == "__main__":
         raise SystemExit(tidy_tests(mode))
     if mode and mode["mode"] == "heat":
         raise SystemExit(heat(max(1, min(int(mode.get("n", 20)), 60))))
+    if mode and mode["mode"] == "aitoolkit-test":   # the 12 GB training test on made-up faces (approved build list)
+        from .aitoolkit import quick_test
+        raise SystemExit(quick_test())
+    if mode and mode["mode"] == "design-files":   # 3D exports (Blender STL, .blend) on a made-up design, in a test copy
+        from .realcheck3 import design_files
+        raise SystemExit(design_files())
     if mode and mode["mode"] == "parts":
         from .realcheck2 import ALL_PARTS, run as run_parts
         raise SystemExit(run_parts(tuple(mode.get("parts") or ALL_PARTS)))

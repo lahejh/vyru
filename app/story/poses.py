@@ -54,24 +54,6 @@ POSES = {
     "jump": _pose((0.06, 1.12), (0.03, 1.03), (0.0, 1.02), (-0.04, 1.16), (-0.02, 1.28), (0.07, 1.02), (0.12, 1.16),
                   (0.12, 1.28), (0.0, 0.74), (0.1, 0.56), (0.0, 0.4), (0.05, 0.74), (0.16, 0.6), (0.1, 0.44)),
 }
-WORDS = {   # words in a panel's action -> pose
-    "punch": "punch", "strike": "punch", "hit": "punch", "jab": "punch", "kick": "kick", "block": "block",
-    "guard": "block", "parry": "block", "dodge": "dodge", "duck": "dodge", "evade": "dodge", "fall": "fall",
-    "knocked": "fall", "thrown": "fall", "slash": "swing", "swing": "swing", "cut": "swing", "grab": "grab",
-    "grapple": "grab", "seize": "grab", "crouch": "crouch", "kneel": "crouch", "jump": "jump", "leap": "jump",
-    "run": "run", "charge": "run", "dash": "run", "walk": "walk",
-}
-
-
-def pose_for(text: str, default: str = "stand") -> str:
-    import re
-    for w in re.findall(r"[a-z]+", (text or "").lower()):
-        for key, pose in WORDS.items():
-            if w.startswith(key):
-                return pose
-    return default
-
-
 def place(pose: str, feet_x: float, feet_y: float, height: float, facing: str = "right") -> list[tuple]:
     """The 18 points in pixels for a person of `height` px standing at (feet_x, feet_y)."""
     fwd = -1 if facing == "left" else 1

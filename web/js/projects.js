@@ -76,7 +76,7 @@ SCREENS.project = async (c, pid) => {
         if (got.length) { toast(`Added ${plural(got.length, "file", "files")}.`); reload(); } }, true),
         h("button", { class: "btn", onclick: () => { state.select = selection(items, drawGrid, { after: reload }); drawGrid(); } }, "Choose…"),
         h("details", { class: "menu" }, h("summary", { class: "btn ghost" }, "More ▾"), h("div", { class: "menubody card" },
-          p.kind !== "book" && !p.my_stuff ? h("button", { class: "btn ghost", onclick: async () => { await api(`projects/${pid}/update`, {}); show("book", pid); } }, "Open as a book") : null,
+          p.kind !== "book" && !p.my_stuff ? h("button", { class: "btn ghost", onclick: async () => { await api(`projects/${pid}/update`, { kind: "book" }); await refreshProjects(); show("book", pid); } }, "Open as a book") : null,
           h("button", { class: "btn ghost", onclick: () => useFromOther(pid, reload) }, "Use from another project…"),
           !p.my_stuff ? h("button", { class: "btn ghost", onclick: pack }, "Pack away (free its space)") : null,
           !p.my_stuff ? h("button", { class: "btn danger-ghost", onclick: del }, "Delete the project…") : null)))),

@@ -60,11 +60,16 @@ class Timeline:
         return cls(app, json.loads(p.read_text(encoding="utf-8")), p)
 
     @classmethod
-    def all(cls, app) -> list[dict]:
+    def all(cls, app, project: str | None = None) -> list[dict]:
         out = []
         for p in sorted(cls.folder(app).glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
             d = json.loads(p.read_text(encoding="utf-8"))
-            out.append({"id": d["id"], "name": d["name"], "shape": d.get("shape"), "duration": cls(app, d, p).duration()})
+            if project and (d.get("project_id") or "mystuff") != project:
+                continue
+            first = next((c for t in d.get("tracks", []) if t["kind"] == "video" for c in t["clips"]), None)
+            out.append({"id": d["id"], "name": d["name"], "shape": d.get("shape"), "duration": cls(app, d, p).duration(),
+                        "project_id": d.get("project_id"), "shorter_of": d.get("shorter_of"), "updated": p.stat().st_mtime,
+                        "cover_item": (first or {}).get("item"), "exports": d.get("exports") or {}})
         return out
 
     @classmethod
@@ -78,16 +83,46 @@ class Timeline:
     def save(self) -> None:
         self.path.write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding="utf-8")
 
+    def _state(self) -> dict:
+        return {k: copy.deepcopy(v) for k, v in self.data.items() if k not in ("undo", "redo")}
+
     def _snapshot(self) -> None:
-        snap = {k: copy.deepcopy(v) for k, v in self.data.items() if k != "undo"}
-        self.data["undo"] = (self.data.get("undo") or [])[-(UNDO_DEPTH - 1):] + [snap]
+        if getattr(self, "_grouped", False):   # inside one request: one undo step for all of it
+            return
+        self.data["undo"] = (self.data.get("undo") or [])[-(UNDO_DEPTH - 1):] + [self._state()]
+        self.data["redo"] = []
+
+    def one_step(self):
+        """Everything done inside counts as one undo step (each request in the prompt bar is one)."""
+        t = self
+
+        class _Step:
+            def __enter__(self_):
+                t._snapshot()
+                t._grouped = True
+                return t
+
+            def __exit__(self_, *exc):
+                t._grouped = False
+                t.save()
+                return False
+        return _Step()
 
     def undo(self) -> bool:
         if not self.data.get("undo"):
             return False
         snap = self.data["undo"].pop()
-        undo = self.data["undo"]
-        self.data = {**snap, "undo": undo}
+        undo, redo = self.data["undo"], (self.data.get("redo") or []) + [self._state()]
+        self.data = {**snap, "undo": undo, "redo": redo[-UNDO_DEPTH:]}
+        self.save()
+        return True
+
+    def redo(self) -> bool:
+        if not self.data.get("redo"):
+            return False
+        snap = self.data["redo"].pop()
+        redo, undo = self.data["redo"], (self.data.get("undo") or []) + [self._state()]
+        self.data = {**snap, "undo": undo[-UNDO_DEPTH:], "redo": redo}
         self.save()
         return True
 
@@ -157,6 +192,12 @@ class Timeline:
     def move(self, cid: str, start: float, track: str | None = None) -> dict:
         def fn():
             t, c = self.find(cid)
+            delta = max(0.0, float(start)) - c["start"]
+            if c.get("tie"):   # clips that move together (a voice tied to its picture)
+                for tt in self.data["tracks"]:
+                    for other in tt["clips"]:
+                        if other is not c and other.get("tie") == c["tie"]:
+                            other["start"] = max(0.0, other["start"] + delta)
             c["start"] = max(0.0, float(start))
             if track and track != t["id"]:
                 target = self.track(track)
@@ -301,9 +342,69 @@ class Timeline:
             out.append(f"{k}\n{_srt_time(c['start'])} --> {_srt_time(c['start'] + clip_length(c))}\n{c['text']}\n")
         return "\n".join(out)
 
+    def tie(self, ids: list[str]) -> str:
+        """These clips move together from now on."""
+        tag = _id()
+
+        def fn():
+            for cid in ids:
+                self.find(cid)[1]["tie"] = tag
+            return tag
+        return self._edit(fn)
+
+    def untie(self, cid: str) -> None:
+        def fn():
+            tag = self.find(cid)[1].get("tie")
+            for tt in self.data["tracks"]:
+                for c in tt["clips"]:
+                    if tag and c.get("tie") == tag:
+                        c.pop("tie", None)
+        self._edit(fn)
+
+    def fade(self, cid: str, kind: str = "short") -> dict:
+        """Fades in words: none, short or long ('exact seconds' is under More)."""
+        secs = {"none": 0.0, "short": 0.4, "long": 1.2}.get(kind, 0.4)
+        return self.set(cid, fade_in=secs, fade_out=secs)
+
+    def camera(self, cid: str, move: str) -> dict:
+        """'Move the camera' over a still: in, out, left, right or none (no graphics card needed)."""
+        if move not in ("in", "out", "left", "right", "none"):
+            raise PlainError("Pick in, out, left or right.", "bad_move")
+        t, c = self.find(cid)
+        if c["kind"] != "image":
+            raise PlainError("Moving the camera works on a still picture.", "not_still")
+        return self.set(cid, move="" if move == "none" else move)
+
+    def shorter(self, seconds: float) -> None:
+        """Make it about `seconds` long: every clip on the video row keeps its share, sounds end with it."""
+        total = self.duration()
+        if seconds <= 0 or total <= 0 or seconds >= total:
+            raise PlainError("Say a length shorter than the video is now.", "not_shorter")
+        k = seconds / total
+
+        def fn():
+            v = self.track("video")
+            at = 0.0
+            for c in sorted(v["clips"], key=lambda c: c["start"]):
+                length = max(0.8, clip_length(c) * k)
+                c["out"] = round(c["in"] + length, 3)
+                c["start"] = round(at, 3)
+                at += length
+            for tt in self.data["tracks"]:
+                if tt["kind"] == "video":
+                    continue
+                for c in list(tt["clips"]):
+                    c["start"] = round(c["start"] * k, 3)
+                    if c["start"] >= seconds:
+                        tt["clips"].remove(c)
+                    elif c["start"] + clip_length(c) > seconds:
+                        c["out"] = round(c["in"] + seconds - c["start"], 3)
+        self._edit(fn)
+
     def to_dict(self) -> dict:
-        d = {k: v for k, v in self.data.items() if k != "undo"}
+        d = {k: v for k, v in self.data.items() if k not in ("undo", "redo")}
         d["can_undo"] = bool(self.data.get("undo"))
+        d["can_redo"] = bool(self.data.get("redo"))
         d["duration"] = self.duration()
         return d
 
@@ -394,6 +495,8 @@ def render(app, data: dict, out: Path, preset: str | None = None, preview: bool 
     audio_labels = [f"[{silence}:a]"]
     for k, c in enumerate(sorted(tracks["video"]["clips"], key=lambda c: c["start"])):
         length = clip_length(c)
+        if not Path(c.get("src") or "").is_file():
+            continue   # a deleted clip leaves a gap (named on the page), never a failed render
         if c["kind"] == "image":
             idx = add_input("-loop", "1", "-t", f"{length:.3f}", "-i", c["src"])
         else:
@@ -404,6 +507,17 @@ def render(app, data: dict, out: Path, preset: str | None = None, preview: bool 
         if c.get("fade_out"):
             fades += f",fade=t=out:st={max(0.0, length - c['fade_out']):.3f}:d={c['fade_out']}"
         fit = media.fit_filter(w, h, c.get("fit") or data.get("fit") or "bars")
+        if (c.get("fit") or data.get("fit")) == "fill" and data.get("crop_x") is not None:   # the crop you moved
+            fx = min(max(float(data.get("crop_x", 0.5)), 0.0), 1.0)
+            fit = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}:(iw-{w})*{fx:.3f}:(ih-{h})/2"
+        if c["kind"] == "image" and c.get("move"):   # 'Move the camera': a slow zoom or pan over the still
+            frames = max(2, int(length * fps))
+            z, x, y = {"in": ("1+0.15*on/{f}", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"),
+                       "out": ("1.15-0.15*on/{f}", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"),
+                       "left": ("1.15", "(iw-iw/zoom)*(1-on/{f})", "ih/2-(ih/zoom/2)"),
+                       "right": ("1.15", "(iw-iw/zoom)*on/{f}", "ih/2-(ih/zoom/2)")}[c["move"]]
+            fit = (f"{fit},scale={w * 2}:{h * 2},zoompan=z='{z.format(f=frames)}':x='{x.format(f=frames)}':"
+                   f"y='{y.format(f=frames)}':d={frames}:s={w}x{h}:fps={fps}")
         filters.append(f"[{idx}:v]{fit},setsar=1,fps={fps},format=yuv420p{fades},"
                        f"setpts=PTS-STARTPTS+{c['start']:.3f}/TB[v{k}]")
         nxt = f"[vo{k}]"
@@ -416,6 +530,8 @@ def render(app, data: dict, out: Path, preset: str | None = None, preview: bool 
     duck = float(app.settings.get("music_duck_db"))
     for kind in ("voice", "music", "effects"):
         for k, c in enumerate(tracks[kind]["clips"]):
+            if not Path(c.get("src") or "").is_file():
+                continue
             idx = add_input("-ss", f"{c['in']:.3f}", "-t", f"{clip_length(c):.3f}", "-i", c["src"])
             extra = ""
             if kind == "music" and voice_spans:
@@ -432,8 +548,9 @@ def render(app, data: dict, out: Path, preset: str | None = None, preview: bool 
         filters.append(f"{video_label}[{idx}:v]overlay=0:0:enable='between(t,{c['start']:.3f},"
                        f"{c['start'] + clip_length(c):.3f})'{nxt}")
         video_label = nxt
+    even = "" if preview else ",loudnorm=I=-16:TP=-1.5:LRA=11"   # even loudness on the saved video
     filters.append(f"{''.join(audio_labels)}amix=inputs={len(audio_labels)}:normalize=0:dropout_transition=0,"
-                   f"atrim=0:{total:.3f}[aout]")
+                   f"atrim=0:{total:.3f}{even}[aout]")
     filters.append(f"{video_label}trim=0:{total:.3f},setpts=PTS-STARTPTS,format=yuv420p[vout]")
     graph_file = work / "filter.txt"
     graph_file.write_text(";\n".join(filters), encoding="utf-8")

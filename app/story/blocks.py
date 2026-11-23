@@ -114,6 +114,9 @@ def _story_memory(ctx, params):
     store = story_for(ctx, params)
     writer = writer_for(ctx, store)
     todo = [n for n in store.chapter_numbers() if not (store.chapter(n) or {}).get("memory_done")]
+    if params.get("from") or params.get("to"):   # one chunk of a long book (Read in chunks)
+        a, b = int(params.get("from") or 1), int(params.get("to") or 10 ** 9)
+        todo = [n for n in todo if a <= n <= b]
     if not store.path("snapshots", f"after_{max(min(todo) - 1, 0) if todo else 0:04d}.json").exists():
         store.snapshot(max(min(todo) - 1, 0) if todo else 0)
     check = params.get("check", True) is not False
@@ -153,7 +156,8 @@ def _storyboard(ctx, params):
     if not sb or params.get("redo"):
         writer = writer_for(ctx, store)
         sb = make_storyboard(store, writer.gemma, n, store.lengths()["panels"], progress_for(ctx), ctx.app.log)
-        add_missing_characters(store, n)
+        from .reader import named_people
+        add_missing_characters(store, n, people=lambda names: named_people(ctx, names))
         writer.ensure_cards()
     ctx.progress(1.0)
     return {"chapter": n, "panels": len(sb["panels"])}
@@ -193,7 +197,8 @@ def _draw_panel_moss(ctx, store: StoryStore, folder: Path, n: int, i: int, style
     from .. import prompts
     from ..checks import Request
     from ..checks.redraw import draw_checked, summary
-    from .panels import GENERIC, cast_for, panel_negative, panel_prompt
+    from .panels import cast_for, panel_negative, panel_prompt
+    from .reader import read_panel
     sb = store.storyboard(n)
     panel = sb["panels"][i]
     story = store.story()
@@ -202,7 +207,7 @@ def _draw_panel_moss(ctx, store: StoryStore, folder: Path, n: int, i: int, style
     neg = panel_negative(story.get("negative") or "", cast)
     w, h = SHAPES[SHAPE_OF.get(panel.get("shape"), "square")]
     close = "close" in (panel.get("shot") or "")
-    generic = any(any(g in name.lower() for g in GENERIC) for name, *_ in cast)
+    generic = bool(read_panel(ctx, panel).get("crowd")) or any(name == "Unnamed person" for name, *_ in cast)
     people = None if (generic or close) else len(cast)
     wanted = list(checks) if isinstance(checks, list) else None
     if close:   # a face or a hand close up says little to the prompt model; Gemma's story check judges it
@@ -322,7 +327,10 @@ def _story_check(ctx, writer, store, folder, n, i) -> dict:
             raise
         res = {"has_text": False, "matches": True, "problem": ""}
     facing, single, dup = bool(res.get("facing_ok", True)), bool(res.get("single_image", True)), bool(res.get("duplicate", False))
-    chk = {"ok": (not res.get("has_text")) and bool(res.get("matches", True)) and facing and single and not dup,
+    extra = (res.get("extra") or "").strip()[:200]
+    looks_ok = bool(res.get("looks_ok", True))
+    chk = {"ok": (not res.get("has_text")) and bool(res.get("matches", True)) and facing and single and not dup
+           and looks_ok and not extra, "looks_ok": looks_ok, "extra": extra,
            "has_text": bool(res.get("has_text")), "matches": bool(res.get("matches", True)), "facing_ok": facing,
            "single_image": single, "duplicate": dup, "problem": (res.get("problem") or "").strip()[:300],
            "speaker_side": res.get("speaker_side") if res.get("speaker_side") in ("left", "center", "right") else "",
@@ -339,6 +347,10 @@ def _story_check(ctx, writer, store, folder, n, i) -> dict:
 
 def _fix_words(chk: dict) -> str:
     fix = (chk.get("problem") or "").strip()
+    if chk.get("extra"):   # the panel check flags anything the scene didn't ask for
+        fix = (f"Leave out {chk['extra'].rstrip('.')}: the scene doesn't have it. " + fix).strip()
+    if chk.get("looks_ok") is False:
+        fix = ("Each person must look exactly as 'Right now' says. " + fix).strip()
     if chk.get("single_image") is False:
         fix = ("One single full-frame illustration: no comic page, no panels, no split screen. " + fix).strip()
     if chk.get("duplicate"):
@@ -426,7 +438,8 @@ def webtoon_for_chapter(ctx, params) -> dict:
         v = p["versions"][p.get("chosen", 0)]
         panels.append({"file": str(folder / v["file"]), "dialogue": p.get("dialogue", []),
                        "characters": p.get("characters", []), "scene_change": p.get("scene_change", False),
-                       "flashback": p.get("flashback", False),
+                       "flashback": p.get("flashback", False), "space_after": p.get("space_after"),
+                       "bubble_moves": p.get("bubble_moves") or {},
                        "placement": p.get("placement", {}), "speaker_side": (v.get("story") or {}).get("speaker_side", "")})
     if not panels:
         raise PlainError(f"Chapter {n} has no drawn panels yet.", "no_panels")

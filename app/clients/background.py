@@ -28,11 +28,12 @@ class BlenderClient:
     def __init__(self, exe: str | list[str]):
         self.cmd = [exe] if isinstance(exe, str) else list(exe)  # a list lets tests run a stand-in script
 
-    def run(self, script: Path, job: dict, timeout: float = 3600) -> dict:
+    def run(self, script: Path, job: dict, timeout: float = 3600, factory: bool = True) -> dict:
         with tempfile.TemporaryDirectory(prefix="vyru-blender-") as tmp:
             job_file, result_file = Path(tmp) / "job.json", Path(tmp) / "result.json"
             job_file.write_text(json.dumps({**job, "result_file": str(result_file)}), encoding="utf-8")
-            proc = subprocess.run([*self.cmd, "-b", "--factory-startup", "-P", str(script), "--", str(job_file)],
+            # factory settings keep the user's own Blender setup out of builds; add-ons (MPFB) need the user's settings
+            proc = subprocess.run([*self.cmd, "-b", *(["--factory-startup"] if factory else []), "-P", str(script), "--", str(job_file)],
                                   capture_output=True, text=True, timeout=timeout, creationflags=NO_WINDOW)
             if not result_file.exists():
                 raise BackgroundError(f"Blender stopped without a result (exit {proc.returncode})")

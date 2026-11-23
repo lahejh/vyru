@@ -30,12 +30,13 @@ DEFAULT_STORY = {
     "guide": {"world": "", "power_system": "", "tone": "", "rules": ""},
     "lengths": {"chapter_words": [2500, 3500], "panels": [40, 60]},
     "look": {}, "look_test": {}, "panel_model": "", "places": {},   # the series' locked look (model, style panels) and its test
+    "plan": {}, "rules_off": [], "stop_after_chapter": False,   # The plan (point of view, tense, hooks, answers); rule switches
 }
 
 
 def empty_memory() -> dict:
     return {"summaries": {}, "arcs": [], "threads": [], "next_thread": 1,
-            "outline": {"arc_title": "", "arc_goal": "", "beats": {}}}
+            "outline": {"arc_title": "", "arc_goal": "", "beats": {}}, "timeline": {}, "knows": []}
 
 
 def norm(s: str) -> str:

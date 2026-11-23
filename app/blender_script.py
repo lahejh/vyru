@@ -327,6 +327,44 @@ def passes(scene, cam, out_dir, stem):
     return outline, depth
 
 
+def merged_stl(objs, path):
+    """All parts joined into one solid (boolean union) for 3D printing, in millimetres."""
+    copies = []
+    for o in objs:
+        c = o.copy()
+        c.data = o.data.copy()
+        bpy.context.collection.objects.link(c)
+        copies.append(c)
+    bpy.ops.object.select_all(action="DESELECT")
+    for c in copies:
+        c.select_set(True)
+    bpy.context.view_layer.objects.active = copies[0]
+    bpy.ops.object.convert(target="MESH")   # bevels and turns applied
+    base = copies[0]
+    for other in copies[1:]:
+        mod = base.modifiers.new("union", "BOOLEAN")
+        mod.operation = "UNION"
+        mod.object = other
+        for solver in ("EXACT", "MANIFOLD", "FLOAT"):
+            try:
+                mod.solver = solver
+                break
+            except (TypeError, ValueError):
+                continue
+        bpy.context.view_layer.objects.active = base
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+    for other in copies[1:]:
+        bpy.data.objects.remove(other, do_unlink=True)
+    bpy.ops.object.select_all(action="DESELECT")
+    base.select_set(True)
+    if hasattr(bpy.ops.wm, "stl_export"):
+        bpy.ops.wm.stl_export(filepath=path, export_selected_objects=True, global_scale=1000.0)
+    else:
+        bpy.ops.export_mesh.stl(filepath=path, use_selection=True, global_scale=1000.0)
+    bpy.data.objects.remove(base, do_unlink=True)
+    return path
+
+
 def main(job_file):
     with open(job_file, encoding="utf-8") as f:
         job = json.load(f)
@@ -344,6 +382,15 @@ def main(job_file):
         glb = os.path.join(out_dir, f"{stem}.glb")
         bpy.ops.export_scene.gltf(filepath=glb, export_format="GLB", use_selection=False)
         result["files"]["glb"] = glb
+        if job.get("stl"):
+            result["files"]["stl"] = merged_stl(objs, job["stl"])
+        if job.get("only_files"):   # an export: no rendering
+            bpy.ops.wm.save_as_mainfile(filepath=blend)
+            result["files"]["blend"] = blend
+            result["files"]["stills"] = []
+            with open(job["result_file"], "w", encoding="utf-8") as f:
+                json.dump(result, f)
+            return
         cam, target, center, size, floor = stage(scene, objs, job)
         w, h = job.get("resolution", [1280, 960])
         scene.render.resolution_x, scene.render.resolution_y = int(w), int(h)

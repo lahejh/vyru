@@ -17,9 +17,13 @@ SIDE_TABLE = {"kind": "side table", "parts": [
     {"name": "top", "shape": "box", "size_mm": [500, 400, 30], "position_mm": [0, 0, 520], "material": "oak"},
     {"name": "left leg", "shape": "box", "size_mm": [40, 40, 520], "position_mm": [0, 0, 0], "material": "oak"},
     {"name": "right leg", "shape": "box", "size_mm": [40, 40, 520], "position_mm": [460, 360, 0], "material": "oak"},
-    {"name": "drawer handle", "shape": "cylinder", "size_mm": [60, 10, 10], "position_mm": [220, -10, 480], "material": "brass"}],
+    {"name": "drawer handle", "shape": "cylinder", "axis": "left-right", "size_mm": [60, 10, 10], "position_mm": [220, -10, 480], "material": "brass"}],
     "materials": [{"name": "oak", "color": [0.6, 0.45, 0.3], "finish": "satin"},
-                  {"name": "brass", "color": [0.8, 0.65, 0.3], "finish": "polished", "metal": True}]}
+                  {"name": "brass", "color": [0.8, 0.65, 0.3], "finish": "polished", "metal": True}],
+    "relations": [{"part": "left leg", "rel": "on_floor"},
+                  {"part": "top", "rel": "on_top_of", "to": "left leg", "corner": "front-left"},
+                  {"part": "right leg", "rel": "under", "to": "top", "corner": "back-right"},
+                  {"part": "drawer handle", "rel": "in_front_of", "to": "top"}]}
 
 
 def gemma_3d(body):
@@ -95,7 +99,7 @@ class DesignBlockTests(AppTestCase):
         handle = next(p for p in item["data"]["spec"]["parts"] if p["name"] == "drawer handle")
         want = [round(v + 5, 2) for v in old[1:]]           # 5 mm added to both thin sides of the handle, exactly
         self.assertEqual(handle["size_mm"][1:], want)
-        self.assertEqual(self.su.parts["drawer handle"]["size_mm"][1:], want)
+        self.assertEqual(sorted(self.su.parts["drawer handle"]["size_mm"]), sorted(handle["size_mm"]))   # lying: turned a quarter
         self.run_job("design3d.edit", {"design": did, "undo": True})
         handle = next(p for p in self.app.library.get(did)["data"]["spec"]["parts"] if p["name"] == "drawer handle")
         self.assertEqual(handle["size_mm"], old)
@@ -216,61 +220,7 @@ class SpecCheckTests(unittest.TestCase):
         self.assertIn("'top' floats 150 mm", found)
         self.assertIn("'knob' is hidden inside 'drawer front'", found)
         self.assertIn("'drawer body' and 'drawer front' fill the same space", found)
-        self.assertTrue(next(m for m in spec["materials"] if m["name"] == "Brass")["metal"])
-
-    def test_settle_as_last_resort(self):
-        """Settling lowers the top onto the drawer and puts the knob on the front; sizes are put back after"""
-        from app import design3d as d
-        sizes = {"width": 450, "depth": 350, "height": 550}
-        spec, done = d.settle(d.clean_spec(GEMMA_TABLE, sizes))
-        spec = d.clean_spec(spec, sizes)
-        left = d.problems(spec)
-        self.assertFalse([x for x in left if "floats" in x or "hidden" in x], left)
-        self.assertEqual(d.overall(spec), [450, 350, 550])
-        parts = {p["name"]: p for p in spec["parts"]}
-        self.assertLess(parts["knob"]["position_mm"][1], parts["drawer front"]["position_mm"][1])
-
-    def test_build_asks_gemma_to_fix_what_was_found(self):
-        """The build shows Gemma the problems once and keeps the corrected version"""
-        from app import design3d as d
-        good = json.loads(json.dumps(GEMMA_TABLE))
-        good["parts"][0]["position_mm"] = [0, 0, 350]
-        good["parts"][2]["size_mm"] = [430, 18, 150]
-        good["parts"][2]["position_mm"] = [10, -8, 200]
-        good["parts"][3]["position_mm"] = [205, -48, 255]
-        spec = d.clean_spec(good, {"width": 450, "depth": 350, "height": 400})
-        self.assertEqual(d.problems(spec), [])
-        msgs = d.fix_messages(d.spec_messages("table", {}), GEMMA_TABLE, ["'top' floats 150 mm above what is below it"])
-        self.assertIn("floats", msgs[-1]["content"])
-
-
-class FrontPartTests(unittest.TestCase):
-    def test_knob_behind_the_front_is_found_and_moved(self):
-        """A knob placed inside the cabinet, behind its front, is reported and settled onto the front"""
-        from app import design3d as d
-        spec = {"parts": [
-            {"name": "left side", "shape": "box", "size_mm": [18, 350, 550], "position_mm": [0, 0, 0], "material": "oak"},
-            {"name": "right side", "shape": "box", "size_mm": [18, 350, 550], "position_mm": [432, 0, 0], "material": "oak"},
-            {"name": "bottom", "shape": "box", "size_mm": [414, 350, 18], "position_mm": [18, 0, 0], "material": "oak"},
-            {"name": "drawer front", "shape": "box", "size_mm": [414, 18, 150], "position_mm": [18, 0, 380], "material": "oak"},
-            {"name": "knob", "shape": "sphere", "size_mm": [30, 30, 30], "position_mm": [210, 18, 440], "material": "brass"}],
-            "materials": []}
-        self.assertIn("'knob' sits behind the front", " ".join(d.problems(spec)))
-        fixed, done = d.settle(spec)
-        knob = next(p for p in fixed["parts"] if p["name"] == "knob")
-        self.assertEqual(knob["position_mm"][1], -30)
-        self.assertEqual(d.problems(fixed), [])
-
-
-    def test_knob_set_into_the_front_is_fine(self):
-        """A knob half set into a thin drawer front, sticking out in front, is not a problem"""
-        from app import design3d as d
-        spec = {"parts": [
-            {"name": "bottom", "shape": "box", "size_mm": [450, 350, 18], "position_mm": [0, 0, 0], "material": "oak"},
-            {"name": "drawer front", "shape": "box", "size_mm": [450, 18, 150], "position_mm": [0, 0, 18], "material": "oak"},
-            {"name": "knob", "shape": "sphere", "size_mm": [30, 30, 30], "position_mm": [210, -15, 80], "material": "brass"}],
-            "materials": []}
-        self.assertEqual(d.problems(spec), [])
+        self.assertFalse(next(m for m in spec["materials"] if m["name"] == "Brass")["metal"], "Gemma's metal flag, no word list")
 
 
 class DepthControlTests(unittest.TestCase):
@@ -318,18 +268,6 @@ class WiderCheckDesignTests(unittest.TestCase):
         self.assertNotIn("rotation_deg", board)
         self.assertEqual(sorted(board["size_mm"]), [20.0, 300.0, 500.0])
 
-    def test_a_handle_hanging_beside_a_round_mug_is_found_and_moved_onto_it(self):
-        """By their boxes the handle touches the mug; by their real shapes it hangs in the air beside it"""
-        from app import design3d as d
-        spec = {"parts": [
-            {"name": "mug body", "shape": "cylinder", "size_mm": [90, 90, 100], "position_mm": [0, 0, 0], "round": True},
-            {"name": "handle", "shape": "cylinder", "size_mm": [22, 22, 50], "position_mm": [84, 0, 25]}]}
-        found = d.problems(spec)
-        self.assertTrue(any("'handle'" in f for f in found), found)   # it hangs in the air
-        settled, done = d.settle(spec)
-        self.assertEqual(d.problems(settled), [])
-        self.assertTrue(any("onto 'mug body'" in x for x in done), done)
-
     def test_round_parts_stay_round_unless_they_set_the_overall_size(self):
         """A knob squeezed by the overall size is made round again; a mug body that sets the size is reported"""
         from app import design3d as d
@@ -364,35 +302,6 @@ class WiderCheckDesignTests(unittest.TestCase):
         spec = d.clean_spec({"parts": [{"name": "shade", "shape": "cone", "size_mm": [220, 220, 160],
                                         "position_mm": [0, 0, 0], "top_mm": 120}]}, None)
         self.assertEqual(spec["parts"][0]["top_mm"], 120.0)
-
-
-class SideHandleTests(unittest.TestCase):
-    def test_a_mug_handle_on_the_side_is_not_moved_to_the_front(self):
-        """A handle reaching out past the side (a mug's) isn't treated like a drawer handle"""
-        from app import design3d as d
-        spec = d.clean_spec({"parts": [
-            {"name": "mug body", "shape": "cylinder", "size_mm": [90, 90, 100], "position_mm": [0, 0, 0]},
-            {"name": "handle", "shape": "box", "size_mm": [30, 15, 60], "position_mm": [85, 37, 20]}]},
-            {"width": 115, "depth": 90, "height": 100})
-        self.assertEqual(d.problems(spec), [])
-        settled, done = d.settle(spec)
-        self.assertEqual(done, [])
-
-
-class BackPanelTests(unittest.TestCase):
-    def test_a_back_panel_at_the_front_is_found_and_moved_to_the_back(self):
-        """An open bookshelf whose back panel Gemma put at the front gets it moved to the back"""
-        from app import design3d as d
-        spec = d.clean_spec({"parts": [
-            {"name": "left side", "shape": "box", "size_mm": [18, 300, 1800], "position_mm": [0, 0, 0]},
-            {"name": "right side", "shape": "box", "size_mm": [18, 300, 1800], "position_mm": [782, 0, 0]},
-            {"name": "back panel", "shape": "box", "size_mm": [764, 18, 1800], "position_mm": [18, 0, 0]},
-            {"name": "shelf", "shape": "box", "size_mm": [764, 300, 18], "position_mm": [18, 0, 900]}]},
-            {"width": 800, "depth": 300, "height": 1800})
-        self.assertTrue(any("back panel" in f and "front" in f for f in d.problems(spec)))
-        settled, done = d.settle(spec)
-        self.assertEqual(next(p for p in settled["parts"] if p["name"] == "back panel")["position_mm"][1], 282.0)
-        self.assertEqual(d.problems(settled), [])
 
 
 class SketchUpSideTests(unittest.TestCase):
@@ -462,9 +371,9 @@ class CurvedShapeTests(unittest.TestCase):
         self.assertAlmostEqual(handle[-1][0], 0, places=3)
 
     def test_real_check_findings(self):
-        """From the real check on the PC: a mug handle set into the cup is not 'the same space'; a vase asked
-        with a belly and a neck but drawn straight is a problem Gemma is asked to fix; a towel ring's bar is
-        kept thin (Gemma asked for 65 mm on an 18 cm ring)"""
+        """From the real check on the PC: a mug handle set into the cup is not 'the same space'; a handle on the
+        front of the cup is found; a towel ring's bar is kept thin (Gemma asked for 65 mm on an 18 cm ring). (A
+        straight vase asked with a belly is now caught by Gemma's look at the render, not a word list.)"""
         mug = {"parts": [
             {"name": "cup body", "shape": "turned", "size_mm": [109.09, 85.0, 100.0], "position_mm": [0, 0, 0],
              "profile_mm": [[100, 0], [94.4, 11.1], [88.9, 22.2], [88.9, 77.8], [94.4, 88.9], [100, 100]], "wall_mm": 6},
@@ -472,22 +381,12 @@ class CurvedShapeTests(unittest.TestCase):
              "bar_mm": 12}]}
         found = d3.problems(d3.clean_spec(mug, None))
         self.assertFalse(any("same space" in f for f in found), found)
-        vase = {"parts": [{"name": "base", "shape": "turned", "size_mm": [140, 140, 300], "position_mm": [0, 0, 0],
-                           "profile_mm": [[140, h] for h in range(0, 301, 20)], "wall_mm": 12}]}
-        spec = d3.clean_spec(vase, None)
-        found = d3.problems(spec, what="a made-up tall clay vase with a round belly, a narrow neck and a flared lip")
-        self.assertTrue(any("straight all the way up" in f and "belly" in f for f in found), found)
-        self.assertEqual(d3.problems(spec, what="a made-up straight tea cup"), [])     # straight is right here
-        self.assertEqual(d3.problems(spec, what="a made-up round cup with a curved C-shaped handle"), [])   # the handle is curved
         # the second run: Gemma's handle stuck on the front of the cup, not its side; found, and settled to the middle
         front = {"parts": [{"name": "mug body", "shape": "cylinder", "size_mm": [80.9, 80.9, 100], "position_mm": [0, 4.08, 0]},
                            {"name": "handle", "shape": "handle", "size_mm": [42.67, 12.94, 66.67], "position_mm": [77.33, 0, 22.22],
                             "bar_mm": 12}]}
         spec = d3.clean_spec(front, None)
         self.assertTrue(any("in front of the middle" in f for f in d3.problems(spec)), d3.problems(spec))
-        settled, done = d3.settle(spec)
-        self.assertIn("centred 'handle' on 'mug body'", done)
-        self.assertEqual(d3.problems(d3.clean_spec(settled, None)), [])
         ring = d3.clean_spec({"parts": [{"name": "towel ring", "shape": "ring", "size_mm": [180, 43.33, 188.57],
                                          "position_mm": [0, 0, 0], "bar_mm": 65}]}, None)
         self.assertEqual(ring["parts"][0]["bar_mm"], 30.0)

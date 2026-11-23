@@ -484,3 +484,36 @@ def check_weak_spots(c: Check) -> None:
 CHECKS.update({"characters_more": check_characters_more, "edits_more": check_edits_more, "video_more": check_video_more,
                "timeline_more": check_timeline_more, "voices_more": check_voices_more, "design_more": check_design_more,
                "cleanup_more": check_cleanup_more, "weak_spots": check_weak_spots})
+
+
+def design_files(say=print) -> int:
+    """3D exports on a made-up design in a test copy of Vyru: the Blender file and the STL with every part joined
+    into one solid (no rendering, nothing on the graphics card). Reports the STL's triangles and size."""
+    import copy
+    import struct
+    from . import layout3d as L
+    from .realcheck import sandbox_app
+    app = sandbox_app("designfiles")
+    spec = L.build_spec(copy.deepcopy(next(e["answer"] for e in L.EXAMPLES if e["answer"]["kind"] == "towel ring")),
+                        {"width": 180, "depth": 60, "height": 220})
+    did = app.library.add("place", "Made-up towel ring", data={"spec": spec, "history": [], "what": "a towel ring"},
+                          tags=["design", "3d"])
+    bad = 0
+    for kind in ("blender", "stl"):
+        jid = app.jobs.create(f"export {kind}", [{"name": "Export", "block": "design3d.export", "params": {"design": did, "kind": kind}}],
+                              "light", start_now=True)
+        t0 = time.time()
+        app.runner.run_next()
+        job = app.jobs.get(jid)
+        if job["state"] != "done":
+            say(f"{kind}: FAILED — {job['error_plain']}")
+            bad += 1
+            continue
+        path = Path(job["steps"][0]["result"]["export"])
+        line = f"{kind}: ok in {time.time() - t0:.0f} s, {path.name}, {path.stat().st_size / 1024:.0f} KB"
+        if kind == "stl":
+            data = path.read_bytes()
+            tris = struct.unpack("<I", data[80:84])[0] if not data.startswith(b"solid") else data.count(b"facet normal")
+            line += f", {tris} triangles"
+        say(line)
+    return 1 if bad else 0

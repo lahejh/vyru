@@ -333,8 +333,11 @@ def _lora_check(ctx, params):
     results, files = {}, []
     for key, words in lo.HARD_PROMPTS:
         ctx.safe_point()
-        got, _ = run_comfy(ctx, graph, prompt=f"{NOVA_QUALITY}, {trigger}, {card.get('look', '')}, {words}",
-                           negative=NOVA_NEGATIVE, seed=41, poll=params.get("poll"))
+        from .graphs import CHILD_NEGATIVE, CHILD_RATING
+        from .story.tags import any_child
+        child = any_child([card])
+        got, _ = run_comfy(ctx, graph, prompt=f"{NOVA_QUALITY}, {CHILD_RATING['nova'] + ', ' if child else ''}{trigger}, {card.get('look', '')}, {words}",
+                           negative=NOVA_NEGATIVE + (", " + CHILD_NEGATIVE if child else ""), seed=41, poll=params.get("poll"))
         f = (got or [None])[0]
         if not f:
             results[key] = False

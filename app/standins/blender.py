@@ -16,6 +16,16 @@ def main():
         json.dump({"ok": False, "error": "RuntimeError: made-up failure"}, open(job["result_file"], "w"))
         return
     files = {"stills": []}
+    if job.get("stl"):
+        open(job["stl"], "wb").write(b"solid made-up\nendsolid made-up\n")
+        files["stl"] = job["stl"]
+    if job.get("only_files"):
+        for ext in ("blend", "glb"):
+            f = os.path.join(out, f"{stem}.{ext}")
+            open(f, "wb").write(b"made-up " + ext.encode())
+            files[ext] = f
+        json.dump({"ok": True, "files": files, "parts": [], "device": "standin"}, open(job["result_file"], "w"))
+        return
     for k, _ in enumerate(job.get("angles", [35])):
         f = os.path.join(out, f"{stem}_view{k + 1}.png")
         Image.new("RGB", tuple(job.get("resolution", [320, 240])), (90 + 40 * k, 120, 160)).save(f)

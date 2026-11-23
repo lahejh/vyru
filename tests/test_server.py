@@ -238,7 +238,7 @@ class PageRulesTests(unittest.TestCase):
     def test_page_uses_no_inline_styles(self):
         """The page sets no inline style attributes (its own safety rules would block them); classes only"""
         import re
-        js = (REPO / "web" / "app.js").read_text(encoding="utf-8")
+        js = "\n".join(f.read_text(encoding="utf-8") for f in sorted((REPO / "web" / "js").glob("*.js")))
         self.assertEqual(re.findall(r"\bstyle:\s*[\"']", js), [])
         self.assertNotIn('setAttribute("style"', js)
 

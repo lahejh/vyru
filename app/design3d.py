@@ -18,7 +18,6 @@ from .engine.watchdog import PlainError
 
 SHAPES = ("box", "cylinder", "sphere", "cone", "turned", "ring", "handle", "arch")
 BARS = ("ring", "handle", "arch")   # a round bar bent along a curve
-METAL_WORDS = re.compile(r"\b(brass|bronze|copper|steel|iron|chrome|aluminium|aluminum|gold|silver|metal|zinc|nickel|pewter)\b", re.I)
 SPEC_SCHEMA = {"type": "object", "properties": {
     "kind": {"type": "string"},
     "parts": {"type": "array", "items": {"type": "object", "properties": {
@@ -40,36 +39,6 @@ EDIT_SCHEMA = {"type": "object", "properties": {
     "size_mm": {"type": "array", "items": {"type": "number"}}, "position_mm": {"type": "array", "items": {"type": "number"}},
     "rotation_deg": {"type": "array", "items": {"type": "number"}}, "material": {"type": "string"},
     "new_part": {"type": "object"}}, "required": ["part", "change"]}
-
-
-def spec_messages(what: str, sizes: dict, notes: str = "", materials: list[str] | None = None) -> list[dict]:
-    return [
-        {"role": "system", "content": (
-            "You design physical objects as simple solid parts for a 3D program. Use millimetres. Each part is a "
-            "box, cylinder, sphere or cone with size_mm [width along x, depth along y, height along z] and "
-            "position_mm [x, y, z] of its lowest, left, front corner; the object stands on z = 0. size_mm is the part's "
-            "final size as it stands, so boxes need no rotation. A cone is widest at the bottom; give top_mm, its "
-            "width at the top (0 for a point, more for a lampshade or a cut-off cone). Curved parts: 'turned' is a "
-            "round solid turned on a lathe (vase, bottle, cup, bowl, lamp base, turned leg): give profile_mm, its "
-            "width at heights from the bottom up as [[width, height], ...], and wall_mm for a hollow one (a cup, a "
-            "bowl, a vase). 'ring' is a round bar bent into an upright loop, 'arch' a round bar bent into an "
-            "upside-down U standing on its two ends (a bag handle, an arch), 'handle' a round bar bent into a C that "
-            "is open towards x = 0, where it joins the part it is fixed to (a mug handle sits right of the mug); "
-            "for these three give bar_mm, the bar's thickness, and size_mm [width, bar thickness, height]. The whole object "
-            "must fit exactly inside the overall size given. Give every part a clear name (for example 'left front "
-            "leg', 'top', 'handle'), a material name and, for parts that belong together, a group. Use as few "
-            "parts as make the design recognisable. Boards, panels, tops, shelves, doors and drawer fronts are "
-            "thin: their smallest side is the board thickness (about 18 mm for wood unless the design says "
-            "otherwise). The front is at y = 0: knobs and handles sit in front of it, at negative y; back panels sit at "
-            "the back, at the largest y. Something fixed to a wall has the wall at the back (the largest y): what lies flat "
-            "against the wall (a wall plate, a bracket) is a thin box in y at the back, and what hangs from it is in front of "
-            "it, not on the floor. Round parts always stand upright (their round side faces up). "
-            "Parts touch the part they are fixed to; they don't float or sit inside each other. If "
-            "materials are wanted, use those exact names for the parts they suit. List each material once with an "
-            "RGB colour (0..1) and a finish (matte, satin, honed or polished). Answer in JSON only.")},
-        {"role": "user", "content": json.dumps({"design": what, "overall_size_mm": sizes, "notes": notes,
-                                                "materials_wanted": materials or []})},
-    ]
 
 
 def to_mm(value) -> float:
@@ -116,7 +85,7 @@ def clean_spec(raw: dict, sizes_mm: dict | None) -> dict:
         if part["shape"] == "cone" and isinstance(p.get("top_mm"), (int, float)):
             part["top_mm"] = round(max(0.0, min(float(p["top_mm"]), min(size[0], size[1]))), 2)
         if part["shape"] == "turned":
-            prof = _profile(p.get("profile_mm"))
+            prof = _profile(p.get("profile_mm")) if p.get("profile_mm") else p.get("profile")
             if not prof:
                 part["shape"] = "cylinder"   # no usable profile: a plain round part of the same size
             else:
@@ -140,7 +109,7 @@ def clean_spec(raw: dict, sizes_mm: dict | None) -> dict:
             col = [max(0.0, min(float(c), 1.0)) for c in (m.get("color") or [0.8, 0.8, 0.8])][:3]
             mats.append({"name": str(m["name"])[:40], "color": col + [0.8] * (3 - len(col)),
                          "finish": m.get("finish") if m.get("finish") in ("matte", "satin", "honed", "polished") else "satin",
-                         "metal": bool(m.get("metal")) or bool(METAL_WORDS.search(str(m["name"])))})
+                         "metal": bool(m.get("metal"))})
     spec = {"kind": str(raw.get("kind") or "design")[:60], "parts": parts, "materials": mats}
     _square_turns(parts)
     mins = [min(p["position_mm"][i] for p in parts) for i in range(3)]
@@ -150,7 +119,7 @@ def clean_spec(raw: dict, sizes_mm: dict | None) -> dict:
         target = [sizes_mm.get("width"), sizes_mm.get("depth"), sizes_mm.get("height")]
         now = overall(spec)
         for i, t in enumerate(target):
-            if t and now[i] and abs(now[i] - t) > 0.5:
+            if t and now[i] and abs(now[i] - t) > 0.05:
                 f = t / now[i]
                 for p in parts:
                     p["size_mm"][i] = round(p["size_mm"][i] * f, 2)
@@ -244,7 +213,9 @@ def geometry(part: dict) -> dict:
 
 def for_builders(spec: dict) -> dict:
     """The spec as the builders get it: curved parts carry their drawn outline or path."""
+    from .layout3d import lying
     out = copy.deepcopy(spec)
+    out["parts"] = [lying(p) for p in out["parts"]]   # round parts lying down are drawn upright, turned a quarter
     for p in out["parts"]:
         p.update(geometry(p))
     return out
@@ -325,7 +296,7 @@ def _inside_solid(p: dict, pts, tol: float):
     import numpy as np
     lo, hi = _box(p)
     lo, hi = np.array(lo), np.array(hi)
-    shape = p["shape"] if not p.get("rotation_deg") or not any(float(r) for r in p["rotation_deg"]) else "box"
+    shape = p["shape"] if not p.get("axis") and (not p.get("rotation_deg") or not any(float(r) for r in p["rotation_deg"])) else "box"
     inz = (pts[:, 2] >= lo[2] - tol) & (pts[:, 2] <= hi[2] + tol)
     if shape == "box":
         return np.all((pts >= lo - tol) & (pts <= hi + tol), axis=1)
@@ -355,7 +326,7 @@ def _inside_solid(p: dict, pts, tol: float):
 
 def _points(p: dict, n: int = 11):
     import numpy as np
-    n = n if p["shape"] in ("box", "cylinder", "sphere", "cone") else 17   # thin bent bars need a finer grid
+    n = n if p["shape"] in ("box", "cylinder", "sphere", "cone") or p.get("axis") else 17   # thin bent bars need a finer grid
     lo, hi = _box(p)
     axes = [np.linspace(lo[i], hi[i], n) for i in range(3)]
     grid = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
@@ -425,10 +396,6 @@ def _floating(parts: list[dict], tol: float) -> list[dict]:
     return [p for p in parts if p not in held]
 
 
-# words for an outline that isn't straight (not "curved" or "round": a real check asked for "a round cup with a curved
-# C-shaped handle", the cup body was sent back for being straight and Gemma made it a plain cylinder)
-CURVE_WORDS = re.compile(r"\b(belly|bellied|neck|flare[ds]?|flaring|taper(s|ed|ing)?|bulb(ous)?|bulg\w*|waist(ed)?|"
-                         r"hourglass|swell\w*|dome[ds]?|egg-shaped|gourd|pear-shaped|tulip|urn|amphora)\b", re.I)
 ROUND = ("cylinder", "turned", "sphere", "cone")
 
 
@@ -446,185 +413,69 @@ def _off_centre(p: dict, host: dict) -> float:
 
 
 def problems(spec: dict, tol: float = 2.0, what: str = "") -> list[str]:
-    """What a person would notice at once: parts floating in the air, small parts hidden inside others,
-    two parts filling the same space, a turned part left straight when the words ask for a curved outline.
-    Rotated parts are judged by their unrotated box."""
+    """What a person would notice at once, measured on the parts themselves (no word lists; whether the design
+    matches the words is Gemma's look at the render): parts floating in the air, small parts hidden inside others,
+    two parts filling the same space, a round part squeezed oval, a handle off the middle of its cup."""
     parts, out, hidden = spec["parts"], [], set()
-    for p in parts:   # a handle stuck on the front of a mug, not its side (a real check)
+    for p in parts:
         host = _handle_host(p, parts, tol)
         if host and abs(_off_centre(p, host)) > 0.15 * host["size_mm"][1]:
             out.append(f"'{p['name']}' sits {'in front of' if _off_centre(p, host) < 0 else 'behind'} the middle of "
-                       f"'{host['name']}'; centre it front to back (y = "
-                       f"{host['position_mm'][1] + host['size_mm'][1] / 2 - p['size_mm'][1] / 2:g})")
-    if CURVE_WORDS.search(what or ""):
-        for p in parts:
-            prof = p.get("profile") or []
-            if p["shape"] == "turned" and prof and max(w for w, _ in prof) - min(w for w, _ in prof) < 0.08:
-                out.append(f"'{p['name']}' is straight all the way up, but the design asks for a curved outline "
-                           f"({', '.join(sorted({m.group(0).lower() for m in CURVE_WORDS.finditer(what)}))}): give "
-                           "profile_mm different widths at different heights")
+                       f"'{host['name']}'")
     for p in _floating(parts, tol):
         below = [q["position_mm"][2] + q["size_mm"][2] for q in parts if q is not p and
                  q["position_mm"][2] + q["size_mm"][2] <= p["position_mm"][2] + tol]
         beside = [q for q in parts if q is not p and _gap(q, p) <= tol]
         if beside:
             near = min(beside, key=lambda q: _gap(q, p))
-            out.append(f"'{p['name']}' doesn't touch the rest of the object (it hangs beside '{near['name']}'; "
-                       "it must overlap the part it is fixed to)")
+            out.append(f"'{p['name']}' doesn't touch the rest of the object (it hangs beside '{near['name']}')")
         else:
             out.append(f"'{p['name']}' floats {p['position_mm'][2] - max(below, default=0):g} mm above what is below it")
-    for p in _backs_at_front(parts):
-        out.append(f"'{p['name']}' is at the front (the front is y = 0); a back belongs at the back")
     for p in parts:
-        x, y = p["size_mm"][0], p["size_mm"][1]
         if p.get("squeezed"):
-            out.append(f"'{p['name']}' is round but the overall size squeezed it to {x:g} × {y:g} mm; lay the parts "
-                       "out so the overall size fits with round parts staying round")
+            out.append(f"'{p['name']}' is round but the overall size squeezed it to {p['size_mm'][0]:g} × {p['size_mm'][1]:g} mm")
     for p in parts:
         hosts = [q for q in parts if q is not p and _volume(q) > _volume(p) * 1.5 and _inside(p, q)]
-        if hosts:
-            host = min(hosts, key=lambda q: (round(_volume(q)), q["position_mm"][1]))   # the front-most of equals
+        if hosts and not any(q["shape"] == "turned" and q.get("wall_mm") for q in hosts):   # (inside a hollow cup is fine)
+            host = min(hosts, key=lambda q: (round(_volume(q)), q["position_mm"][1]))
             hidden.add(id(p))
-            out.append(f"'{p['name']}' is hidden inside '{host['name']}' (it should sit on its outside)")
-    for p in parts:
-        if id(p) not in hidden and _faces_front(p, parts) and not _sticks_out_front(p, parts):
-            hidden.add(id(p))
-            out.append(f"'{p['name']}' sits behind the front, inside the object (it should stick out of the front)")
+            out.append(f"'{p['name']}' is hidden inside '{host['name']}'")
     for i, a in enumerate(parts):
         for b in parts[i + 1:]:
             if id(a) in hidden or id(b) in hidden:
                 continue
-            if any(_faces_front(x, parts) and _sticks_out_front(x, parts) for x in (a, b)):
-                continue   # a knob or handle set a little into the front it is fixed to is normal
             curved = any(x["shape"] in BARS + ("turned",) for x in (a, b))
             if (_solid_share(a, b) > 0.5) if curved else (_shared(a, b) > 0.5 * min(_volume(a), _volume(b))):
                 out.append(f"'{a['name']}' and '{b['name']}' fill the same space")
     return out
 
 
-BACK_PARTS = re.compile(r"\bback(rest|board| panel| board| wall)?\b", re.I)
-
-
-def _backs_at_front(parts: list[dict]) -> list[dict]:
-    """A back panel Gemma put at y = 0 closes the front (a real check: an 'open' bookshelf with its back at
-    the front)."""
-    if len(parts) < 2:
-        return []
-    lo = min(p["position_mm"][1] for p in parts)
-    hi = max(p["position_mm"][1] + p["size_mm"][1] for p in parts)
+def parts_like(spec: dict, instruction: str, edit: dict) -> list[str]:
+    """The parts a plural names ("the legs", "all the knobs"): every part whose name has that word."""
+    words = re.sub(r"[^a-z ]+", " ", instruction.lower()).split()
     out = []
-    for p in parts:
-        thin_in_depth = p["size_mm"][1] == min(p["size_mm"])
-        centre = p["position_mm"][1] + p["size_mm"][1] / 2
-        if BACK_PARTS.search(p["name"]) and thin_in_depth and hi - lo > 3 * p["size_mm"][1] and centre < lo + 0.4 * (hi - lo):
-            out.append(p)
+    for w in words:
+        if len(w) > 3 and w.endswith("s") and w not in _NOT_PART_WORDS:
+            one = w[:-1]
+            hits = [p["name"] for p in spec["parts"] if one in re.sub(r"[^a-z ]+", " ", p["name"].lower()).split()]
+            if len(hits) > 1:
+                out = hits
+                break
     return out
 
 
-FRONT_PARTS = re.compile(r"\b(knob|handle|pull|grip)s?\b", re.I)
-
-
-def _faces_front(p: dict, parts: list[dict] | None = None) -> bool:
-    """A knob or handle on the front (furniture). One that reaches out past the side of everything else is a
-    side handle (a mug's, a pan's) and is left where it is."""
-    if not FRONT_PARTS.search(p["name"]) or p.get("rotation_deg") or p["shape"] in BARS:
-        return False   # (a bent handle opens towards the part beside it: a side handle)
-    others = [q for q in parts or [] if q is not p and not FRONT_PARTS.search(q["name"])]
-    if others:
-        lo = min(q["position_mm"][0] for q in others)
-        hi = max(q["position_mm"][0] + q["size_mm"][0] for q in others)
-        out = max(0.0, lo - p["position_mm"][0]) + max(0.0, p["position_mm"][0] + p["size_mm"][0] - hi)
-        if out > 0.25 * p["size_mm"][0]:
-            return False
-    return True
-
-
-def _sticks_out_front(p: dict, parts: list[dict], tol: float = 1.0) -> bool:
-    """A knob or handle is reachable when it reaches in front of the parts around it (front = smallest y)."""
-    near = [q for q in parts if q is not p and not _faces_front(q) and _overlaps_xz(p, q)]
-    if not near:
-        return True
-    return p["position_mm"][1] < min(q["position_mm"][1] for q in near) - tol
-
-
-def _overlaps_xz(a: dict, b: dict) -> bool:
-    (al, ah), (bl, bh) = _box(a), _box(b)
-    return all(min(ah[i], bh[i]) > max(al[i], bl[i]) for i in (0, 2))
-
-
-def fix_messages(first: list[dict], raw: dict, found: list[str]) -> list[dict]:
-    return first + [{"role": "assistant", "content": json.dumps(raw)},
-                    {"role": "user", "content": "Vyru checked these parts and found: " + "; ".join(found) +
-                     ". Fix only these problems (a part that floats needs the parts under it to reach it, a knob or "
-                     "handle sits on the outside of the front, a front is a thin panel in front of what it closes), "
-                     "keep the overall size, and answer with the whole corrected design in the same JSON."}]
-
-
-def settle(spec: dict, tol: float = 2.0) -> tuple[dict, list[str]]:
-    """Last resort when Gemma's fix still leaves problems: hidden small parts go onto the front face of the
-    part they were in, and floating parts are lowered onto what is under them (the confirmed overall size is
-    put back afterwards by clean_spec)."""
-    new = copy.deepcopy(spec)
-    parts, done = new["parts"], []
-    for p in parts:
-        hosts = [q for q in parts if q is not p and _volume(q) > _volume(p) * 1.5 and _inside(p, q)]
-        if hosts:
-            host = min(hosts, key=lambda q: (round(_volume(q)), q["position_mm"][1]))   # the front-most of equals
-            front = min(q["position_mm"][1] for q in parts if q is host or _shared(q, host) > 0 or _gap(q, host) <= tol)
-            p["position_mm"][1] = round(front - p["size_mm"][1], 2)
-            done.append(f"moved '{p['name']}' onto the front")
-        elif _faces_front(p, parts) and not _sticks_out_front(p, parts):
-            near = [q for q in parts if q is not p and not _faces_front(q) and _overlaps_xz(p, q)]
-            p["position_mm"][1] = round(min(q["position_mm"][1] for q in near) - p["size_mm"][1], 2)
-            done.append(f"moved '{p['name']}' onto the front")
-    for p in _backs_at_front(parts):
-        p["position_mm"][1] = round(max(q["position_mm"][1] + q["size_mm"][1] for q in parts) - p["size_mm"][1], 2)
-        done.append(f"moved '{p['name']}' to the back")
-    for p in parts:
-        host = _handle_host(p, parts, tol)
-        if host and abs(_off_centre(p, host)) > 0.15 * host["size_mm"][1]:
-            p["position_mm"][1] = round(p["position_mm"][1] - _off_centre(p, host), 2)
-            done.append(f"centred '{p['name']}' on '{host['name']}'")
-    for p in _floating(parts, tol):
-        beside = [q for q in parts if q is not p and q not in _floating(parts, tol) and _gap(q, p) <= tol]
-        if not beside:
-            continue
-        q = min(beside, key=lambda q: _gap(q, p))
-        (pl, ph), (ql, qh) = _box(p), _box(q)
-        d = [(ql[i] + qh[i]) / 2 - (pl[i] + ph[i]) / 2 for i in range(2)]
-        start = list(p["position_mm"])
-        for step in range(1, 41):   # slide toward the part it hangs beside until they touch
-            p["position_mm"] = [round(start[0] + d[0] * step / 40, 2), round(start[1] + d[1] * step / 40, 2), start[2]]
-            if touches(p, q, tol):
-                done.append(f"moved '{p['name']}' onto '{q['name']}'")
-                break
-        else:
-            p["position_mm"] = start
-    for _ in range(len(parts)):
-        floating = _floating(parts, tol)
-        if not floating:
-            break
-        lowest = min(p["position_mm"][2] for p in floating)
-        group = [p for p in floating if p["position_mm"][2] <= lowest + tol]
-        rest = [q for q in parts if q not in floating]
-        top = max((q["position_mm"][2] + q["size_mm"][2] for q in rest
-                   if q["position_mm"][2] + q["size_mm"][2] <= lowest + tol and
-                   any(_overlaps_xy(q, g) for g in group)), default=0.0)
-        drop = lowest - top
-        for p in floating:
-            p["position_mm"][2] = round(p["position_mm"][2] - drop, 2)
-        done.append(f"lowered {', '.join(repr(p['name']) for p in group)} by {drop:g} mm")
-    return new, done
-
-
-def _overlaps_xy(a: dict, b: dict) -> bool:
-    (al, ah), (bl, bh) = _box(a), _box(b)
-    return all(min(ah[i], bh[i]) > max(al[i], bl[i]) for i in range(2))
-
-
 def apply_edit(spec: dict, edit: dict) -> tuple[dict, str]:
-    """One change to one part. Returns (new spec, plain description of what changed)."""
+    """One change to one part (or, for a material, 'all': the whole design). Returns (new spec, what changed)."""
     new = copy.deepcopy(spec)
+    if edit.get("change") == "material" and str(edit.get("part", "")).lower() in ("all", "it", "everything"):
+        name = str(edit.get("material") or "").strip()[:40]
+        if not name:
+            raise PlainError("Say which material.", "bad_edit")
+        for p in new["parts"]:
+            p["material"] = name
+        if name not in {m["name"] for m in new.get("materials", [])}:
+            new.setdefault("materials", []).append({"name": name, "color": [0.8, 0.8, 0.8], "finish": "satin"})
+        return new, f"The whole design is now {name}."
     names = {p["name"].lower(): p for p in new["parts"]}
     target = names.get(str(edit.get("part", "")).lower())
     if target is None:   # a close name: "handle" for "door handle"
@@ -738,7 +589,8 @@ def edit_messages(spec: dict, instruction: str) -> list[dict]:
     return [
         {"role": "system", "content": (
             "You change one part of a 3D design. Given the parts (sizes in mm: width, depth, height; positions of "
-            "their lowest left front corner) and an instruction, answer which part changes and how: change is size "
+            "their lowest left front corner) and an instruction, answer which part changes and how (part 'all' for the whole "
+            "design, for example 'make it oak'): change is size "
             "(give the part's full new size_mm), move (new position_mm), rotate, material (a material name), "
             "remove, or add (new_part with name, shape, size_mm, position_mm, material). Change nothing else. "
             "'5 mm thicker' adds 5 mm to the part's smallest side. Answer in JSON only.")},

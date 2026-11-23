@@ -1,7 +1,7 @@
 # Vyru add-on for SketchUp (2017 and later; uses only what every version since then supports).
 #
 # Listens on 127.0.0.1 only (default port 8791) for one JSON command per line from Vyru on this PC:
-#   hello, build, set_size, list_parts, apply_material, export, undo
+#   hello, build, set_size, list_parts, apply_material, export, save_copy, read_parts, undo
 # All sizes travel in millimetres. Each part is a group named after it, so you can find it in the Outliner;
 # every Vyru change is one undo step in SketchUp too. Nothing goes online.
 require 'json'
@@ -21,7 +21,12 @@ module Vyru
     end
 
     def self.groups
-      model.entities.grep(Sketchup::Group).select { |g| g.get_attribute('vyru', 'part') }
+      model.entities.to_a.select { |g| (g.is_a?(Sketchup::Group) || g.is_a?(Sketchup::ComponentInstance)) && g.get_attribute('vyru', 'part') }
+    end
+
+    def self.tag_for(name)
+      layers = model.layers
+      layers[name] || layers.add(name)
     end
 
     def self.find(name)
@@ -110,13 +115,19 @@ module Vyru
       end
     end
 
-    def self.add_part(part, mats)
-      g = model.entities.add_group
+    # each part is a named component (so the Outliner and reports list it by name) with its material, on a tag
+    # named after the design (so the whole design shows and hides together)
+    def self.add_part(part, mats, entities = nil, tag = nil)
+      entities ||= model.entities
+      defn = model.definitions.add(part['name'])
+      solid(defn.entities, part)
+      g = entities.add_instance(defn, Geom::Transformation.new)
       g.name = part['name']
+      g.layer = tag_for(tag) if tag
       g.set_attribute('vyru', 'part', true)
       g.set_attribute('vyru', 'shape', part['shape'] || 'box')
       g.set_attribute('vyru', 'size_mm', part['size_mm'].to_json)
-      solid(g.entities, part)
+      g.set_attribute('vyru', 'built_bounds', nil)
       x, y, z = (part['position_mm'] || [0, 0, 0]).map { |v| v.to_f * MM }
       t = Geom::Transformation.translation([x, y, z])
       rot = part['rotation_deg'] || [0, 0, 0]
@@ -127,13 +138,21 @@ module Vyru
       g.transform!(t)
       m = material_for(part['material'], mats)
       g.material = m if m
+      b = g.bounds
+      g.set_attribute('vyru', 'built_bounds', [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].map { |v| (v / MM).round(2) }.to_json)
       g
+    end
+
+    def self.bounds_mm(g)
+      b = g.bounds
+      { 'min_mm' => [b.min.x, b.min.y, b.min.z].map { |v| (v / MM).round(2) },
+        'size_mm' => [b.width, b.height, b.depth].map { |v| (v / MM).round(2) } }
     end
 
     def self.run(cmd, args)
       case cmd
       when 'hello'
-        { 'sketchup' => Sketchup.version, 'addon' => '1.2', 'units' => 'mm' }
+        { 'sketchup' => Sketchup.version, 'addon' => '1.3', 'units' => 'mm' }
       when 'build'
         model.start_operation('Vyru: build', true)
         begin
@@ -142,7 +161,7 @@ module Vyru
           names = groups.map { |g| g.name.downcase }
           args['parts'].each do |p|
             raise "a part called #{p['name']} already exists" if names.include?(p['name'].downcase)
-            add_part(p, mats)
+            add_part(p, mats, nil, args['tag'] || args['name'])
           end
           model.commit_operation
         rescue StandardError
@@ -183,6 +202,25 @@ module Vyru
         ok = model.export(path, false)
         raise 'SketchUp could not export the model' unless ok
         { 'path' => path }
+      when 'save_copy'
+        # a .skp of the design on its own, without touching the open model: built as a component, saved, undone
+        path = args['path'].to_s
+        model.start_operation('Vyru: save a copy', true)
+        begin
+          outer = model.definitions.add(args['name'] || 'Vyru design')
+          (args['parts'] || []).each { |p| add_part(p, args['materials'] || [], outer.entities, args['name']) }
+          ok = outer.save_as(path)
+        ensure
+          model.abort_operation
+        end
+        raise 'SketchUp could not save the file' unless ok
+        { 'path' => path }
+      when 'read_parts'
+        # "Get changes from SketchUp": where each Vyru part is now, its size and material, and whether you moved it
+        groups.each_with_object({}) do |g, h|
+          h[g.name] = bounds_mm(g).merge('material' => g.material ? g.material.display_name : nil,
+                                         'built_bounds' => JSON.parse(g.get_attribute('vyru', 'built_bounds') || 'null'))
+        end
       when 'undo'
         Sketchup.send_action('editUndo:')
         { 'parts' => groups.map(&:name) }

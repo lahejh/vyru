@@ -16,7 +16,7 @@ module Vyru
       end
       ex = SketchupExtension.new('Vyru', 'vyru_addon/main')
       ex.description = 'Lets Vyru on this PC build and edit designs here (127.0.0.1 only).'
-      ex.version = '1.2'
+      ex.version = '1.3'
       ex.creator = 'Vyru'
       Sketchup.register_extension(ex, true)
       file_loaded(__FILE__)

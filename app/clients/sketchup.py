@@ -12,7 +12,7 @@ import uuid
 
 from .http import ServiceDown
 
-COMMANDS = ("hello", "build", "set_size", "list_parts", "apply_material", "export", "undo")
+COMMANDS = ("hello", "build", "set_size", "list_parts", "apply_material", "export", "save_copy", "read_parts", "undo")
 UNIT_MM = {"mm": 1.0, "cm": 10.0, "m": 1000.0, "in": 25.4, "ft": 304.8}
 
 

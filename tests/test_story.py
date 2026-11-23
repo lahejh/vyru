@@ -415,6 +415,7 @@ class CloseUpSkinTests(unittest.TestCase):
         """A close-up's face words get the skin tone from the full look when they don't say it"""
         from app.story.panels import cast_for
         chars = [{"name": "Made-up Nell", "appearance": "A 23-year-old woman. She has warm, toasted-almond skin and "
-                  "wavy mahogany hair.", "face": "A 23-year-old woman with wavy mahogany hair and amber eyes."}]
+                  "wavy mahogany hair.", "face": "A 23-year-old woman with wavy mahogany hair and amber eyes.",
+                  "read": {"skin": "warm, toasted-almond skin"}}]   # (Gemma's reading of the card)
         cast = cast_for(chars, {"characters": ["Made-up Nell"]})
         self.assertTrue(cast[0][4].endswith("warm, toasted-almond skin."), cast[0][4])

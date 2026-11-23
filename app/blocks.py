@@ -437,3 +437,6 @@ from . import video_blocks as _video_blocks  # noqa: E402,F401 — animate, carr
 from . import audio_blocks as _audio_blocks  # noqa: E402,F401 — voices, effects, subtitles, timeline, export
 from . import more_blocks as _more_blocks  # noqa: E402,F401 — strips, titles, character variants, variations
 from . import design_blocks as _design_blocks  # noqa: E402,F401 — 3D design and materials
+from . import books as _books  # noqa: E402,F401 — Books: the plan, changing a scene
+from . import videos as _videos  # noqa: E402,F401 — Videos: putting what was made into a video in progress
+from . import design_api as _design_api  # noqa: E402,F401 — 3D: exports, changes from SketchUp, people (MPFB)

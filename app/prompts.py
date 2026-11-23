@@ -11,7 +11,6 @@ FRAME = "Full-bleed illustration filling the whole frame, no blank areas, no bor
 EXTRA_NEGATIVE = ("comic page layout, multiple panels, panel grid, split screen, collage, inset panels, "
                   "duplicated person, clone, text, letters, words, writing on signs, watermark, signature, logo")
 # Added after the first real check (21 Nov 2026): MOSS wrote lettering on neon signs and lanterns despite NO_TEXT.
-YOUNG_NEGATIVE = "teenager, child, baby face"
 PEOPLE_NEGATIVE = "people, person, man, woman, human figure, character, crowd"
 
 STYLE_WORDS = {
@@ -61,14 +60,13 @@ def scene_prompt(subject: str, style: str | None = None, people: int | None = No
     if people and busy:
         main = "one main person" if people == 1 else f"{'two' if people == 2 else people} main people"
         parts.append(f"{main[0].upper() + main[1:]} in front, each appearing only once"
-                     + (", clearly grown adults" if adults else "")
                      + "; other people only as smaller background figures, never a copy of the main "
                      + ("person." if people == 1 else "people."))
     elif people == 1:
-        parts.append("Only one person in the picture, no duplicates" + (", clearly a grown adult." if adults else "."))
+        parts.append("Only one person in the picture, no duplicates.")   # (no "grown adult" push: the user's decision)
     elif people and people > 1:
         parts.append(f"Exactly {'two' if people == 2 else people} people in the picture, each appearing only once"
-                     + (", clearly grown adults, not teenagers." if adults else "."))
+                     + ".")
     sw = style_words(style)
     if sw:
         parts.append(sw.rstrip(".") + ".")
@@ -87,6 +85,4 @@ def negative(base: str = "", people: int | None = None, adults: bool = False) ->
     neg.append(EXTRA_NEGATIVE)
     if people == 0:
         neg.append(PEOPLE_NEGATIVE)
-    elif adults:
-        neg.append(YOUNG_NEGATIVE)
-    return ", ".join(neg)
+    return ", ".join(neg)   # (adults: no "young" negative any more — the user's decision, 23 Nov 2026)

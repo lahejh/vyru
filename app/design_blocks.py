@@ -55,7 +55,8 @@ def _in_sketchup(ctx, su, cmd: str, **args) -> str:
     note = ""
     if isinstance(args.get("parts"), list):   # curved parts carry their drawn outline or path
         from .design3d import geometry
-        args["parts"] = [{**p, **geometry(p)} for p in args["parts"]]
+        from .layout3d import lying
+        args["parts"] = [{**q, **geometry(q)} for q in (lying(p) for p in args["parts"])]
         if any(p.get("profile_local_mm") or p.get("path_local_mm") for p in args["parts"]):
             from .sketchup_install import draws_curves
             try:
@@ -120,6 +121,7 @@ def _design_item(ctx, iid) -> dict:
           "previews. Any kind of design: furniture, products, tableware, signs, rooms.", accepts=("text", "image", "file"),
           produces=("model", "image"))
 def _design_build(ctx, params):
+    from . import layout3d as L
     what = str(params.get("what") or params.get("description") or "").strip()
     if not what:
         raise PlainError("Say what to design.", "no_what")
@@ -132,48 +134,58 @@ def _design_build(ctx, params):
         images = [base64.b64encode(pic.read_bytes()).decode()]
     mat = ctx.app.library.get(str(params.get("material"))) if params.get("material") else None
     wanted = [mat["name"] if mat else str(params["material"])] if params.get("material") else []
-    first = d3.spec_messages(what, sizes, str(params.get("notes") or ""), wanted)
     gemma = _gemma(ctx)
-    raw = gemma.json(first, d3.SPEC_SCHEMA, temperature=0.3, images=images or None)
-    spec = d3.clean_spec(raw, sizes)
+    first = L.messages(what, sizes, str(params.get("notes") or ""), wanted, images=bool(images))
+    raw = gemma.json(first, L.LAYOUT_SCHEMA, temperature=0.2, images=images or None)
+    spec = L.build_spec(raw, sizes)
     found = d3.problems(spec, what=what)
-    log = {"found": found, "rounds": 0}
-    for _ in range(2):   # Gemma fixes what Vyru found; the version with the fewest problems is kept
-        if not found:
-            break
+    log = {"found": found, "rounds": 0, "fixed": []}
+    if found:   # Gemma fixes what Vyru found (once); the version with fewer problems is kept
         log["rounds"] += 1
-        raw2 = gemma.json(d3.fix_messages(first, raw, found), d3.SPEC_SCHEMA, temperature=0.2)
+        raw2 = gemma.json(L.fix_messages(first, raw, found), L.LAYOUT_SCHEMA, temperature=0.2)
         try:
-            spec2 = d3.clean_spec(raw2, sizes)
+            spec2 = L.build_spec(raw2, sizes)
+            found2 = d3.problems(spec2, what=what)
+            if len(found2) < len(found):
+                raw, spec, found = raw2, spec2, found2
+                if raw2.get("fixed"):
+                    log["fixed"].append(str(raw2["fixed"])[:200])
         except PlainError:
-            continue
-        found2 = d3.problems(spec2, what=what)
-        if len(found2) < len(found):
-            raw, spec, found = raw2, spec2, found2
-    if found:
-        # settling, then putting your overall size back, can open a gap again (a mug's handle slid onto the
-        # body moves out when the mug is stretched back to its width): a few rounds, keeping the best
-        log["settled"] = []
-        best = (len(found), spec)
-        for _ in range(4):
-            settled, done = d3.settle(spec)
-            log["settled"] += done
-            spec = d3.clean_spec(settled, sizes)
-            left = d3.problems(spec, what=what)
-            if len(left) < best[0]:
-                best = (len(left), spec)
-            if not left or not done:
-                break
-        spec = best[1]
-    log["left"] = d3.problems(spec, what=what)
+            pass
+    log["left"] = found
     spec = _material_specs(ctx.app, spec, params.get("material"))
-    did = ctx.app.library.add("place", (what[:1].upper() + what[1:])[:80], data={"spec": spec, "history": [],
+    did = ctx.app.library.add("place", (what[:1].upper() + what[1:])[:80], data={"spec": spec, "history": [], "layout": raw,
                                                                                  "sizes_mm": sizes, "what": what},
                               tags=["design", "3d"])
     out = ctx.app.paths.library / "places" / did
-    res = build_and_render(ctx, spec, out, "design", angles=[35, -35], passes=True, samples=48,
-                           resolution=[1280, 960])
+    res = build_and_render(ctx, spec, out, "design", angles=[35, -35], passes=True, samples=48, resolution=[1280, 960])
+    # Gemma looks at the render and answers the yes/no questions it wrote from your words; a "no" is fixed once
+    if not params.get("no_look"):
+        try:
+            qs = L.questions(gemma, what)
+            answers = L.look(gemma, qs, base64.b64encode(Path(res["files"]["stills"][0]).read_bytes()).decode())
+            log["looked"] = answers
+            wrong = [a for a in answers if not a["ok"]]
+            if wrong:
+                raw3 = gemma.json(L.fix_messages(first, raw, [f"in the picture, '{a['question']}' is no ({a['why']})" for a in wrong]),
+                                  L.LAYOUT_SCHEMA, temperature=0.2)
+                spec3 = _material_specs(ctx.app, L.build_spec(raw3, sizes), params.get("material"))
+                if len(d3.problems(spec3, what=what)) <= len(found):
+                    res3 = build_and_render(ctx, spec3, out, "design", angles=[35, -35], passes=True, samples=48,
+                                            resolution=[1280, 960])
+                    again = L.look(gemma, qs, base64.b64encode(Path(res3["files"]["stills"][0]).read_bytes()).decode())
+                    if sum(a["ok"] for a in again) > sum(a["ok"] for a in answers):
+                        raw, spec, res = raw3, spec3, res3
+                        log["looked"] = again
+                        log["fixed"].append(str(raw3.get("fixed") or "Fixed what the picture showed wrong: "
+                                                + "; ".join(a["question"] for a in wrong))[:200])
+                    else:   # the first build was better: render it again so the files match the spec
+                        res = build_and_render(ctx, spec, out, "design", angles=[35, -35], passes=True, samples=48,
+                                               resolution=[1280, 960])
+        except PlainError as e:   # the look is a check, never a failed job
+            log["look_error"] = str(e)[:200]
     files = res["files"]
+    ctx.app.library.update(did, data={"spec": spec, "layout": raw})
     ctx.app.library.set_files(did, "image", [files["stills"][0]])
     ctx.app.library.set_files(did, "view", files["stills"])
     ctx.app.library.set_files(did, "model", [files["blend"], files["glb"]])
@@ -183,7 +195,8 @@ def _design_build(ctx, params):
     if su_note:
         su = None
     ctx.app.library.update(did, data={"built_in": "SketchUp and Blender" if su else "Blender", "parts": res.get("parts", []),
-                                      "checked": log, **({"sketchup_note": su_note} if su_note else {})})
+                                      "checked": log, "fixed": " ".join(log["fixed"])[:300],
+                                      **({"sketchup_note": su_note} if su_note else {})})
     if ctx.job.get("project_id"):
         ctx.app.library.use(did, ctx.job["project_id"])
     ctx.progress(1.0)
@@ -211,7 +224,27 @@ def _design_edit(ctx, params):
         # "1 cm thicker" is worked out exactly once Gemma has said which part (a real check: Gemma named the
         # part but gave a size that couldn't be used)
         exact = d3.quick_edit(spec, instruction, str(edit.get("part") or "")) if not params.get("edit") else None
-        new, what = d3.apply_edit(spec, exact or edit)
+        edit = exact or edit
+        same = d3.parts_like(spec, instruction, edit) if edit.get("change") in ("size", "material") else []
+        if len(same) > 1:   # "make the legs taller": every leg, the same way
+            named = {p["name"].lower(): p for p in spec["parts"]}
+            first = named.get(str(edit.get("part", "")).lower()) or named[same[0].lower()]
+            new = spec
+            for name in same:
+                part = next(p for p in new["parts"] if p["name"] == name)
+                if edit.get("change") == "size":
+                    exact = d3.quick_edit(new, instruction, name)
+                    if not (exact and exact["part"] == name):
+                        delta = [float(a) - float(b) for a, b in zip(edit.get("size_mm") or first["size_mm"], first["size_mm"])]
+                        exact = {"part": name, "change": "size", "size_mm": [round(v + d, 2) for v, d in zip(part["size_mm"], delta)]}
+                    new, _ = d3.apply_edit(new, exact)
+                else:
+                    new, _ = d3.apply_edit(new, {**edit, "part": name})
+            what = f"Changed {len(same)} parts the same way: {', '.join(same)}."
+        else:
+            new, what = d3.apply_edit(spec, edit)
+        new = _relayout(ctx, item, spec, new, edit.get("change"))
+        _library_material(ctx.app, new)
         history.append(spec)
     before = (item["files"].get("image") or [None])[0]
     out = ctx.app.paths.library / "places" / item["id"] / f"v{len(history) + 1}_{int(time.time())}"
@@ -229,6 +262,47 @@ def _design_edit(ctx, params):
     _in_sketchup(ctx, su, "build", name=item["data"].get("what", "design")[:60], parts=new["parts"],
                  materials=new.get("materials", []), replace=True)
     return {"files": files["stills"], "items": [item["id"]], "change": what, "before": before}
+
+
+def _relayout(ctx, item, old: dict, new: dict, change) -> dict:
+    """After a size, add or remove, the parts are laid out again from their relations, so what sits on a part
+    that grew moves with it (taller legs lift the top). Moves keep the position you gave."""
+    from . import layout3d as L
+    layout = item["data"].get("layout")
+    if not layout or change not in ("size", "remove", "add"):
+        return new
+    names = {p["name"].lower(): p for p in new["parts"]}
+    raw = {"kind": new.get("kind"), "materials": new.get("materials", []), "parts": [], "relations": []}
+    for p in new["parts"]:
+        q = {k: v for k, v in p.items() if k not in ("position_mm", "round", "squeezed")}
+        raw["parts"].append(q)
+    for r in layout.get("relations") or []:
+        if str(r.get("part", "")).lower() in names and (not r.get("to") or str(r["to"]).lower() in names):
+            raw["relations"].append(r)
+    try:
+        laid = L.build_spec(raw, None)
+    except PlainError:
+        return new
+    for p in laid["parts"]:   # sizes as you changed them; only the positions come from the layout
+        mine = names.get(p["name"].lower())
+        if mine:
+            mine["position_mm"] = p["position_mm"]
+    return new
+
+
+def _library_material(app, spec: dict) -> None:
+    """'Make it oak': a material of that name in your Materials brings its real texture."""
+    have = {m["name"].lower() for m in spec.get("materials", []) if m.get("albedo")}
+    for m in spec.get("materials", []):
+        if m["name"].lower() in have:
+            continue
+        hits = [i for i in app.library.search(kind="material", text=m["name"], limit=5, include_private=True)
+                if i["name"].lower() == m["name"].lower()]
+        if hits:
+            it = hits[0]
+            m.update({"color": it["data"].get("colour", m.get("color")), "finish": it["data"].get("finish", m.get("finish", "satin")),
+                      "albedo": (it["files"].get("albedo") or [""])[0], "normal": (it["files"].get("normal") or [""])[0],
+                      "size_mm": it["data"].get("size_mm", 600)})
 
 
 @register("design3d.render", "Render in Blender", "3D design", "heavy", "blender",
@@ -299,7 +373,9 @@ def _design_styled(ctx, params):
     from .checks.redraw import draw_checked, summary
     what = str(item["data"].get("spec", {}).get("kind") or item["data"].get("what") or item["name"])[:120]
     what = re.sub(r"(?i)^(a|an|the)\s+(made-up\s+)?", "", what).strip() or "object"
-    request = Request(subject=what, style=style, kind="object", checks=["object_face"] if params.get("checks") != [] else [])
+    from .story.reader import asks_for_face   # "no faces on objects" only when the words didn't ask for one
+    face_asked = asks_for_face(ctx, f"{what}. {params.get('scene') or ''} {style}") if params.get("checks") != [] else True
+    request = Request(subject=what, style=style, kind="object", checks=[] if face_asked else ["object_face"])
     try:
         if request.checks:
             got, recipe, report = draw_checked(ctx, draw, request, params.get("seed"))

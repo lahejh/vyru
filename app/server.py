@@ -220,6 +220,21 @@ def route(app, method: str, path: str, query: dict, body: dict, raw: bytes | Non
         raise ApiError(e.status, e.plain) from None
     if mine is not None:
         return mine
+    from . import books as _books
+    try:
+        mine = _books.route(app, method, parts, q, body, raw)
+    except _books.Refused as e:
+        raise ApiError(e.status, e.plain) from None
+    if mine is not None:
+        return mine
+    from . import videos as _videos, design_api as _designs
+    for mod in (_videos, _designs):
+        try:
+            mine = mod.route(app, method, parts, q, body, raw)
+        except mod.Refused as e:
+            raise ApiError(e.status, e.plain) from None
+        if mine is not None:
+            return mine
     from . import api3
     try:
         mine = api3.route(app, method, parts, q, body, raw)
@@ -288,8 +303,6 @@ def route(app, method: str, path: str, query: dict, body: dict, raw: bytes | Non
             from .sketchup_install import plugin_folders
             su = sketchup(app)
             return {"versions": plugin_folders(), "connected": bool(su), "hello": su.hello() if su else None}
-        if parts == ["designs"]:
-            return [i for i in app.library.search(kind="place", tag="design")]
         if parts == ["timelines"]:
             from .timeline import Timeline
             return Timeline.all(app)
@@ -440,26 +453,6 @@ def route(app, method: str, path: str, query: dict, body: dict, raw: bytes | Non
         remove(found["plugins"])
         app.log.write("sketchup_addon", action="remove", year=year)
         return {"ok": True}
-    if len(parts) == 3 and parts[0] == "designs" and parts[2] in ("edit", "undo", "render", "turntable", "styled"):
-        item = app.library.get(parts[1])
-        if not item or "design" not in item["tags"]:
-            raise ApiError(404, "That design isn't in the library any more.")
-        block, params, weight, title = {
-            "edit": ("design3d.edit", {"design": parts[1], "change": str(body.get("change", ""))}, "standard", "Edit a part"),
-            "undo": ("design3d.edit", {"design": parts[1], "undo": True}, "standard", "Undo the last change"),
-            "render": ("design3d.render", {"design": parts[1], "kind": "stills"}, "heavy", "Realistic renders"),
-            "turntable": ("design3d.render", {"design": parts[1], "kind": "turntable", "seconds": body.get("seconds", 6)},
-                          "heavy", "Turntable video"),
-            "styled": ("design3d.styled", {"design": parts[1], "style": body.get("style", "painted"),
-                                           "scene": body.get("scene", "")}, "standard", "Draw the design in a style"),
-        }[parts[2]]
-        if parts[2] == "edit" and not params["change"].strip():
-            raise ApiError(400, "Say what to change.")
-        tonight = bool(body.get("overnight")) and weight == "heavy"
-        jid = app.jobs.create(title, [{"name": title, "block": block, "params": params}], weight,
-                              project_id=body.get("project"), start_now=not tonight, overnight=tonight)
-        app.runner.publish_job(jid)
-        return {"job": jid, "tonight": tonight}
     if parts == ["materials"]:
         from .media import resolve_image
         resolve_image(app, body.get("photo"))

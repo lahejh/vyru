@@ -161,6 +161,46 @@ class _Handler(BaseHTTPRequestHandler):
 
 # ------------------------------------------------------------------ Ollama
 
+def stand_in_reader(body: dict):
+    """A stand-in for Gemma reading a character card or a panel in tests (made-up cards only). The real reading is
+    Gemma's; this only spots the few words the tests' made-up cards use, so tests can run without a model."""
+    import json as _json
+    import re as _re
+    msgs = body.get("messages") or []
+    system = next((m.get("content", "") for m in msgs if m.get("role") == "system"), "")
+    user = next((m.get("content", "") for m in reversed(msgs) if m.get("role") == "user"), "")
+    if not isinstance(system, str):
+        return None
+    t = user.lower() if isinstance(user, str) else ""
+    if system.startswith("Read a character's description"):
+        colours = r"(black|white|grey|silver|red|orange|brown|beige|cream|yellow|gold|green|teal|blue|navy|purple|pink|dark green|dark blue)"
+        hair = [f"{m.group(1)} hair" for m in _re.finditer(colours + r"[\s-]+(?:[a-z]+\s+)?hair", t)][:1]
+        hair += ["two-tone hair", "gradient hair"] + [f"{m.group(1)} hair" for m in _re.finditer(colours + r" (?:tips|ends)", t)] if _re.search(r"tips|ends", t) else []
+        if "bald" in t:
+            hair += ["bald"] + (["bald crown"] if "crown" in t else [])
+        age = _re.search(r"(\d{1,2})[\s-]*year", t)
+        out = {"gender": "f" if _re.search(r"\b(woman|girl|she|her)\b", t) else "m" if _re.search(r"\b(man|boy|he|his)\b", t) else None,
+               "age": int(age.group(1)) if age else None, "hair": hair, "bald_top": "crown" in t and "bald" in t,
+               "eyes": (lambda m: f"{m.group(1)} eyes" if m else None)(_re.search(colours + r" eyes", t)),
+               "outfit": [{"garment": m.group(2), "colour": m.group(1)} for m in _re.finditer(colours + r" (coat|jacket|shirt|dress|trousers|scarf|hoodie)", t)],
+               "face": [], "creature": bool(_re.search(r"\b(creature|monster|beast|golem)\b", t)) and not _re.search(r"\b(man|woman)\b", t)}
+        skin = _re.search(r"((?:[\w-]+,?\s+){1,3})skin\b", t)
+        if skin:
+            words = [w for w in skin.group(1).split() if w.strip(",") not in ("with", "and", "a", "an", "the", "has", "her", "his")]
+            out["skin"] = " ".join(words) + " skin"
+            out["skin_tone"] = "dark" if _re.search(r"dark|brown|black|almond", out["skin"]) else "light" if _re.search(r"pale|fair|light", out["skin"]) else None
+        tall = _re.search(r"\b(very tall|tall|short)\b", t)
+        if tall:
+            out["height_m"] = {"very tall": 1.95, "tall": 1.85, "short": 1.55}[tall.group(1)] + (0.0 if out["gender"] != "f" else -0.1)
+        return _json.dumps(out)
+    if system.startswith("Read one comic panel's description"):
+        fight = bool(_re.search(r"\b(punch|kick|strike|slash|swing|block|fight|attack)", t))
+        poses = [w for w in _re.findall(r"\b(punch|kick|block|dodge|fall|swing|grab|crouch|jump|run|walk)", t)]
+        return _json.dumps({"kind": "fight" if fight else "creature" if _re.search(r"\b(monster|creature|golem)\b", t) else "plain",
+                            "poses": poses, "text_wanted": bool(_re.search(r"\b(sign|letter|screen) (reads|says)", t)), "crowd": "crowd" in t})
+    return None
+
+
 class FakeOllama(_Server):
     """Answers /api/generate with whatever responder(body) returns. Models unload after each
     reply when keep_alive is 0, like the real one; unload_delay makes that slow on purpose."""
@@ -218,7 +258,9 @@ class _OllamaHandler(_Handler):
         if self.path in ("/api/generate", "/api/chat"):
             o.load(model)
             try:
-                text = o.responder(body)
+                text = stand_in_reader(body)   # Gemma reading a card or a panel (story/reader.py), unless a test answers
+                if text is None or getattr(o.responder, "reads", False):
+                    text = o.responder(body)
             except Exception as e:  # a broken script answers like a broken model would
                 return self._json({"error": f"responder failed: {type(e).__name__}"}, 500)
             if body.get("keep_alive") == 0:
@@ -386,8 +428,22 @@ class FakeSketchUp:
             for p in args["parts"]:
                 if p["name"] in self.parts:
                     raise ValueError(f"a part called {p['name']} already exists")
-                self.parts[p["name"]] = {"size_mm": list(p["size_mm"]), "material": p.get("material")}
+                self.parts[p["name"]] = {"size_mm": list(p["size_mm"]), "material": p.get("material"),
+                                         "position_mm": list(p.get("position_mm") or [0, 0, 0]), "rotation_deg": p.get("rotation_deg"),
+                                         "tag": args.get("tag") or args.get("name")}
+                self.parts[p["name"]]["built"] = list(self.parts[p["name"]]["position_mm"]) + list(p["size_mm"])
             return {"parts": list(self.parts)}
+        if cmd == "save_copy":
+            from pathlib import Path
+            Path(args["path"]).write_bytes(b"made-up skp " + str(len(args.get("parts") or [])).encode())
+            return {"path": args["path"]}
+        if cmd == "read_parts":
+            out = {}
+            for name, p in self.parts.items():
+                b = p.get("built") or (list(p.get("position_mm") or [0, 0, 0]) + list(p["size_mm"]))
+                out[name] = {"min_mm": list(p.get("position_mm") or [0, 0, 0]), "size_mm": list(p["size_mm"]), "material": p.get("material"),
+                             "built_bounds": b[:3] + [b[i] + b[i + 3] for i in range(3)]}
+            return out
         if cmd == "set_size":
             part = self.parts[args["name"]]
             self.undo_stack.append(copy.deepcopy(self.parts))

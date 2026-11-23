@@ -82,5 +82,5 @@ class PromptTests(AppTestCase):
         self.assertIn("Only one person", p)
         self.assertIn(prompts.NO_TEXT, p)
         self.assertIn("duplicated person", prompts.negative("", people=1, adults=True))
-        self.assertIn("teenager", prompts.negative("", people=1, adults=True))
+        self.assertNotIn("teenager", prompts.negative("", people=1, adults=True))   # the user's decision, 23 Nov 2026
         self.assertIn("people", prompts.negative("", people=0))

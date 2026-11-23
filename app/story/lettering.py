@@ -154,6 +154,10 @@ def layout(panel: dict, width: int) -> tuple[list[dict], int]:
         speaking_here = not entry.get("speaker") or entry.get("speaker") in (panel.get("characters") or
                                                                             list((panel.get("placement") or {})))
         b.update({"x": max(MARGIN // 2, x), "y": y, "side": side, "tail": speaking_here})
+        moved = (panel.get("bubble_moves") or {}).get(str(len(bubbles)))   # you dragged it (in 800-wide pixels)
+        if moved:
+            b["x"] = int(min(max(0, b["x"] + moved[0] * width / 800), width - b["w"]))
+            b["y"] = int(max(0, b["y"] + moved[1] * width / 800))
         if speaking_here:         # only the lowest bubble on a side points at the speaker; tails never cross
             for earlier in bubbles:
                 if earlier["side"] == side:
@@ -245,6 +249,11 @@ def gaps_for(panels: list[dict], plans: list, width: int) -> list[int]:
             out.append(need if bubbles else 0)
             continue
         base = int((SCENE_GAP_W if p.get("scene_change") else GAP_W) * width)
+        before = panels[i - 1].get("space_after")   # pacing by spacing (the storyboard says where the scroll pauses)
+        if before == "long":
+            base = max(base, int(1.6 * width))
+        elif before == "none" and not p.get("scene_change"):
+            base = int(0.25 * width)
         out.append(max(base, min(need, int(max(GAP_MAX_W * width, base)))) if bubbles else base)
         if bubbles and need > out[-1]:
             out[-1] = need   # never cut a bubble off

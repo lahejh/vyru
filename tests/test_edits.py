@@ -31,7 +31,18 @@ class EditBase(AppTestCase):
         return job["steps"][0]["result"]
 
 
+def read_looks(body):
+    """A stand-in Gemma that reads a card's skin words (as the real one does), and says nothing otherwise."""
+    import json
+    text = json.dumps(body.get("messages") or body.get("prompt") or "")
+    if "Read a character" in text and "dark brown skin" in text:
+        return json.dumps({"skin": "dark brown skin", "skin_tone": "dark"})
+    return "{}"
+
+
 class EditTests(EditBase):
+    ollama_responder = staticmethod(read_looks)
+
     def test_fix_spot_changes_only_the_marked_area(self):
         """Only the marked box changes; pixels far from it are exactly the same as before"""
         src = picture(self.root / "made_up.png")

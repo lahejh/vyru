@@ -26,7 +26,7 @@ def made_up_gemma(body):
     if props == {"shots"}:
         return json.dumps({"shots": [{"start": "new", "scene": "a made-up kite", "motion": "it flies", "seconds": 4},
                                      {"start": "continue", "motion": "it loops", "seconds": 4}]})
-    if props == {"kind", "parts", "materials"} or "You design physical objects" in text:
+    if "You describe physical objects" in text:
         from tests.test_design3d import SIDE_TABLE
         return json.dumps(SIDE_TABLE)
     return story_gemma.scripted_writer(body)

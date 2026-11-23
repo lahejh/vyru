@@ -21,13 +21,12 @@ from PIL import Image, ImageDraw
 
 from . import poses
 
-DEFAULT_HEIGHT = {"f": 1.63, "m": 1.75, None: 1.70}
 PEOPLE_COLOURS = [(214, 92, 92), (92, 132, 214), (96, 176, 110), (210, 170, 70), (160, 100, 190), (70, 170, 170)]
 
 
 def height_of(card: dict) -> float:
-    """A character's height in metres: from their card ('180 cm', '1.8 m', 'tall', 'short'), else typical."""
-    from .tags import gender_of
+    """A character's height in metres: a number on the card ('180 cm', '1.8 m'), else Gemma's reading of the card's
+    words (story/reader.py), else a typical grown-up height."""
     text = " ".join(str(card.get(k) or "") for k in ("height", "appearance", "face"))
     if card.get("height_cm"):
         return float(card["height_cm"]) / 100
@@ -35,18 +34,14 @@ def height_of(card: dict) -> float:
     if m:
         v = float(m.group(1).replace(",", "."))
         return v / 100 if v > 3 else v
-    base = DEFAULT_HEIGHT.get(gender_of(text), 1.70)
-    from .panels import age_of
-    age = age_of(text)
+    read = card.get("read") or {}
+    if isinstance(read.get("height_m"), (int, float)) and 0.4 < read["height_m"] < 3:
+        return float(read["height_m"])
+    from .tags import card_age
+    age = card_age(card)
     if age is not None and age < 14:
-        base = 0.8 + age * 0.055
-    if re.search(r"\b(very tall|towering|giant)\b", text, re.I):
-        return base + 0.2
-    if re.search(r"\btall\b", text, re.I):
-        return base + 0.1
-    if re.search(r"\b(short|small|petite)\b", text, re.I):
-        return base - 0.1
-    return base
+        return 0.8 + age * 0.055
+    return 1.70
 
 
 class Camera:
@@ -245,7 +240,7 @@ def people_for(panel: dict, cards: list[dict], place: dict) -> list[dict]:
         z = D * (0.75 if pos == "background" else 0.45 + 0.04 * k)
         facing = pl.get("facing") if pl.get("facing") in ("left", "right") else ("right" if x < W / 2 else "left")
         out.append({"name": c.get("name"), "x": x, "z": z, "height": height_of(c),
-                    "pose": poses.pose_for(panel.get("action") or "", "stand"), "facing": facing})
+                    "pose": _pose(panel, k), "facing": facing})
     return out
 
 
@@ -289,3 +284,8 @@ SIZES_SYSTEM = ("You estimate the real size of a place from a story's words, for
                 "{\"width_m\", \"depth_m\", \"height_m\", \"things\": [{\"name\", \"w\", \"d\", \"h\"}], "
                 "\"question\": \"<one question for the writer if a size really matters and is unclear, else empty>\"}. "
                 "Typical sizes only; never invent story facts.")
+
+
+def _pose(panel: dict, k: int) -> str:
+    said = (panel.get("read") or {}).get("poses") or []
+    return said[k] if k < len(said) and said[k] in poses.POSES else "stand"

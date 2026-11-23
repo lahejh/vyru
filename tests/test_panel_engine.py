@@ -101,52 +101,55 @@ class ModelCardTests(AppTestCase):
 
 
 class TagRuleTests(unittest.TestCase):
-    MIRA = {"name": "Mira", "appearance": "a 46-year-old woman, short silver hair with teal tips, green eyes, wearing "
-                                          "a dark green coat"}
-    TARO = {"name": "Taro", "appearance": "a 52-year-old man, bald on the crown of his head, wearing a navy jacket"}
+    """Tags come from Gemma's reading of the card (saved on it as 'read'); no word lists (23 Nov 2026)."""
+    MIRA = {"name": "Mira", "appearance": "a 46-year-old woman, short silver hair with teal tips, green eyes, wearing a dark green coat",
+            "read": {"gender": "f", "age": 46, "hair": ["silver hair", "short hair", "two-tone hair", "gradient hair", "teal hair"],
+                     "eyes": "green eyes", "outfit": [{"garment": "coat", "colour": "dark green"}], "face": []}}
+    TARO = {"name": "Taro", "appearance": "a 52-year-old man, bald on the crown of his head, wearing a navy jacket",
+            "read": {"gender": "m", "age": 52, "hair": ["bald", "bald crown"], "bald_top": True,
+                     "outfit": [{"garment": "jacket", "colour": "navy"}]}}
 
-    def test_outfit_colours_are_weighted_and_their_drift_colours_go_negative(self):
-        """(dark green coat:1.3) in the tags; teal and blue coats in the negative"""
+    def test_the_reading_becomes_weighted_tags_and_only_measured_drift_goes_negative(self):
         t, n = tags.character_tags(self.MIRA)
         self.assertIn("(dark green coat:1.3)", t)
-        self.assertIn("teal coat", n)
+        self.assertEqual(n, [])
+        pos, neg = tags.panel_tags({"shot": "medium"}, [{**self.MIRA, "avoid": "teal coat"}])
+        self.assertIn("teal coat", neg)
 
     def test_tinted_hair_ends_and_age_rules(self):
-        """Teal tips: two-tone, gradient and teal hair; over 40: the age and 'young' in the negative; adult woman:
-        mature female, with child and petite in the negative"""
+        """Over 40: the age; adult woman: mature female. No built-in content negatives (the user's decision)"""
         t, n = tags.character_tags(self.MIRA)
         for want in ("two-tone hair", "gradient hair", "teal hair", "mature female", "40s"):
             self.assertIn(want, t)
-        for want in ("young", "child", "petite"):
-            self.assertIn(want, n)
+        for gone in ("young", "child", "petite"):
+            self.assertNotIn(gone, n)
+
+    def test_a_child_on_the_card_brings_the_safe_rating_and_no_sexual_content(self):
+        kid = {"name": "Made-up Pip", "appearance": "a 10-year-old boy with short brown hair"}
+        pos, neg = tags.panel_tags({"shot": "medium"}, [kid])
+        self.assertIn("general", pos)
+        self.assertIn("nsfw", neg)
+        pos, neg = tags.panel_tags({"shot": "medium"}, [self.MIRA])
+        self.assertNotIn("nsfw", neg)
+        self.assertNotIn("general", pos.split(", "))
+        self.assertIn("safe", tags.anima_sentences("Pip waves.", [kid]))
+        self.assertNotIn("safe", tags.anima_sentences("Mira waves.", [self.MIRA]))
         self.assertEqual(tags.style_weight([self.MIRA]), 0.5)
 
     def test_bald_crown_in_both_prompts_and_back_views_hide_the_face(self):
-        """A bald crown is said in the tags and in Anima's sentences; a back view has 'face not visible' and no
-        face tags"""
         t, _ = tags.character_tags(self.TARO, back_view=True)
         self.assertIn("bald crown", t)
         self.assertIn("face not visible", t)
-        self.assertFalse(any("eyes" in x for x in tags.character_tags(dict(self.MIRA), back_view=True)[0]))
+        self.assertNotIn("green eyes", tags.character_tags(dict(self.MIRA), back_view=True)[0])
         s = tags.anima_sentences("Taro waits.", [self.TARO], {"placement": {"Taro": {"facing": "away"}}})
         self.assertIn("bald on top of the head", s)
         self.assertIn("face not visible", s)
-        self.assertNotIn("crown", s)
-
-    def test_face_words_never_reach_a_negative_and_misleading_words_are_replaced(self):
-        """Negatives drop parts naming a face; 'kettle hat' and 'weapon' are replaced"""
-        self.assertEqual(tags.clean_negative("blue eyes, teal coat, crooked nose, bad hands"), "teal coat, bad hands")
-        out = tags.replace_avoided("a made-up guard in a kettle hat holds a weapon")
-        self.assertNotIn("kettle hat", out)
-        self.assertNotIn("weapon", out)
 
     def test_panel_tags_count_people_and_name_the_shot(self):
-        """1girl, 1boy and the shot; an empty scene says no humans"""
         pos, neg = tags.panel_tags({"shot": "wide", "setting": "a made-up harbour"}, [self.MIRA, self.TARO])
         self.assertIn("1girl, 1boy, wide shot", pos)
         pos, neg = tags.panel_tags({"shot": "wide", "setting": "a made-up harbour"}, [])
         self.assertIn("no humans", pos)
-        self.assertNotIn("eyes", neg)
 
 
 class PanelGraphTests(unittest.TestCase):
@@ -326,11 +329,11 @@ class TrueScaleTests(unittest.TestCase):
     CAST = [{"name": "Mira", "appearance": "a 24-year-old woman"}, {"name": "Oro", "appearance": "a tall 30-year-old man"}]
 
     def test_heights_come_from_the_card(self):
-        """180 cm, 1.65 m, 'tall' and a child's age give their heights"""
+        """180 cm and 1.65 m on the card; 'tall' as Gemma read it; a child's age"""
         from app.story.scale import height_of
         self.assertAlmostEqual(height_of({"appearance": "a made-up man, 180 cm"}), 1.8)
         self.assertAlmostEqual(height_of({"appearance": "a woman, 1.65 m tall"}), 1.65)
-        self.assertGreater(height_of({"appearance": "a tall man"}), height_of({"appearance": "a man"}))
+        self.assertGreater(height_of({"appearance": "a tall man", "read": {"height_m": 1.85}}), height_of({"appearance": "a man"}))
         self.assertLess(height_of({"appearance": "an 8-year-old boy"}), 1.4)
 
     def test_a_big_hall_keeps_half_the_panel_above_the_heads(self):
@@ -430,20 +433,16 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class SafeRatingTests(unittest.TestCase):
-    def test_danbooru_models_are_asked_for_safe_pictures(self):
-        """Anima and Nova learned from Danbooru: every prompt carries its safe rating and the unsafe ones as
-        negatives (a real check: a plain close-up came back with a white splatter on the face)"""
-        from app.graphs import ANIMA_NEGATIVE, ANIMA_QUALITY
-        from app.modeldraw import tags_from_words
+class ContentRuleTests(unittest.TestCase):
+    def test_no_built_in_rating_or_content_negatives(self):
+        """The user's decision (23 Nov 2026): content comes from the scene's words; no built-in safe rating or
+        nsfw/bodily-fluid negatives (the one rule kept is for characters under 18, tested with the age rules)"""
+        from app.graphs import ANIMA_NEGATIVE, ANIMA_QUALITY, MOSS_EDIT_NEGATIVE, NOVA_NEGATIVE, NOVA_QUALITY
         from app.story.tags import panel_tags
         pos, neg = panel_tags({"shot": "close-up"}, [])
-        self.assertIn(", general", pos)
-        self.assertIn("general", tags_from_words("a made-up harbour"))
-        for words in ("nsfw", "explicit", "bodily fluids"):
-            self.assertIn(words, neg)
-            self.assertIn(words, ANIMA_NEGATIVE)
-        self.assertIn("safe.", ANIMA_QUALITY)
+        for text in (pos, neg, ANIMA_NEGATIVE, ANIMA_QUALITY, NOVA_NEGATIVE, NOVA_QUALITY, MOSS_EDIT_NEGATIVE):
+            for gone in ("nsfw", "explicit", "bodily fluids", "safe.", ", general", "liquid on face"):
+                self.assertNotIn(gone, text)
 
 
 class CloseUpColourTests(unittest.TestCase):
@@ -452,7 +451,9 @@ class CloseUpColourTests(unittest.TestCase):
         tags, and clothes in a close-up lose their extra weight"""
         from app.story.tags import panel_tags
         card = {"name": "Mira", "appearance": "a made-up 27-year-old woman with short silver hair, a dark green coat, "
-                                              "a cream shirt and black trousers"}
+                                              "a cream shirt and black trousers",
+                "read": {"gender": "f", "age": 27, "outfit": [{"garment": "coat", "colour": "dark green"},
+                                                               {"garment": "shirt", "colour": "cream"}, {"garment": "trousers", "colour": "black"}]}}
         close, _ = panel_tags({"shot": "close-up"}, [card])
         wide, _ = panel_tags({"shot": "full shot"}, [card])
         self.assertNotIn("cream", close + wide)

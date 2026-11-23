@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
+from ..engine.watchdog import PlainError
 
 SEEDS = (41, 42)
 FIRST_REDRAW = 43
@@ -41,26 +42,16 @@ def hires_for(panel: dict) -> float | None:
     return None
 
 
-FIGHT_WORDS = ("punch", "kick", "strike", "slash", "swing", "block", "parry", "dodge", "grab", "grapple", "clash",
-               "fight", "hit", "attack", "tackle", "throw")
-CREATURE_WORDS = ("monster", "creature", "beast", "dragon", "golem", "demon", "wolf", "serpent", "spider", "giant",
-                  "slime", "undead", "skeleton")
-
-
 def special_kind(panel: dict, cards: list[dict]) -> str | None:
     """fight (two people trading blows), monster (a creature that isn't a person) or shapes (exact shapes from
-    a flat sketch); None for an ordinary panel."""
-    import re
+    a flat sketch); None for an ordinary panel. From Gemma's reading of the panel and the cards (story/reader.py)."""
     if panel.get("shapes"):
         return "shapes"
-    action = (panel.get("action") or "").lower()
-    if len(cards) == 2 and any(re.search(rf"\b{w}", action) for w in FIGHT_WORDS):
+    kind = (panel.get("read") or {}).get("kind")
+    if kind == "fight" and len(cards) == 2:
         return "fight"
-    for c in cards:
-        look = (c.get("appearance") or "").lower()
-        if c.get("kind") == "creature" or (any(w in look for w in CREATURE_WORDS)
-                                           and not re.search(r"\b(man|woman|boy|girl|person)\b", look)):
-            return "monster"
+    if kind == "creature" or any(c.get("kind") == "creature" or (c.get("read") or {}).get("creature") for c in cards):
+        return "monster"
     return None
 
 
@@ -99,11 +90,12 @@ def draw_chain(ctx, store, folder: Path, n: int, todo: list[int], style: str, ch
     from ..blocks import SHAPES, run_comfy
     from ..checks import Request
     from ..checks.redraw import summary
-    from ..graphs import ANIMA_NEGATIVE, anima_layout, nova_repaint
+    from ..graphs import anima_layout, nova_repaint
     from .blocks import SHAPE_OF, _panel_subject
     from .panels import cast_for, panel_prompt
     from . import scale
-    from .tags import anima_sentences, panel_tags, style_weight
+    from .tags import anima_negative, anima_sentences, panel_tags, style_weight, any_child
+    from .reader import read_look, read_panel
     sb = store.storyboard(n)
     story = store.story()
     look = story.get("look") or {}
@@ -112,9 +104,21 @@ def draw_chain(ctx, store, folder: Path, n: int, todo: list[int], style: str, ch
     plans = {}
     for i in todo:
         panel = sb["panels"][i]
-        cast = cast_for(store.cast(), panel)
+        read_panel(ctx, panel)   # Gemma reads the panel and each card's words once (no word lists)
         cards = cards_for(store, panel)
+        changed = False
+        for c in cards:
+            before = (c.get("read") or {}).get("key")
+            read_look(ctx, c)
+            changed |= (c.get("read") or {}).get("key") != before
+        if changed:   # the readings are kept on the cards
+            by_name = {c["name"]: c for c in cards}
+            store.save_cast([{**x, "read": by_name[x["name"]]["read"]} if x.get("name") in by_name else x for x in store.cast()])
+        cast = cast_for(store.cast(), panel)
         sentences = anima_sentences(panel_prompt(prompts.style_words(style), panel, cast, change), cards, panel)
+        if any_child(cards) and sexual_scene(ctx, sentences):   # the one content rule kept (23 Nov 2026)
+            raise PlainError(f"Panel {i + 1} has a character under 18 in a scene with sexual content. Vyru doesn't draw "
+                             "that. Change the scene's words or who is in it.", "child_rule")
         pos, neg = panel_tags(panel, cards, style_tags)
         w, h = SHAPES[SHAPE_OF.get(panel.get("shape"), "square")]
         kind = special_kind(panel, cards)
@@ -144,9 +148,9 @@ def draw_chain(ctx, store, folder: Path, n: int, todo: list[int], style: str, ch
             p["scale"]["pose"].save(pose)
             p["pose_file"] = str(pose)
             got, recipe = run_comfy(ctx, anima_layout(from_sketch=True, denoise=0.8), prompt=" ".join([p["sentences"], *fixes]),
-                                    negative=ANIMA_NEGATIVE, seed=seed, images=[str(sketch)])
+                                    negative=anima_negative(p["cards"]), seed=seed, images=[str(sketch)])
         else:
-            got, recipe = run_comfy(ctx, anima_layout(), prompt=" ".join([p["sentences"], *fixes]), negative=ANIMA_NEGATIVE,
+            got, recipe = run_comfy(ctx, anima_layout(), prompt=" ".join([p["sentences"], *fixes]), negative=anima_negative(p["cards"]),
                                     seed=seed, width=p["size"][0], height=p["size"][1])
         return _keep(ctx, got, _version_file(folder, n, i, seed, "layout"))
 
@@ -294,8 +298,9 @@ def draw_special(ctx, kind: str, panel: dict, cards: list[dict], size, seed, ref
     tag = f"{seed}-{time.time_ns()}"
     if kind == "fight":
         action = panel.get("action") or ""
-        first = poses.pose_for(action, "punch")
-        second = "block" if first in ("punch", "kick", "swing") else poses.pose_for(action.split(".")[-1], "stand")
+        said = [p for p in (panel.get("read") or {}).get("poses") or [] if p in poses.POSES]
+        first = said[0] if said else "punch"
+        second = said[1] if len(said) > 1 else ("block" if first in ("punch", "kick", "swing") else "stand")
         placement = panel.get("placement") or {}
         left_first = (placement.get(cards[0].get("name"), {}) or {}).get("position") != "right"
         pose_img, boxes = poses.fight((w, h), first if left_first else second, second if left_first else first)
@@ -450,3 +455,18 @@ img{{display:block;width:100%;height:auto}}</style></head><body><main>
 {imgs}
 </main></body></html>""", encoding="utf-8")
     return out
+
+
+SEXUAL_SYSTEM = ("Answer with JSON only: {\"sexual\": true or false}. Is anything in this picture description sexual "
+                 "(sexual acts, sexual touching, nudity shown in a sexual way, sexual poses)?")
+
+
+def sexual_scene(ctx, text: str) -> bool:
+    """Gemma reads the panel's own words (no word list)."""
+    from .writer import Gemma
+    try:
+        data = Gemma(ctx).json([{"role": "system", "content": SEXUAL_SYSTEM}, {"role": "user", "content": text[:4000]}],
+                               {"type": "object", "properties": {"sexual": {"type": "boolean"}}}, temperature=0.0)
+    except PlainError:
+        return False
+    return bool(data.get("sexual"))

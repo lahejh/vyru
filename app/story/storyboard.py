@@ -12,7 +12,7 @@ import time
 
 from ..engine.watchdog import PlainError
 from . import prompts as P
-from .panels import GENERIC, normalise_panels
+from .panels import normalise_panels
 from .store import StoryStore, find_character
 
 PART_WORDS = 1800
@@ -85,8 +85,9 @@ def make_storyboard(store: StoryStore, gemma, n: int, panels_range: list[int], p
     return sb
 
 
-def add_missing_characters(store: StoryStore, n: int) -> list[str]:
-    """Named people in 2+ panels with no card ("Captain Han") get one; groups and extras don't."""
+def add_missing_characters(store: StoryStore, n: int, people=None) -> list[str]:
+    """Named people in 2+ panels with no card ("Captain Han") get one; groups and extras don't. people(names): the
+    names that are one particular person (Gemma reads them, story/reader.py)."""
     cast = store.cast()
     seen: dict[str, int] = {}
     for pn in (store.storyboard(n) or {}).get("panels", []):
@@ -94,9 +95,12 @@ def add_missing_characters(store: StoryStore, n: int) -> list[str]:
             name = (name or "").strip()
             if not name or find_character(cast, name):
                 continue
-            if "(" in name or not name[0].isupper() or any(g in name.lower() for g in GENERIC):
+            if "(" in name or not name[0].isupper():
                 continue
             seen[name] = seen.get(name, 0) + 1
+    if people is not None:
+        keep = people([x for x, c in seen.items() if c >= 2])
+        seen = {x: c for x, c in seen.items() if x in keep}
     added = []
     for name, count in seen.items():
         if count >= 2:
