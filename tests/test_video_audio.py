@@ -397,3 +397,20 @@ class LipSyncTests(Base):
                 "image": self.still(), "audio": str(voice), "poll": 0.02}}], "heavy", start_now=True)
             self.app.runner.run_next()
         self.assertIn("couldn't find a mouth", self.app.jobs.get(jid)["error_plain"])
+
+
+class LtxGraphTests(unittest.TestCase):
+    def test_ltx_lipsync_graph(self):
+        """LTX-2.3 lip sync: the GGUF model, the given voice kept (noise mask 0), 8k+1 frames, the voice in the clip"""
+        from app.graphs import ltx_frames, ltx_lipsync
+        from app.clients.comfy import read_workflow
+        g = ltx_lipsync(seconds=5)
+        types = {n["class_type"] for n in g.values()}
+        self.assertTrue({"UnetLoaderGGUF", "DualCLIPLoaderGGUF", "LTXVAudioVAEEncode", "LTXVConcatAVLatent",
+                         "SamplerCustomAdvanced", "CreateVideo", "SaveVideo", "LoadAudio"} <= types)
+        self.assertEqual(ltx_frames(5), 121)
+        self.assertEqual(next(n for n in g.values() if n["class_type"] == "EmptyLTXVLatentVideo")["inputs"]["length"], 121)
+        self.assertEqual(next(n for n in g.values() if n["class_type"] == "SolidMask")["inputs"]["value"], 0.0)
+        info = read_workflow(g)
+        self.assertTrue(info.positive and info.seeds and info.outputs)
+        self.assertIn("ltx-2.3-22b-distilled-Q4_K_S.gguf", info.models)

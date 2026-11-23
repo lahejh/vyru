@@ -192,5 +192,52 @@ def check_curved(c: Check) -> None:
             c.keep(f"curved{k}-views", item["files"].get("view", []))
 
 
+LIPSYNC_LINE = "Hello there! I'm a made-up fox, and today we're testing whether my mouth keeps time with my words."
+
+
+def check_lipsync(c: Check) -> None:
+    """A made-up cartoon character speaks a made-up line: with LTX-2.3 (time per clip) and with mouth shapes."""
+    job, res, secs = c.job("Real check: a made-up cartoon fox to talk", "image.draw",
+                           {"prompt": "a made-up friendly cartoon fox character facing the viewer, head and shoulders, "
+                                      "mouth closed, plain soft background", "style": "cartoon", "shape": "landscape",
+                            "people": 0})
+    still = (res.get("files") or [None])[0]
+    c.record("A made-up cartoon character to make talk", bool(still), f"{secs} s")
+    if not still:
+        return
+    c.keep("lipsync-still", [still])
+    job, res, secs = c.job("Real check: the made-up line spoken", "audio.voice", {"text": LIPSYNC_LINE, "per_line": False})
+    voice = (res.get("files") or [None])[0]
+    c.record("The made-up line spoken (Chatterbox)", bool(voice), f"{secs} s")
+    if not voice:
+        return
+    for method in ("ltx", "mouths"):
+        job, res, secs = c.job(f"Real check: talking clip ({method})", "video.lipsync",
+                               {"image": still, "audio": voice, "line": LIPSYNC_LINE, "method": method}, "heavy")
+        clip = (res.get("files") or [None])[0]
+        from . import media
+        length = media.probe(c.app, Path(clip)).get("duration") if clip else None
+        c.record(f"Talking clip with {'LTX-2.3' if method == 'ltx' else 'mouth shapes (Rhubarb + MOSS)'}",
+                 job["state"] == "done" and bool(clip),
+                 f"{secs} s for a {round(length, 1) if length else '-'} s clip"
+                 + (f"; shapes {res.get('shapes')}" if method == "mouths" and clip else "")
+                 + (f"; {job.get('error_plain')}" if job.get("error_plain") else ""))
+        if clip:
+            c.keep(f"lipsync-{method}", [clip])
+
+
+def check_template_examples(c: Check) -> None:
+    """One made-up example picture for every template card that has none (kept in web\\examples on this PC)."""
+    from .template_examples import missing
+    before = len(missing(c.app))
+    job, res, secs = c.job("Real check: template example pictures", "templates.examples", {}, "heavy")
+    made = res.get("made") or []
+    c.record(f"Example pictures for the template cards: {len(made)} of {before} drawn", job["state"] == "done"
+             and len(made) == before, f"{secs} s")
+    from .template_examples import folder
+    c.keep("template-examples", [str(folder(c.app.paths) / f"{t}.jpg") for t in made[:12]])
+
+
 CHECKS.update({"new_models": check_new_models, "webtoon": check_webtoon, "series_look": check_series_look,
-               "older_face": check_older_face, "curved": check_curved})
+               "older_face": check_older_face, "curved": check_curved, "lipsync": check_lipsync,
+               "template_examples": check_template_examples})

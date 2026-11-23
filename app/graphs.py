@@ -362,3 +362,57 @@ def klein_txt2img(width: int = 1024, height: int = 1024, steps: int = 4) -> dict
         "12": _n("VAEDecode", samples=["11", 0], vae=["3", 0]),
         "13": _n("SaveImage", images=["12", 0], filename_prefix="vyru_klein"),
     }
+
+
+# ---------------------------------------------------------------- lip sync: LTX-2.3 (image + voice -> talking video)
+LTX_UNET = "ltx-2.3-22b-distilled-Q4_K_S.gguf"
+LTX_TEXT = "gemma-3-12b-it-qat-Q4_K_M.gguf"
+LTX_CONNECTORS = "ltx-2.3-22b-distilled_embeddings_connectors.safetensors"
+LTX_VIDEO_VAE = "ltx-2.3-22b-distilled_video_vae.safetensors"
+LTX_AUDIO_VAE = "ltx-2.3-22b-distilled_audio_vae.safetensors"
+LTX_SIGMAS = "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"   # the distilled model's 8 steps
+LTX_NEGATIVE = "blurry, low quality, still frame, frozen face, distorted mouth, extra limbs, text, watermark"
+
+
+def ltx_frames(seconds: float, fps: int = 24) -> int:
+    """LTX wants 8k + 1 frames."""
+    return max(9, int(round(seconds * fps / 8.0)) * 8 + 1)
+
+
+def ltx_lipsync(seconds: float = 5.0, width: int = 768, height: int = 512, fps: int = 24, image_strength: float = 0.85) -> dict:
+    """LTX-2.3 distilled (GGUF, fits 12 GB with offloading): Picture 1 starts the clip and the voice is given
+    (its latent is kept, not redrawn), so the character talks in time with it. From ComfyUI's own LTX-2.3
+    image + audio template, one stage (no upscaler)."""
+    frames = ltx_frames(seconds, fps)
+    return {
+        "1": _n("LoadImage", "Picture 1", image="vyru_picture_1.png"),
+        "2": _n("ImageScale", image=["1", 0], upscale_method="lanczos", width=width, height=height, crop="center"),
+        "3": _n("LTXVPreprocess", image=["2", 0], img_compression=18),
+        "4": _n("UnetLoaderGGUF", unet_name=LTX_UNET),
+        "5": _n("DualCLIPLoaderGGUF", clip_name1=LTX_TEXT, clip_name2=LTX_CONNECTORS, type="ltxv"),
+        "6": _n("VAELoader", "Video VAE", vae_name=LTX_VIDEO_VAE),
+        "7": _n("VAELoader", "Audio VAE", vae_name=LTX_AUDIO_VAE),
+        "8": _n("CLIPTextEncode", "Prompt", clip=["5", 0], text=PROMPT),
+        "9": _n("CLIPTextEncode", "Negative", clip=["5", 0], text=LTX_NEGATIVE),
+        "10": _n("LTXVConditioning", positive=["8", 0], negative=["9", 0], frame_rate=float(fps)),
+        "11": _n("EmptyLTXVLatentVideo", width=width, height=height, length=frames, batch_size=1),
+        "12": _n("LTXVImgToVideoInplace", vae=["6", 0], image=["3", 0], latent=["11", 0], strength=image_strength,
+                 bypass=False),
+        "13": _n("LoadAudio", "Voice", audio="vyru_voice.wav"),
+        "14": _n("TrimAudioDuration", audio=["13", 0], start_index=0.0, duration=float(seconds)),
+        "15": _n("LTXVAudioVAEEncode", audio=["14", 0], audio_vae=["7", 0]),
+        "16": _n("SolidMask", value=0.0, width=1024, height=1024),
+        "17": _n("SetLatentNoiseMask", samples=["15", 0], mask=["16", 0]),
+        "18": _n("LTXVConcatAVLatent", video_latent=["12", 0], audio_latent=["17", 0]),
+        "19": _n("RandomNoise", noise_seed=42),
+        "20": _n("KSamplerSelect", sampler_name="euler"),
+        "21": _n("ManualSigmas", sigmas=LTX_SIGMAS),
+        "22": _n("CFGGuider", model=["4", 0], positive=["10", 0], negative=["10", 1], cfg=1.0),
+        "23": _n("SamplerCustomAdvanced", noise=["19", 0], guider=["22", 0], sampler=["20", 0], sigmas=["21", 0],
+                 latent_image=["18", 0]),
+        "24": _n("LTXVSeparateAVLatent", av_latent=["23", 0]),
+        "25": _n("VAEDecodeTiled", samples=["24", 0], vae=["6", 0], tile_size=768, overlap=64, temporal_size=4096,
+                 temporal_overlap=4),
+        "26": _n("CreateVideo", images=["25", 0], audio=["14", 0], fps=float(fps)),
+        "27": _n("SaveVideo", video=["26", 0], filename_prefix="video/vyru_talking", **SAVE_VIDEO),
+    }
