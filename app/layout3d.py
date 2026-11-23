@@ -216,6 +216,92 @@ def _spread(spec: dict, rels: dict) -> None:
                 rels[id(p)] = {**rels[id(p)], "row": (k, len(group))}
 
 
+def _alike(a: dict, b: dict) -> bool:
+    return a["shape"] == b["shape"] and all(abs(x - y) <= 0.05 * max(x, y, 1) for x, y in zip(sorted(a["size_mm"]), sorted(b["size_mm"])))
+
+
+def _merge_rims(spec: dict, rels: dict) -> None:
+    """A thin round part stacked on a turned part (a lip, a rim, a foot) is the turned part's outline going on, not
+    a disc: it joins the outline (a real check: a vase's lip came out as a wide flat disc). Measured on the sizes."""
+    for p in list(spec["parts"]):
+        rel = rels.get(id(p)) or {}
+        host = _find(spec, rel.get("to")) if rel.get("rel") in ("on_top_of", "under") else None
+        if not host or host is p or host["shape"] != "turned" or p["shape"] not in ("turned", "cylinder", "cone") \
+                or p.get("axis") or host.get("axis") or p["size_mm"][2] > 0.15 * host["size_mm"][2]:
+            continue
+        hw, hh, ph = min(host["size_mm"][:2]), host["size_mm"][2], p["size_mm"][2]
+        pw = min(p["size_mm"][:2])
+        prof = [[f * hw, z * hh] for f, z in (host.get("profile") or [[1, 0], [1, 1]])]
+        if p["shape"] == "turned" and p.get("profile"):
+            extra = [[f * pw, z * ph] for f, z in p["profile"]]
+        elif p["shape"] == "cone":
+            extra = [[pw, 0], [float(p.get("top_mm") or 0), ph]]
+        else:
+            extra = [[pw, 0], [pw, ph]]
+        if rel["rel"] == "on_top_of":
+            new = prof + [[w, hh + z] for w, z in extra if hh + z > hh or w != prof[-1][0]][1:] + [[extra[-1][0], hh + ph]]
+        else:
+            new = [[w, z] for w, z in extra[:-1]] + [[w, ph + z] for w, z in prof]
+        wmax, top = max(w for w, _ in new), hh + ph
+        pts, seen = [], set()
+        for w, z in sorted(new, key=lambda t: t[1]):
+            key = round(z / top, 4)
+            if key not in seen:
+                seen.add(key)
+                pts.append([round(w / wmax, 4), key])
+        host["profile"] = pts
+        host["size_mm"] = [wmax, wmax, top]
+        spec["parts"].remove(p)
+        rels.pop(id(p), None)
+
+
+def _turn_wall_discs(spec: dict, rels: dict) -> None:
+    """A flat round part fixed to a wall, or in front of or behind something, faces it (a real check: a towel
+    ring's round wall plate stood up like a cup). Measured on the sizes."""
+    for p in spec["parts"]:
+        rel = rels.get(id(p)) or {}
+        if p["shape"] in ("cylinder", "turned", "cone") and not p.get("axis") and rel.get("rel") in ("on_wall", "in_front_of", "behind") \
+                and p["size_mm"][2] < 0.5 * min(p["size_mm"][:2]):
+            w, d, h = p["size_mm"]
+            p["axis"], p["size_mm"] = "front-back", [w, h, w]
+            p.pop("round", None)
+
+
+def _legs_under(spec: dict, rels: dict) -> None:
+    """Parts alike that stand on the floor (legs) while another part sits on one of them: they all go under that part
+    (then _spread sends them to its corners). A real check: four legs 'on the floor' and the top 'on top of the
+    front left leg' put the legs in a row."""
+    for p in spec["parts"]:
+        rel = rels.get(id(p)) or {}
+        under = _find(spec, rel.get("to")) if rel.get("rel") == "on_top_of" else None
+        if not under:
+            continue
+        group = [q for q in spec["parts"] if q is not p and _alike(q, under)
+                 and (rels.get(id(q)) or {}).get("rel") in (None, "on_floor")]
+        if len(group) < 2:
+            continue
+        rels[id(p)] = {"part": p["name"], "rel": "on_floor"}
+        for q in group:
+            rels[id(q)] = {"part": q["name"], "rel": "under", "to": p["name"], "inset_mm": rel.get("inset_mm") or 0}
+        spec["parts"].remove(p)   # it is laid out first: everything else hangs off it
+        spec["parts"].insert(0, p)
+
+
+def _unhide(spec: dict, rels: dict) -> bool:
+    """A small part that ended up inside a bigger one (a knob 'on top of' a drawer that the top covers) goes onto
+    the front of the part it's fixed to instead. Measured, after laying out; True when something moved."""
+    moved = False
+    for p in spec["parts"]:
+        rel = rels.get(id(p)) or {}
+        if rel.get("rel") in ("in_front_of", None, "on_floor", "on_wall"):
+            continue
+        hosts = [q for q in spec["parts"] if q is not p and d3._volume(q) > d3._volume(p) * 1.5 and d3._inside(p, q)]
+        if hosts and not any(q["shape"] == "turned" and q.get("wall_mm") for q in hosts):
+            rels[id(p)] = {**rel, "rel": "in_front_of"}
+            moved = True
+    return moved
+
+
 def _place_one(child: dict, rel: dict, host: dict) -> None:
     _face_the_host(child, rel)
     S = child["size_mm"]
@@ -311,6 +397,9 @@ def place(raw: dict) -> dict:
         p = _find(spec, rel.get("part"))
         if p is not None and (id(p) not in rels or rels[id(p)]["rel"] in ("on_floor", "on_wall")):
             rels[id(p)] = rel
+    _merge_rims(spec, rels)
+    _turn_wall_discs(spec, rels)
+    _legs_under(spec, rels)
     _spread(spec, rels)
     placed = set()
     roots = [p for p in parts if rels.get(id(p), {}).get("rel") in (None, "on_floor", "on_wall") or
@@ -343,6 +432,12 @@ def place(raw: dict) -> dict:
                 if q is not p and id(q) not in placed and rel and _find(spec, rel.get("to")) is p:
                     _place_one(q, rel, p)
                     placed.add(id(q))
+    if not raw.get("_again") and _unhide(spec, rels):   # once: hidden small parts onto the front, then lay out again
+        again = dict(raw, _again=True)
+        again["relations"] = [{**rels[id(p)], "part": p["name"]} for p in parts if id(p) in rels]
+        again["parts"] = [{**q, "profile_mm": [[f * min(q["size_mm"][:2]), z * q["size_mm"][2]] for f, z in q["profile"]]}
+                          if q.get("profile") else q for q in parts]
+        return place(again)
     spec.pop("names", None)
     spec["kind"] = str(raw.get("kind") or "design")[:60]
     spec["relations"] = [{**rels[id(p)], "part": p["name"]} for p in parts if id(p) in rels]
