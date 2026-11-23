@@ -64,6 +64,16 @@ def cartoon(scene, objs):
     scene.render.line_thickness_mode = "ABSOLUTE"
     scene.render.line_thickness = 2.0
     scene.render.film_transparent = True
+    for vl in scene.view_layers:   # an empty start file has no line set: without one nothing is drawn (a real check)
+        vl.use_freestyle = True
+        fs = vl.freestyle_settings
+        ls = fs.linesets[0] if len(fs.linesets) else fs.linesets.new("Outlines")
+        ls.show_render = True
+        ls.select_by_visibility = True
+        ls.select_by_edge_types = True
+        ls.select_silhouette = ls.select_border = ls.select_crease = True
+        ls.linestyle.color = (0.12, 0.1, 0.1)
+        ls.linestyle.thickness = 2.0
 
 
 def main(job_file):
