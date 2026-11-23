@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
 import time
 import uuid
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 
 from .db import Database, dumps, loads
@@ -16,39 +18,106 @@ KINDS = ("character", "style_kit", "material", "place", "voice", "pose", "result
 KIND_FOLDERS = {"character": "characters", "style_kit": "style_kits", "material": "materials", "place": "places",
                 "voice": "voices", "pose": "poses", "result": "results"}
 PACKAGE_VERSION = 1
+# The Shared area: things made to be used again in any project (decided 23 Nov 2026). Everything else lives in
+# exactly one project; with no project open it lands in My stuff, a normal folder.
+SHARED_KINDS = ("character", "style_kit", "voice", "material", "place", "pose")
+MY_STUFF = "mystuff"
+BIN_DAYS = 3   # Recently deleted keeps things 3 days
 
 
 class Locked(PermissionError):
     pass
 
 
+class BuiltIn(PermissionError):
+    """A built-in (a starter material) is only deleted when you confirm it."""
+
+
+def _fts_notes(name: str, tags, data: dict, recipe: dict) -> str:
+    """What search reads besides the name and tags: your notes, the words you asked with and who is in it."""
+    asked = recipe.get("asked") or {}
+    words = [str(data.get("notes", "")), str(data.get("description", ""))]
+    for k in ("prompt", "description", "subject", "scene", "idea", "change", "motion", "text", "who", "outfit"):
+        v = asked.get(k) if isinstance(asked, dict) else None
+        if isinstance(v, str):
+            words.append(v)
+    for k in ("prompt", "description", "change", "motion"):
+        if isinstance(recipe.get(k), str):
+            words.append(recipe[k])
+    who = data.get("who") or recipe.get("who") or (asked.get("characters") if isinstance(asked, dict) else None) or []
+    if isinstance(who, str):
+        who = [who]
+    words += [str(w) for w in who if isinstance(w, (str, int))]
+    return " ".join(w for w in words if w)[:4000]
+
+
 class Library:
     def __init__(self, db: Database, root: Path):
         self.db, self.root = db, Path(root)
+        self._here = threading.local()
+
+    # ------------------------------------------------------------ where new things land
+    @contextmanager
+    def landing(self, project_id: str | None, stack_of: str | None = None):
+        """While a job runs, what it makes lands in the job's project (else My stuff); a redraw of a picture
+        (Again, Not right, Draw another) stacks onto it as another version."""
+        old = (getattr(self._here, "project", None), getattr(self._here, "stack_of", None))
+        self._here.project, self._here.stack_of = project_id, stack_of
+        try:
+            yield
+        finally:
+            self._here.project, self._here.stack_of = old
+
+    def _project_for(self, kind: str, project_id: str | None) -> str | None:
+        if kind in SHARED_KINDS:
+            return None
+        pid = project_id or getattr(self._here, "project", None) or MY_STUFF
+        return pid
 
     # ------------------------------------------------------------ basics
     def add(self, kind: str, name: str, data: dict | None = None, recipe: dict | None = None,
             tags: list[str] | None = None, folder: str = "", files: dict[str, list[str]] | None = None,
-            parent_id: str | None = None, version: int = 1) -> str:
+            parent_id: str | None = None, version: int = 1, project_id: str | None = None,
+            stack_of: str | None = None, builtin: bool = False) -> str:
         if kind not in KINDS:
             raise ValueError(f"unknown kind {kind}")
         iid = uuid.uuid4().hex[:12]
         now = time.time()
         tags = sorted(set(tags or []))
+        pid = self._project_for(kind, project_id)
+        stack = None
+        if stack_of is None and kind == "result":
+            stack_of = getattr(self._here, "stack_of", None)
+        if stack_of:   # another version of an earlier one: they stack under one tile
+            row = self.db.one("SELECT id, stack, project_id FROM items WHERE id=?", (stack_of,))
+            if row:
+                stack = row["stack"] or row["id"]
+                if kind not in SHARED_KINDS and row["project_id"]:
+                    pid = row["project_id"]
         with self.db.transaction() as db:
             db.execute("INSERT INTO items(id, kind, name, version, parent_id, folder, tags, recipe, data, created,"
-                       " updated) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                       " updated, project_id, stack, builtin) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                        (iid, kind, name, version, parent_id, folder, dumps(tags), dumps(recipe or {}),
-                        dumps(data or {}), now, now))
+                        dumps(data or {}), now, now, pid, stack, int(builtin)))
             for role, paths in (files or {}).items():
                 for p in paths:
                     db.execute("INSERT OR IGNORE INTO item_files(item_id, role, path) VALUES (?,?,?)", (iid, role, str(p)))
             db.execute("INSERT INTO items_fts(id, name, tags, notes) VALUES (?,?,?,?)",
-                       (iid, name, " ".join(tags), str((data or {}).get("notes", ""))))
+                       (iid, name, " ".join(tags), _fts_notes(name, tags, data or {}, recipe or {})))
+            if stack:   # the newest version is the one shown, unless you picked one yourself
+                picked = db.execute("SELECT COUNT(*) FROM items WHERE (stack=? OR id=?) AND chosen=2", (stack, stack)).fetchone()[0]
+                if not picked:
+                    db.execute("UPDATE items SET chosen=0 WHERE stack=? OR id=?", (stack, stack))
+                    db.execute("UPDATE items SET chosen=1 WHERE id=?", (iid,))
+                    db.execute("UPDATE items SET stack=? WHERE id=?", (stack, stack))
+            # a shared thing made inside a project is listed as used there
+            here = project_id or getattr(self._here, "project", None)
+            if kind in SHARED_KINDS and here:
+                db.execute("INSERT OR IGNORE INTO item_usage(item_id, project_id) VALUES (?,?)", (iid, here))
         return iid
 
-    def get(self, iid: str) -> dict | None:
-        row = self.db.one("SELECT * FROM items WHERE id=? AND deleted=0", (iid,))
+    def get(self, iid: str, deleted: bool = False) -> dict | None:
+        row = self.db.one("SELECT * FROM items WHERE id=?" + ("" if deleted else " AND deleted=0"), (iid,))
         if not row:
             return None
         item = dict(row)
@@ -56,17 +125,27 @@ class Library:
         item["recipe"] = loads(item["recipe"], {})
         item["data"] = loads(item["data"], {})
         item["locked"] = bool(item["locked"])
+        item["builtin"] = bool(item.get("builtin"))
+        item["shared"] = item["kind"] in SHARED_KINDS or (item["project_id"] is None and "shared" in item["tags"])
         files: dict[str, list[str]] = {}
         for f in self.db.query("SELECT role, path FROM item_files WHERE item_id=? ORDER BY path", (iid,)):
             files.setdefault(f["role"], []).append(f["path"])
         item["files"] = files
         item["used_in"] = [r["project_id"] for r in self.db.query(
             "SELECT project_id FROM item_usage WHERE item_id=?", (iid,))]
+        sid = item.get("stack") or iid
+        item["stack_size"] = self.db.one("SELECT COUNT(*) n FROM items WHERE deleted=0 AND (stack=? OR id=?)",
+                                         (sid, sid))["n"] if item.get("stack") else 1
         return item
+
+    def _reindex(self, db, iid: str, name: str, tags, data: dict, recipe: dict) -> None:
+        db.execute("DELETE FROM items_fts WHERE id=?", (iid,))
+        db.execute("INSERT INTO items_fts(id, name, tags, notes) VALUES (?,?,?,?)",
+                   (iid, name, " ".join(tags), _fts_notes(name, tags, data, recipe)))
 
     def update(self, iid: str, *, name: str | None = None, data: dict | None = None,
                tags: list[str] | None = None, recipe: dict | None = None) -> str:
-        """Change an item. A locked item is never changed: a new version is made instead."""
+        """Change an item. A protected item is never changed: a new version is made instead."""
         item = self.get(iid)
         if not item:
             raise KeyError(iid)
@@ -76,13 +155,11 @@ class Library:
         new_recipe = recipe if recipe is not None else item["recipe"]
         if item["locked"]:
             return self.add(item["kind"], new_name, new_data, new_recipe, new_tags, item["folder"], item["files"],
-                            parent_id=iid, version=item["version"] + 1)
+                            parent_id=iid, version=item["version"] + 1, project_id=item["project_id"])
         with self.db.transaction() as db:
             db.execute("UPDATE items SET name=?, data=?, tags=?, recipe=?, updated=? WHERE id=?",
                        (new_name, dumps(new_data), dumps(sorted(set(new_tags))), dumps(new_recipe), time.time(), iid))
-            db.execute("DELETE FROM items_fts WHERE id=?", (iid,))
-            db.execute("INSERT INTO items_fts(id, name, tags, notes) VALUES (?,?,?,?)",
-                       (iid, new_name, " ".join(new_tags), str(new_data.get("notes", ""))))
+            self._reindex(db, iid, new_name, new_tags, new_data, new_recipe)
         return iid
 
     def set_files(self, iid: str, role: str, paths: list[str], replace: bool = True) -> None:
@@ -91,7 +168,7 @@ class Library:
         if not item:
             raise KeyError(iid)
         if item["locked"]:
-            raise Locked("This item is locked; unlock it first or make a new version.")
+            raise Locked("This item is protected from deleting and changing; take the protection off first.")
         with self.db.transaction() as db:
             if replace:
                 db.execute("DELETE FROM item_files WHERE item_id=? AND role=?", (iid, role))
@@ -109,6 +186,11 @@ class Library:
         if not item:
             raise KeyError(iid)
         tags = (set(item["tags"]) - set(remove)) | set(add)
+        if item["locked"] and not data:   # tags are labels, not a change to the work: no new version
+            self.db.execute("UPDATE items SET tags=?, updated=? WHERE id=?", (dumps(sorted(tags)), time.time(), iid))
+            with self.db.transaction() as db:
+                self._reindex(db, iid, item["name"], sorted(tags), item["data"], item["recipe"])
+            return iid
         return self.update(iid, tags=sorted(tags), data=data)
 
     # ------------------------------------------------------------ review tray
@@ -120,8 +202,8 @@ class Library:
         return self.add("result", Path(path).stem, files={"image": [str(path)]}, tags=["review"],
                         data={"checks": checks})
 
-    def review_tray(self) -> list[dict]:
-        return self.search(kind="result", tag="review")
+    def review_tray(self, project_id: str | None = None) -> list[dict]:
+        return self.search(kind="result", tag="review", project=project_id, stacks=False, include_private=True)
 
     def accept(self, iid: str) -> str:
         """You accept a picture as it is: out of the review tray."""
@@ -146,39 +228,101 @@ class Library:
     def use(self, iid: str, project_id: str) -> None:
         self.db.execute("INSERT OR IGNORE INTO item_usage(item_id, project_id) VALUES (?,?)", (iid, project_id))
 
-    def remove(self, iid: str) -> None:
-        """Deleted at once from the library; its files stay a week (Undo brings it back), then purge() frees them."""
+    # ------------------------------------------------------------ projects, tags and versions
+    def move(self, ids: list[str], project_id: str) -> list[str]:
+        """Move things to another project (shared things stay shared). Files stay where they are on disk."""
+        moved = []
+        for iid in ids:
+            row = self.db.one("SELECT kind, stack FROM items WHERE id=? AND deleted=0", (iid,))
+            if not row or row["kind"] in SHARED_KINDS:
+                continue
+            sid = row["stack"] or iid   # a picture moves with all its versions
+            self.db.execute("UPDATE items SET project_id=?, updated=? WHERE (id=? OR stack=?) AND kind NOT IN (%s)"
+                            % ",".join("?" * len(SHARED_KINDS)), (project_id, time.time(), sid, sid, *SHARED_KINDS))
+            moved.append(iid)
+        return moved
+
+    def tag(self, ids: list[str], add=(), remove=()) -> int:
+        n = 0
+        for iid in ids:
+            if self.get(iid):
+                self.retag(iid, add=[t.strip()[:40] for t in add if t.strip()], remove=remove)
+                n += 1
+        return n
+
+    def choose(self, iid: str) -> None:
+        """This version is the one shown on its stack (your pick wins over 'the newest')."""
+        row = self.db.one("SELECT stack FROM items WHERE id=?", (iid,))
+        if not row:
+            raise KeyError(iid)
+        sid = row["stack"] or iid
+        with self.db.transaction() as db:
+            db.execute("UPDATE items SET chosen=0 WHERE stack=? OR id=?", (sid, sid))
+            db.execute("UPDATE items SET chosen=2 WHERE id=?", (iid,))
+
+    def stack_versions(self, iid: str) -> list[dict]:
+        row = self.db.one("SELECT stack FROM items WHERE id=?", (iid,))
+        if not row:
+            return []
+        sid = row["stack"] or iid
+        rows = self.db.query("SELECT id FROM items WHERE deleted=0 AND (stack=? OR id=?) ORDER BY created", (sid, sid))
+        return [self.get(r["id"]) for r in rows]
+
+    # ------------------------------------------------------------ deleting: Recently deleted for 3 days
+    def remove(self, iid: str, confirm_builtin: bool = False, for_good: bool = False) -> None:
+        """Into Recently deleted (3 days, then its files are freed). A protected item stays; a built-in only goes
+        when you confirmed it; for_good (Shift+Delete) skips Recently deleted."""
         item = self.get(iid)
         if item and item["locked"]:
-            raise Locked("Unlock this item before deleting it.")
-        self.db.execute("UPDATE items SET deleted=1, updated=? WHERE id=?", (time.time(), iid))
+            raise Locked("It's protected from deleting. Take the protection off first.")
+        if item and item["builtin"] and not confirm_builtin:
+            raise BuiltIn(f"{item['name']} comes with Vyru. Delete it anyway?")
+        now = time.time()
+        self.db.execute("UPDATE items SET deleted=1, deleted_at=?, updated=? WHERE id=?", (now, now, iid))
         self.db.execute("DELETE FROM items_fts WHERE id=?", (iid,))
+        if item and item.get("stack"):   # the stack shows another version now
+            sid = item["stack"]
+            if not self.db.one("SELECT 1 FROM items WHERE deleted=0 AND chosen>0 AND (stack=? OR id=?)", (sid, sid)):
+                nxt = self.db.one("SELECT id FROM items WHERE deleted=0 AND (stack=? OR id=?) ORDER BY created DESC",
+                                  (sid, sid))
+                if nxt:
+                    self.db.execute("UPDATE items SET chosen=1 WHERE id=?", (nxt["id"],))
+        if for_good:
+            self._free([iid], self.root.parent)
 
     def restore(self, iid: str) -> bool:
-        """Undo a delete (while its files are still there)."""
+        """Bring something back from Recently deleted (while its files are still there)."""
         row = self.db.one("SELECT * FROM items WHERE id=? AND deleted=1", (iid,))
         if not row:
             return False
-        self.db.execute("UPDATE items SET deleted=0, updated=? WHERE id=?", (time.time(), iid))
+        if row["project_id"] and not self.db.one("SELECT 1 FROM projects WHERE id=? AND deleted_at=0",
+                                                 (row["project_id"],)):
+            self.db.execute("UPDATE items SET project_id=? WHERE id=?", (MY_STUFF, iid))   # its project is gone
+        self.db.execute("UPDATE items SET deleted=0, deleted_at=0, updated=? WHERE id=?", (time.time(), iid))
         item = self.get(iid)
-        self.db.execute("INSERT INTO items_fts(id, name, tags, notes) VALUES (?,?,?,?)",
-                        (iid, item["name"], " ".join(item["tags"]), str(item["data"].get("notes", ""))))
+        with self.db.transaction() as db:
+            self._reindex(db, iid, item["name"], item["tags"], item["data"], item["recipe"])
         return True
 
-    def purge(self, root: Path, older_days: float = 7) -> dict:
-        """Frees the files of items deleted more than a week ago (only files inside the Vyru folder that no other
-        item still uses), then forgets the items."""
-        cutoff = time.time() - older_days * 86400
-        gone = [r["id"] for r in self.db.query("SELECT id FROM items WHERE deleted=1 AND updated < ?", (cutoff,))]
-        if not gone:
-            return {"items": 0, "files": 0}
+    def recently_deleted(self) -> list[dict]:
+        rows = self.db.query("SELECT id FROM items WHERE deleted=1 ORDER BY COALESCE(NULLIF(deleted_at, 0), updated) DESC")
+        out = []
+        for r in rows:
+            item = self.get(r["id"], deleted=True)
+            if item:
+                item["deleted_at"] = item.get("deleted_at") or item["updated"]
+                out.append(item)
+        return out
+
+    def _free(self, ids: list[str], root: Path) -> int:
+        """Delete the files of these items for good (only files inside the Vyru folder no other item uses)."""
         root = Path(root).resolve()
         files = 0
-        for iid in gone:
+        for iid in ids:
             for f in self.db.query("SELECT path FROM item_files WHERE item_id=?", (iid,)):
                 p = Path(f["path"])
                 used = self.db.one("SELECT COUNT(*) n FROM item_files fi JOIN items i ON i.id = fi.item_id "
-                                   "WHERE fi.path=? AND i.deleted=0", (f["path"],))["n"]
+                                   "WHERE fi.path=? AND i.deleted=0 AND i.id<>?", (f["path"], iid))["n"]
                 try:
                     inside = p.resolve().is_relative_to(root)
                 except (OSError, ValueError):
@@ -189,16 +333,35 @@ class Library:
             with self.db.transaction() as db:
                 db.execute("DELETE FROM item_files WHERE item_id=?", (iid,))
                 db.execute("DELETE FROM item_usage WHERE item_id=?", (iid,))
+                db.execute("DELETE FROM items_fts WHERE id=?", (iid,))
                 db.execute("DELETE FROM items WHERE id=?", (iid,))
-        return {"items": len(gone), "files": files}
+        return files
+
+    def delete_for_good(self, ids: list[str], root: Path) -> int:
+        ids = [r["id"] for r in self.db.query(f"SELECT id FROM items WHERE deleted=1 AND id IN ({','.join('?' * len(ids))})",
+                                               tuple(ids))] if ids else []
+        return self._free(ids, root)
+
+    def purge(self, root: Path, older_days: float = BIN_DAYS) -> dict:
+        """Frees the files of things deleted more than 3 days ago, then forgets them."""
+        cutoff = time.time() - older_days * 86400
+        gone = [r["id"] for r in self.db.query(
+            "SELECT id FROM items WHERE deleted=1 AND COALESCE(NULLIF(deleted_at, 0), updated) < ?", (cutoff,))]
+        if not gone:
+            return {"items": 0, "files": 0}
+        return {"items": len(gone), "files": self._free(gone, root)}
 
     # ------------------------------------------------------------ finding
     def search(self, text: str = "", kind: str | None = None, tag: str | None = None,
-               favourites: bool = False, limit: int = 100) -> list[dict]:
+               favourites: bool = False, limit: int = 100, project: str | None = None, shared: bool | None = None,
+               who: str = "", since: float | None = None, until: float | None = None,
+               include_private: bool = False, stacks: bool = True, offset: int = 0, sort: str = "new") -> list[dict]:
+        """Offline search: words (name, tags, your words, notes), who's in it, dates and project. Private projects
+        stay out unless asked; versions show as one tile (the chosen one)."""
         sql, args = "SELECT i.id FROM items i", []
         where = ["i.deleted=0"]
-        if text.strip():
-            terms = " ".join(f'"{t}"*' for t in text.replace('"', " ").split())
+        terms = " ".join(f'"{t}"*' for t in (text + " " + who).replace('"', " ").split())
+        if terms.strip():
             sql += " JOIN items_fts f ON f.id = i.id"
             where.append("items_fts MATCH ?")
             args.append(terms)
@@ -210,10 +373,28 @@ class Library:
             args.append(f'%"{tag}"%')
         if favourites:
             where.append("i.favourite=1")
-        sql += " WHERE " + " AND ".join(where) + " ORDER BY i.updated DESC LIMIT ?"
-        args.append(limit)
-        return [self.get(r["id"]) for r in self.db.query(sql, args)]
-
+        if project:
+            where.append("i.project_id=?")
+            args.append(project)
+        if shared is True:
+            where.append(f"(i.kind IN ({','.join('?' * len(SHARED_KINDS))}) OR (i.project_id IS NULL AND i.tags LIKE '%\"shared\"%'))")
+            args += list(SHARED_KINDS)
+        elif shared is False:
+            where.append("i.project_id IS NOT NULL")
+        if since:
+            where.append("i.created >= ?")
+            args.append(since)
+        if until:
+            where.append("i.created < ?")
+            args.append(until)
+        if not include_private and not project:
+            where.append("(i.project_id IS NULL OR i.project_id NOT IN (SELECT id FROM projects WHERE private=1))")
+        if stacks:
+            where.append("(i.stack IS NULL OR i.chosen>0)")
+        order = "i.name COLLATE NOCASE" if sort == "name" else "i.updated DESC"
+        sql += " WHERE " + " AND ".join(where) + f" ORDER BY {order} LIMIT ? OFFSET ?"
+        args += [limit, offset]
+        return [x for x in (self.get(r["id"]) for r in self.db.query(sql, args)) if x]
     def versions(self, iid: str) -> list[dict]:
         chain, current = [], self.get(iid)
         while current:
@@ -229,7 +410,7 @@ class Library:
         return dict(item["recipe"])
 
     def only_used_in(self, project_id: str) -> list[str]:
-        """Items used by this project and no other (asked about when a project is deleted)."""
+        """Shared things used by this project and no other."""
         rows = self.db.query(
             "SELECT item_id FROM item_usage GROUP BY item_id HAVING COUNT(*)=1 AND MAX(project_id)=?", (project_id,))
         return [r["item_id"] for r in rows]

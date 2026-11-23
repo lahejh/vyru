@@ -39,7 +39,8 @@ LABELS = {
     "low_space_gb": "Low-space warning (GB)", "budget_total_gb": "Total budget (GB)",
     "backups": "Backups", "backup_limit_gb": "Backup size limit (GB)", "backup_folder": "Backup folder",
     "budget_project_gb": "Budget per project (GB)", "update_check": "Update check", "internet_allowed": "Internet use",
-    "mode": "Mode", "theme": "Theme", "storyboard_previews": "Storyboard previews",
+    "mode": "Mode", "theme": "Theme", "text_size": "Text size", "aitoolkit_dir": "AI Toolkit folder",
+    "aitoolkit_python": "AI Toolkit's Python", "storyboard_previews": "Storyboard previews",
     "video_redraws": "Automatic video remakes", "video_quality": "Video quality", "smoothing_model": "Smoothing model",
     "audio_python": "Audio Python", "voice_language": "Voice language", "music_duck_db": "Music under voices (dB)",
 }
@@ -99,6 +100,9 @@ SETTINGS: list[Setting] = [
     # interface
     Setting("mode", "simple", "Simple mode (template forms) or advanced mode (every setting).", choices=("simple", "advanced")),
     Setting("theme", "dark", "Colour theme.", choices=("dark", "light")),
+    Setting("text_size", "normal", "How big the words on Vyru's page are.", choices=("normal", "large", "larger")),
+    Setting("aitoolkit_dir", "", "AI Toolkit's folder on this PC (found by itself when empty)."),
+    Setting("aitoolkit_python", "", "AI Toolkit's own Python (found by itself when empty)."),
     Setting("storyboard_previews", True, "Rough sketches before full renders (can be switched off per project)."),
 ]
 

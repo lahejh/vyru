@@ -1,0 +1,243 @@
+// One thing's own page: the work big, "Say what to change" under it, where it came from and its versions,
+// then the main actions in plain words; details folded. Pictures, videos, characters and 3D are built the same way.
+"use strict";
+
+function bigPicture(id, role, n, label) {
+  const src = `/api/library/${id}/file/${role}/${n}`;
+  return h("button", { class: "bigpic", title: "See it full size", "aria-label": `See full size: ${label}`, onclick: () => viewer(src, label) }, h("img", { src, alt: label }));
+}
+
+SCREENS.item = async (c, id) => {
+  let it;
+  try { it = await api(`library/${id}`); } catch (e) { show("library"); return; }
+  const fc = it.file_counts || {};
+  const isPic = it.kind === "result" && fc.image && !fc.video;
+  const act = async (verb, body = {}) => {
+    const res = await api(`library/${id}/${verb}`, body);
+    if (res.job) started(res);
+    else if (res.path) toast("Saved.", { action: { label: "Show in folder", run: () => openFolder(res.path) } });
+    else toast("Done.");
+    if (!res.job) show("item", res.id && res.id !== id ? res.id : id);
+    return res;
+  };
+  const card = (it.data || {}).card || {};
+  const where = it.project_id ? state.projects.find((p) => p.id === it.project_id) : null;
+  railOn(where ? (where.kind === "book" ? "books" : "projects") : "library");
+  // the strip on top: back to where it lives, prev / next with the arrow keys
+  const siblings = it.project_id ? await api(`projects/${it.project_id}/items?limit=400`).catch(() => []) : [];
+  const at = siblings.findIndex((s) => s.id === id);
+  const go = (d) => { const s = siblings[at + d]; if (s) show("item", s.id); };
+  const top = h("div", { class: "row between" },
+    h("button", { class: "btn ghost", onclick: () => it.project_id ? show(where && where.kind === "book" ? "book" : "project", it.project_id) : show("library") },
+      `← ${where ? where.name : it.shared ? "Library" : "Back"}`),
+    siblings.length > 1 && at >= 0 ? h("div", { class: "row small muted" }, h("button", { class: "btn ghost", disabled: at <= 0, onclick: () => go(-1), "aria-label": "Previous" }, "‹"),
+      `${at + 1} of ${siblings.length}`, h("button", { class: "btn ghost", disabled: at >= siblings.length - 1, onclick: () => go(1), "aria-label": "Next" }, "›")) : null);
+  c.addEventListener("keydown", (e) => { if (e.target.matches("input, textarea, select")) return; if (e.key === "ArrowLeft") go(-1); if (e.key === "ArrowRight") go(1); });
+  const parts = [top];
+
+  // the work itself, big
+  const work = h("section", { class: "card work" });
+  if (it.kind === "character") {
+    if (it.data.state === "choose_sheet") work.append(h("h3", {}, "Pick the sheet you like"),
+      h("div", { class: "optgrid" }, Array.from({ length: fc.option || 0 }, (_, n) => h("div", { class: "pick" }, bigPicture(id, "option", n, `Sheet option ${n + 1}`),
+        h("button", { class: "btn", onclick: () => act("pick", { option: n + 1 }) }, `Use option ${n + 1}`)))),
+      sheetFeedback(act));
+    if (fc.sheet) work.append(h("div", { class: "bigrow" }, Array.from({ length: fc.sheet }, (_, n) => bigPicture(id, "sheet", n, `${it.name}'s reference sheet`))));
+    if (fc.reference) work.append(h("h4", {}, "Expressions"), h("div", { class: "bigrow" }, Array.from({ length: fc.reference }, (_, n) => bigPicture(id, "reference", n, `${it.name}'s expressions`))));
+  } else if (fc.video) work.append(...Array.from({ length: fc.video }, (_, n) => h("video", { controls: true, preload: "metadata", class: "player", src: `/api/library/${id}/file/${fc.preview ? "preview" : "video"}/${n}`, "aria-label": `${it.name}, video` })));
+  else if (fc.audio) work.append(...Array.from({ length: fc.audio }, (_, n) => h("audio", { controls: true, preload: "metadata", src: `/api/library/${id}/file/audio/${n}`, "aria-label": `${it.name}, sound` })));
+  else if (it.kind === "voice" && fc.sample) work.append(h("audio", { controls: true, preload: "metadata", src: `/api/library/${id}/file/sample/0`, "aria-label": "Voice sample" }));
+  else if (it.kind === "place") work.append(h("div", { class: "bigrow" }, Array.from({ length: fc.view || fc.image || 0 }, (_, n) => bigPicture(id, fc.view ? "view" : "image", n, `${it.name}, view ${n + 1}`))));
+  else if (it.kind === "material") work.append(h("div", { class: "bigrow" }, bigPicture(id, fc.albedo ? "albedo" : "image", 0, it.name)),
+    h("p", { class: "muted small" }, `${cap(it.data.finish || "")} · the picture shows ${Math.round((it.data.size_mm || 0) / 10)} cm of the real surface`));
+  else if (it.kind === "style_kit" && fc.sample) work.append(h("div", { class: "bigrow" }, Array.from({ length: fc.sample }, (_, n) => bigPicture(id, "sample", n, `Style picture ${n + 1}`))));
+  else if (fc.image) work.append(h("div", { class: "bigrow" }, Array.from({ length: fc.image }, (_, n) => bigPicture(id, "image", n, it.name))));
+  const title = h("input", { class: "titleedit", value: it.name, "aria-label": "Name" });
+  title.addEventListener("change", () => title.value.trim() && title.value.trim() !== it.name && act("rename", { name: title.value.trim() }));
+  work.prepend(h("div", { class: "row between" }, title, h("span", { class: "muted small" }, [it.type || "", dateText(it.data.taken || it.created)].filter(Boolean).join(" · "))));
+  if (it.description) work.append(h("p", { class: "muted small" }, it.description));
+  parts.push(work);
+
+  // "Say what to change", right under the picture
+  if (isPic) {
+    const say = h("input", { class: "grow", "aria-label": "Say what to change", placeholder: "Say what to change, for example make the sky stormy" });
+    const send = () => say.value.trim() ? act("change", { change: say.value.trim() }) : say.focus();
+    say.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
+    parts.push(h("section", { class: "card saybar" }, h("div", { class: "row" }, h("label", { class: "cmdbox grow" }, say), h("button", { class: "btn primary", onclick: send }, "Change it")),
+      h("p", { class: "muted small" }, "Everything you don't mention stays as it is. It's made as a new picture; this one stays.")));
+  }
+
+  // checks that didn't pass
+  const checks = (it.data || {}).checks || {};
+  if (it.tags.includes("review")) {
+    const reason = h("input", { class: "grow", "aria-label": "What's not right", placeholder: "What's not right? (optional)" });
+    parts.push(h("section", { class: "card warnbox" }, h("h3", {}, "This one didn't pass its checks"),
+      h("p", {}, (checks.why || []).join(" · ") || "It waits for your look."),
+      h("div", { class: "row" }, h("button", { class: "btn", onclick: () => $("fix-spot")?.click() }, "Fix a spot"),
+        h("button", { class: "btn", onclick: () => act("not_right", { reason: reason.value.trim() }) }, "Draw it again"),
+        h("button", { class: "btn ghost", onclick: async () => { await api(`review/${id}/accept`, {}); toast("Kept."); show("item", id); } }, "Keep it anyway")),
+      h("div", { class: "row" }, reason)));
+  }
+
+  // where it came from, what was made from it, and its versions
+  const versions = it.versions_stack > 1 ? await api(`library/${id}/versions`).catch(() => []) : [];
+  if (it.origin || (it.children || []).length || versions.length > 1) parts.push(h("section", { class: "card" },
+    versions.length > 1 ? [h("h4", {}, `${versions.length} versions — the one with ✓ is shown in the project`),
+      h("div", { class: "onerow" }, versions.map((v) => h("div", { class: "vpick" }, tile(v, { compact: true, drag: false, meta: v.chosen ? "✓ shown" : dateText(v.created), onPick: () => show("item", v.id) }),
+        v.chosen ? null : h("button", { class: "btn small ghost", onclick: async () => { await api(`library/${v.id}/choose`, {}); toast("That version is shown now."); show("item", id); } }, "Show this one"))))] : null,
+    it.origin ? h("div", { class: "row small" }, h("span", { class: "muted" }, "Made from:"), h("button", { class: "chip", onclick: () => openItem(it.origin.id) }, it.origin.name)) : null,
+    (it.children || []).length ? h("div", { class: "row small" }, h("span", { class: "muted" }, it.kind === "character" ? "Pictures with this character:" : "Made from this:"),
+      it.children.map((ch) => h("button", { class: "chip", onclick: () => openItem(ch.id) }, ch.name))) : null));
+
+  // the main actions, in plain words
+  const mainActs = [];
+  if (isPic) {
+    mainActs.push(h("button", { class: "btn", id: "fix-spot", onclick: () => markSpot(id, it.name, (box, change) => act("fix", { box, change })) }, "Fix a spot"),
+      h("button", { class: "btn", onclick: () => act("upscale") }, "Sharper and bigger"),
+      h("button", { class: "btn", onclick: () => act("cutout") }, "Cut out the subject"),
+      h("button", { class: "btn", onclick: () => { state.home = { ...(state.home || {}), reference: { id, name: it.name } }; show("home"); toast("Your next picture is drawn in this style."); } }, "Draw more in this style"),
+      h("button", { class: "btn", onclick: () => bringToLife(id, act) }, "Bring it to life"),
+      it.recipe && it.recipe.asked ? h("button", { class: "btn", onclick: () => act("again") }, "Again") : null);
+  }
+  if (it.kind === "result" && fc.video) {
+    const motion = h("input", { class: "grow", "aria-label": "What happens next", placeholder: "What happens next, for example the kite lifts away" });
+    mainActs.push(h("div", { class: "row grow" }, motion, h("button", { class: "btn primary", onclick: () => act("carry_on", { motion: motion.value.trim() }) }, "Carry on")),
+      h("button", { class: "btn", onclick: () => act("smooth") }, "Smoother"),
+      h("button", { class: "btn", onclick: () => toVideos(id) }, "Use in a video"));
+  }
+  if (it.kind === "result" && fc.audio) mainActs.push(h("button", { class: "btn", onclick: () => toVideos(id) }, "Use in a video"));
+  if (mainActs.length) parts.push(h("section", { class: "card" }, h("div", { class: "row mainacts" }, mainActs)));
+
+  // characters, voices, designs: their own parts
+  if (it.kind === "character") parts.push(...characterParts(it, id, act, card));
+  if (it.kind === "voice") parts.push(voiceParts(it, id, act));
+  if (it.kind === "place") parts.push(h("section", { class: "card" }, h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => show("design3d", { design: id }) }, "Open in 3D"))));
+
+  // keeping and sharing it
+  parts.push(h("section", { class: "card" }, h("div", { class: "row" },
+    it.kind === "result" ? h("button", { class: "btn ghost", onclick: () => moveDialog([id], () => show("item", id)) }, "Move to project…") : null,
+    h("button", { class: "btn ghost", onclick: () => act(it.locked ? "unlock" : "lock") }, it.locked ? "Allow deleting and changing" : "Protect from deleting"),
+    it.kind === "result" ? h("button", { class: "btn ghost", onclick: () => act("save_copy") }, "Save a copy") : null,
+    h("button", { class: "btn ghost", onclick: () => act("export") }, "Pack for another Vyru computer"),
+    it.kind === "result" && !it.shared ? h("button", { class: "btn ghost", title: "Keep it in the Shared area so every project can use it", onclick: () => api(`library/${id}/share`, {}).then(() => { toast("It's in the Shared area now."); show("item", id); }) }, "Share with every project") : null,
+    h("button", { class: "btn danger-ghost", disabled: it.locked, title: it.locked ? "It's protected. Allow deleting first." : "Shift+click deletes for good",
+      onclick: (e) => deleteItems([id], () => it.project_id ? show("project", it.project_id) : show("library"), e.shiftKey) }, "Delete")),
+    it.locked ? h("p", { class: "muted small" }, "Protected: it can't be deleted, and changes make a new version.") : null));
+
+  // details, folded: how it was made
+  const r = it.recipe || {};
+  const facts = [r.model ? `Made by ${r.model}${r.model_why ? ` — ${r.model_why}` : ""}` : "", r.seed != null ? `Seed ${r.seed}` : "", r.workflow ? `Recipe: ${r.workflow}` : "",
+    r.width ? `${r.width}×${r.height}` : "", (r.asked || {}).prompt ? `Asked: ${(r.asked || {}).prompt}` : "", it.tags.length ? `Tags: ${it.tags.join(", ")}` : ""].filter(Boolean);
+  if (facts.length) parts.push(details("Details", h("ul", { class: "plainlist small" }, facts.map((f) => h("li", {}, f)))));
+  c.replaceChildren(...parts);
+  if (state.autoFix === id) { state.autoFix = null; $("fix-spot")?.click(); }
+};
+
+function sheetFeedback(act) {
+  const what = h("input", { class: "grow", "aria-label": "What's wrong with these", placeholder: "Or say what's wrong, for example the hair should be shorter" });
+  return h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: () => act("more_options", { wrong: what.value.trim() }) }, "Four more"), what);
+}
+
+function characterParts(it, id, act, card) {
+  const out = [];
+  const look = h("textarea", { rows: 3, "aria-label": "How they look" }); look.value = card.look || "";
+  const outfit = h("input", { "aria-label": "What they usually wear", value: card.outfit || "" });
+  const always = h("input", { "aria-label": "Always the same", value: (card.fixed_traits || []).join(", ") });
+  const changes = h("input", { "aria-label": "Changes with the scene", value: (card.changes || []).join(", ") });
+  out.push(h("section", { class: "card" }, h("h3", {}, "How they look"),
+    h("label", { class: "field" }, h("strong", {}, "Look"), look),
+    h("div", { class: "fields" }, h("label", { class: "field" }, h("strong", {}, "Usually wears"), outfit),
+      h("label", { class: "field" }, h("strong", {}, "Always the same"), always, h("span", { class: "muted small" }, "For example a scar or a tattoo; comma between.")),
+      h("label", { class: "field" }, h("strong", {}, "Changes with the scene"), changes, h("span", { class: "muted small" }, "For example hair (wet, tied up), clothes, injuries."))),
+    h("div", { class: "row" }, h("button", { class: "btn", onclick: () => act("card", { look: look.value, outfit: outfit.value, fixed_traits: always.value, changes: changes.value }) }, "Save"),
+      h("span", { class: "muted small" }, "New pictures use it at once; the sheet stays as it is."))));
+  out.push(h("section", { class: "card" }, h("div", { class: "row" },
+    h("button", { class: "btn primary", disabled: it.data.state !== "ready", onclick: () => { state.home = { ...(state.home || {}), type: "Picture", chosen: { Who: it.name } }; show("home"); } }, `New picture with ${it.name}`),
+    it.data.state !== "ready" ? h("span", { class: "muted small" }, "Pick a sheet first.") : null)));
+  // voice
+  const voices = h("select", { "aria-label": "Voice" }, h("option", { value: "" }, "No voice yet"));
+  api("shared").then((sh) => (sh.find((s) => s.key === "voices")?.items || []).forEach((v) => voices.append(h("option", { value: v.id, selected: v.id === it.data.voice }, v.name))));
+  voices.addEventListener("change", () => voices.value && api(`library/${id}/voice`, { voice: voices.value }).then(() => toast("Voice linked.")));
+  out.push(h("section", { class: "card" }, h("h3", {}, "Voice"), h("div", { class: "row" }, voices, h("button", { class: "btn ghost", onclick: () => newVoice(id) }, "New voice from a recording…"))));
+  out.push(teachFace(it, id, act));
+  return out;
+}
+
+// "Teach Vyru her face" (a LoRA): suggested for returning main characters; trained on this PC's AI Toolkit
+function teachFace(it, id, act) {
+  const box = h("section", { class: "card" }, h("h3", {}, `Teach Vyru ${it.data.pronoun || "this"} face`), h("p", { class: "muted small" }, "Looking…"));
+  api(`lora/${id}/status`).then((s) => {
+    const rows = [h("h3", {}, "Teach Vyru this face"),
+      h("p", { class: "muted small" }, "For a main character who comes back often: Vyru learns the face from the sheet and the panels you picked, so every picture looks like them. Until then, the sheet keeps them looking right.")];
+    if (!s.ready) rows.push(h("p", { class: "warn" }, s.why), s.fix ? h("button", { class: "btn ghost", onclick: () => show("settings", "training") }, s.fix) : null);
+    else if (s.trained) rows.push(h("p", { class: "ok" }, `Learned${s.passed != null ? ` · test: ${s.passed} of ${s.total} pictures look like them` : ""}.`),
+      h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: () => act("teach_face", { again: true }) }, "Try again"), s.tries ? h("span", { class: "muted small" }, `try ${s.tries} of 3`) : null));
+    else rows.push(h("p", { class: "small" }, `Training set: ${plural(s.pictures || 0, "picture", "pictures")} (${s.pictures >= 18 ? "enough" : "Vyru makes the rest from the sheet"}). About ${minutes(s.estimate_s || 3600)}.`),
+      h("div", { class: "row" }, ...startButtons("Teach it", s.estimate_s || 3600, (ov) => act("teach_face", { overnight: ov }), false)));
+    box.replaceChildren(...rows);
+  }).catch(() => box.remove());
+  return box;
+}
+
+function voiceParts(it, id, act) {
+  const line = h("input", { class: "grow", "aria-label": "Test line", placeholder: "A line to hear, for example: The lanterns are lit." });
+  return h("section", { class: "card" }, h("div", { class: "row" }, line, h("button", { class: "btn", onclick: () => act("test_line", { text: line.value }) }, "Say it")));
+}
+
+// "Bring it to life": three motions suggested from the picture itself, or your own words
+async function bringToLife(id, act) {
+  let close;
+  const words = h("input", { class: "grow", "aria-label": "What moves", placeholder: "What moves? For example her hair in the wind" });
+  const sugg = h("div", { class: "row" }, h("span", { class: "muted small" }, "Gemma looks at the picture…"));
+  const secs = h("select", { "aria-label": "How long" }, [5, 8, 10].map((s) => h("option", { value: s }, `${s} seconds`)));
+  const est = h("span", { class: "muted small" });
+  api(`library/${id}/motions`).then((r) => { sugg.replaceChildren(...(r.motions || []).map((m) => h("button", { class: "chip", onclick: () => { words.value = m; } }, m)));
+    est.textContent = r.estimate_s ? `Needs your computer's full power: ${minutes(r.estimate_s)}. You can keep working.` : ""; }).catch(() => sugg.replaceChildren());
+  const box = h("div", { class: "card" }, h("h3", {}, "Bring it to life"), h("div", { class: "row" }, words, secs), sugg, est,
+    h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => { close(); act("animate", { motion: words.value.trim(), seconds: +secs.value }); } }, "Make the clip"),
+      h("button", { class: "btn ghost", onclick: () => close() }, "Cancel")));
+  close = dialog(box, words);
+}
+
+async function toVideos(id) {
+  const v = await api("videos", { name: "New video", project: state.project, add: [id] });
+  state.video = v.id; show("videos");
+}
+
+// draw a box on the picture (mouse, or the arrow keys), say what it should become
+function markSpot(id, label, done) {
+  const src = `/api/library/${id}/file/image/0`;
+  let start = null, box = null;
+  const img = h("img", { src, alt: label, draggable: "false" });
+  const rect = h("div", { class: "spotbox hidden" });
+  const stage = h("div", { class: "spotstage", tabindex: "0", "aria-label": "The picture: drag over it, or press the arrow keys to place a box (Shift with arrows changes its size)" }, img, rect);
+  const change = h("input", { "aria-label": "What the marked area should become", placeholder: "What should the marked area become?", class: "wide" });
+  let close;
+  const go = h("button", { class: "btn primary", onclick: () => {
+    if (!box) { toast("Mark the spot on the picture first."); stage.focus(); return; }
+    if (!change.value.trim()) { change.focus(); return; }
+    done(box, change.value.trim()); close();
+  } }, "Redraw this spot");
+  const pos = (e) => { const r = img.getBoundingClientRect(); return [Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1), Math.min(Math.max((e.clientY - r.top) / r.height, 0), 1)]; };
+  const paint = () => { const r = img.getBoundingClientRect(), s = stage.getBoundingClientRect();
+    rect.classList.remove("hidden");
+    rect.style.left = (r.left - s.left + box[0] * r.width) + "px"; rect.style.top = (r.top - s.top + box[1] * r.height) + "px";
+    rect.style.width = ((box[2] - box[0]) * r.width) + "px"; rect.style.height = ((box[3] - box[1]) * r.height) + "px"; };
+  stage.addEventListener("pointerdown", (e) => { start = pos(e); box = null; stage.setPointerCapture(e.pointerId); });
+  stage.addEventListener("pointermove", (e) => { if (!start) return; const p = pos(e);
+    box = [Math.min(start[0], p[0]), Math.min(start[1], p[1]), Math.max(start[0], p[0]), Math.max(start[1], p[1])]; paint(); });
+  stage.addEventListener("pointerup", () => { start = null; if (box && (box[2] - box[0] < 0.01 || box[3] - box[1] < 0.01)) { box = null; rect.classList.add("hidden"); } });
+  stage.addEventListener("keydown", (e) => {
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!d) return;
+    e.preventDefault(); e.stopPropagation();
+    if (!box) box = [0.35, 0.35, 0.65, 0.65];
+    const step = 0.02;
+    if (e.shiftKey) { box[2] = Math.min(1, Math.max(box[0] + 0.03, box[2] + d[0] * step)); box[3] = Math.min(1, Math.max(box[1] + 0.03, box[3] + d[1] * step)); }
+    else { const w = box[2] - box[0], hgt = box[3] - box[1]; const x = Math.min(1 - w, Math.max(0, box[0] + d[0] * step)), y = Math.min(1 - hgt, Math.max(0, box[1] + d[1] * step)); box = [x, y, x + w, y + hgt]; }
+    paint();
+  });
+  const wrap = h("div", { class: "viewer", "aria-label": "Mark the spot to fix" }, stage,
+    h("div", { class: "row" }, change, go, h("button", { class: "btn", onclick: () => close() }, "Cancel")),
+    h("p", { class: "muted small" }, "Drag over the picture, or use the arrow keys, to mark the area. Only that area is redrawn; the rest stays exactly as it is."));
+  close = dialog(wrap, stage);
+}

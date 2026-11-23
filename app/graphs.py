@@ -253,7 +253,8 @@ def anima_layout(steps: int = 10, cfg: float = 1.0, shift: float = 3.0, from_ske
 def nova_repaint(style_refs: int = 0, denoise: float = 0.6, steps: int = 28, cfg: float = 5.5, style: float = 1.0,
                  hires: float | None = None, hires_denoise: float = 0.4, brightness: float = 1.08,
                  from_image: bool = True, pose: bool = False, pose_strength: float = 0.9, pose_end: float = 0.8,
-                 mask: bool = False, width: int = 832, height: int = 1216) -> dict:
+                 mask: bool = False, width: int = 832, height: int = 1216, lora: str | None = None,
+                 lora_strength: float = 1.0) -> dict:
     """Nova Anime XL: img2img over a layout (or a sketch, or from noise when from_image is False), with up to four
     reference panels for the series' style (IP-Adapter, 'style transfer precise', averaged), an optional pose
     (OpenPose stick figure, ControlNet), an optional mask (repaint one person only), an optional hires pass, and
@@ -272,8 +273,12 @@ def nova_repaint(style_refs: int = 0, denoise: float = 0.6, steps: int = 28, cfg
         g[f"4{i}"] = _n("PrepImageForClipVision", f"Style reference {i + 1} for the adapter", image=[f"3{i}", 0],
                         interpolation="LANCZOS", crop_position="center", sharpening=0.0)
     g["1"] = _n("CheckpointLoaderSimple", ckpt_name=NOVA_CKPT)
-    g["2"] = _n("CLIPSetLastLayer", "Clip skip 2", clip=["1", 1], stop_at_clip_layer=-2)
-    model = ["1", 0]
+    model, clip = ["1", 0], ["1", 1]
+    if lora:   # a taught face (Teach Vyru her face)
+        g["26"] = _n("LoraLoader", "Taught face", model=model, clip=clip, lora_name=lora, strength_model=lora_strength,
+                     strength_clip=lora_strength)
+        model, clip = ["26", 0], ["26", 1]
+    g["2"] = _n("CLIPSetLastLayer", "Clip skip 2", clip=clip, stop_at_clip_layer=-2)
     if style_refs and style > 0:
         refs = ["40", 0]
         for i in range(1, style_refs):   # one batch of references, averaged by the adapter

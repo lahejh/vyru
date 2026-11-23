@@ -51,6 +51,13 @@ SUGGESTED = {
                            "used_by": "Draw the design in a style (stronger shape guide)",
                            "item": Item(101, "MOSS colour and depth control", "comfy", "loras", "MOSS-Image licence",
                                         repo="Comfy-Org/MOSS-Image", files=("loras/moss_image_color_depth_control.safetensors",))},
+    # the microphone's speech model (decided 23 Nov 2026); usually already there for subtitles
+    "speech": {"name": "Speech to text (Whisper large-v3 turbo)", "purpose": "Talk instead of typing; runs on the processor.",
+               "size": "1.6 GB", "fits_12gb": True, "used_by": "The microphone in the prompt bars, and subtitles",
+               "present": lambda app: (app.paths.models / "speech" / "whisper-large-v3-turbo" / "model.bin").is_file(),
+               "item": Item(15, "Speech model", "vyru", "models/speech/whisper-large-v3-turbo", "MIT",
+                            repo="mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+                            files=("model.bin", "config.json", "preprocessor_config.json", "tokenizer.json", "vocabulary.json"))},
 }
 
 
@@ -64,7 +71,7 @@ def model_status(app) -> dict:
         files = [f.rsplit("/", 1)[-1] for f in s["item"].files]
         suggested.append({"id": sid, "name": s["name"], "purpose": s["purpose"], "size": s["size"], "fits_12gb": s["fits_12gb"],
                           "used_by": s["used_by"], "licence": s["item"].licence, "source": f"huggingface.co/{s['item'].repo}",
-                          "files": files, "installed": all(index.has(f) for f in files)})
+                          "files": files, "installed": s["present"](app) if "present" in s else all(index.has(f) for f in files)})
     from .modelcards import new_models, overview
     return {"installed": installed, "suggested": suggested, "cards": overview(app), "new_models": new_models(app),
             "models_dir": str(index.dir or ""),

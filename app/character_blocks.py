@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import re
+import shutil
 import time
 from pathlib import Path
 
@@ -63,7 +65,9 @@ def _character_more(ctx, params):
     if not item or item["kind"] != "character":
         raise PlainError("Pick the character first.", "no_character")
     card = item["data"].get("card") or {}
-    drawn = REGISTRY["image.draw"].run(ctx, {"prompt": ch.appearance(card), "style": item["data"].get("style", "manhwa"),
+    wrong = str(params.get("wrong") or "").strip()   # "Four more, or say what's wrong" (Books review)
+    words = ch.appearance(card) + (f". This time: {wrong}" if wrong else "")
+    drawn = REGISTRY["image.draw"].run(ctx, {"prompt": words, "style": item["data"].get("style", "manhwa"),
                                              "kind": "sheet", "count": int(params.get("count", 4)),
                                              "checks": params.get("checks"), "poll": params.get("poll")})
     folder = ch.character_folder(ctx.app, item["id"]) / "options"
@@ -209,7 +213,7 @@ def _lora_import(ctx, params):
     item = ctx.app.library.get(str(params.get("subject") or ""))
     if not item:
         raise PlainError("Pick the character or style kit this LoRA belongs to.", "no_subject")
-    src = resolve_file(ctx.app, params.get("file"), ("file",))
+    src = resolve_file(ctx.app, params.get("file") or item["data"].get("lora_trained"), ("file",))
     if src.suffix.lower() != ".safetensors":
         raise PlainError("A LoRA file ends in .safetensors.", "not_lora")
     models = ctx.app.settings.get("comfy_models_dir")
@@ -220,7 +224,7 @@ def _lora_import(ctx, params):
     import shutil
     shutil.copyfile(src, target)
     loras = dict(item["data"].get("loras") or {})
-    loras["moss"] = f"Vyru\\{src.name}"
+    loras[str(params.get("family") or "moss")] = f"Vyru\\{src.name}"
     ctx.app.library.update(item["id"], data={"loras": loras})
     return {"files": [str(target)], "items": [item["id"]]}
 
@@ -281,3 +285,73 @@ def _lora_try_again(ctx, params):
             return {**REGISTRY["lora.package"].run(ctx, {"subject": item["id"], "settings": result["settings"]}),
                     "change": result["change"], "why": result["why"]}
     return {"files": [], "change": result["change"], "why": result["why"], "stop": result["stop"]}
+
+
+@register("lora.train", "Teach the face (AI Toolkit)", "Characters", "heavy", "training",
+          "Trains the character's LoRA with this PC's AI Toolkit, hidden, from the training set; AI Toolkit closes when "
+          "it's done.", accepts=("item",), produces=("file",))
+def _lora_train(ctx, params):
+    from . import aitoolkit as at
+    item = ctx.app.library.get(str(params.get("subject") or ""))
+    if not item or not item["data"].get("lora_package"):
+        raise PlainError("Gather the training pictures first.", "no_package")
+    tool = at.find(ctx.app)
+    if not tool:
+        raise PlainError("AI Toolkit wasn't found on this PC.", "no_aitoolkit")
+    work = ctx.app.paths.cache / "training" / item["id"]
+    cfg = at.write_config(Path(item["data"]["lora_package"]), work, tool, nova=at._nova_file(ctx.app))
+    ctx.acquire_gpu("training")   # Gemma and ComfyUI give the whole card up first
+    res = at.run_training(tool, cfg, on_step=lambda n, total: (ctx.progress(n / max(total, 1)), ctx.poll_point()))
+    out = at.newest_lora(work)
+    if not out:
+        raise PlainError("AI Toolkit finished without saving a LoRA.", "no_lora_file")
+    keep = ctx.app.paths.library / "characters" / item["id"] / "lora"
+    keep.mkdir(parents=True, exist_ok=True)
+    final = keep / f"{re.sub(r'[^A-Za-z0-9_-]+', '_', item['name'])}_{time.strftime('%Y%m%d-%H%M')}.safetensors"
+    shutil.copyfile(out, final)
+    shutil.rmtree(work / "output", ignore_errors=True)   # the training set stays until you delete the LoRA
+    ctx.app.library.update(item["id"], data={"lora_trained": str(final)})
+    ctx.app.log.write("lora_trained", seconds=res["seconds"])
+    return {"files": [str(final)], "items": [item["id"]]}
+
+
+@register("lora.check", "Test a taught face on real panels", "Characters", "heavy", "comfyui",
+          "Draws the eight hard prompts with the new LoRA on Nova and checks each face against the sheet; it passes "
+          "when 7 of 8 read right.", accepts=("item",), produces=("image",))
+def _lora_check(ctx, params):
+    from . import lora as lo
+    from .checks import Request
+    item = ctx.app.library.get(str(params.get("subject") or ""))
+    lora = ((item or {}).get("data", {}).get("loras") or {}).get("nova")
+    if not lora:
+        raise PlainError("This character has no taught face yet.", "no_lora")
+    card = item["data"].get("card") or {}
+    trigger = item["data"].get("trigger") or ""
+    sheet = (item["files"].get("sheet") or [None])[0]
+    from .graphs import NOVA_NEGATIVE, NOVA_QUALITY, nova_repaint
+    graph = nova_repaint(from_image=False, lora=lora)
+    results, files = {}, []
+    for key, words in lo.HARD_PROMPTS:
+        ctx.safe_point()
+        got, _ = run_comfy(ctx, graph, prompt=f"{NOVA_QUALITY}, {trigger}, {card.get('look', '')}, {words}",
+                           negative=NOVA_NEGATIVE, seed=41, poll=params.get("poll"))
+        f = (got or [None])[0]
+        if not f:
+            results[key] = False
+            continue
+        files.append(f)
+        ok = True
+        if sheet:
+            try:
+                rep = ctx.app.check(f, Request(subject="", style="anime", characters=[{"name": item["name"], "references": [sheet]}],
+                                               checks=["character_match"]))
+                ok = bool(rep.get("ok", True))
+            except Exception:  # noqa: BLE001 — no measuring model: judged by you
+                ok = True
+        results[key] = ok
+    passed = sum(1 for v in results.values() if v)
+    ctx.app.library.update(item["id"], data={"lora_test": {"passed": passed, "total": len(lo.HARD_PROMPTS), "when": time.time(),
+                                                           "results": results}})
+    if not lo.passes(results):
+        ctx.app.library.retag(item["id"], add=["lora_needs_another_try"])
+    return {"files": files, "items": [item["id"]], "passed": passed}

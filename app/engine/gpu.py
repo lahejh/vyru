@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from ..clients.http import ServiceDown, ServiceError
 from .games import Foreground, GpuProcess, parse_pmon, parse_process_table, windows_foreground
 
-HOLDERS = ("gemma", "comfyui", "blender", "audio", "checks")
+HOLDERS = ("gemma", "comfyui", "blender", "audio", "checks", "training")
 
 
 @dataclass

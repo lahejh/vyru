@@ -432,3 +432,57 @@ def _outfit_swap(ctx, params):
                                        checks=("blur", "character_match", "layout_kept"), characters=_likeness(ctx, params, src),
                                        negative=guard)
     return _finish(ctx, params, Path(edited), recipe, report, "outfit_swap")
+
+
+CHANGE_SYSTEM = """Someone typed what to change in their picture. Pick ONE tool for it. Reply with JSON only:
+{"tool": "change" | "restyle" | "extend" | "outfit" | "sharper" | "cutout", "style": "", "direction": "", "outfit": "", "who": ""}
+- "restyle": only the drawing style changes (for example as a watercolour, in anime style). Put the style, in the
+  person's own words, in "style".
+- "extend": the picture should show more around it. "direction" is one of wider, taller, left, right, top, bottom.
+- "outfit": only what someone wears changes. "outfit" is the new clothes in the person's words; "who" names them if said.
+- "sharper": bigger, sharper or more detailed, with nothing else changed.
+- "cutout": the background is taken away.
+- "change": anything else (add, remove, move, recolour or replace something in the picture).
+Use the person's language for the words you copy; answer in English keys."""
+
+
+@register("edit.change", "Say what to change", "Edit", "standard", "comfyui",
+          "You say what to change in a picture; Gemma picks the right tool (or a careful edit of just that), and "
+          "everything you didn't mention stays as it is.", accepts=("image",), produces=("image",))
+def _change(ctx, params):
+    from .blocks import REGISTRY
+    from .guide.gemma import parse_json
+    text = str(params.get("change") or "").strip()
+    if not text:
+        raise PlainError("Say what to change.", "no_change")
+    tool = {"tool": "change"}
+    try:
+        ctx.acquire_gpu("gemma")
+        raw = ctx.app.ollama.generate(ctx.app.guide_model(), text, system=CHANGE_SYSTEM, json_format=True)
+        tool = parse_json(raw) or tool
+    except Exception:  # noqa: BLE001 — no guide: a careful edit of just that
+        tool = {"tool": "change"}
+    pick = str(tool.get("tool") or "change")
+    base = {k: v for k, v in params.items() if k not in ("change",)}
+    if pick == "restyle" and tool.get("style"):
+        return _restyle(ctx, {**base, "style": str(tool["style"])[:80]})
+    if pick == "extend":
+        d = str(tool.get("direction") or "wider")
+        return REGISTRY["edit.extend"].handler(ctx, {**base, "direction": d if d in ("wider", "taller", "left", "right", "top", "bottom")
+                                                     else "wider", "amount": base.get("amount") or "0.5"})
+    if pick == "outfit" and tool.get("outfit"):
+        return _outfit_swap(ctx, {**base, "outfit": str(tool["outfit"])[:200], "who": str(tool.get("who") or "the person")[:60]})
+    if pick == "sharper":
+        return REGISTRY["edit.upscale"].handler(ctx, {"images": [base.get("image") or base.get("picture")],
+                                                      "style": base.get("style")})
+    if pick == "cutout":
+        return REGISTRY["edit.remove_background"].handler(ctx, {"images": [base.get("image") or base.get("picture")],
+                                                                "style": base.get("style")})
+    src = _source(ctx, params)
+    _, guard = _people_words(ctx, params)
+    instruction = f"In Picture 1, {text.rstrip('.')}. {KEEP}"
+    edited, recipe, report = _run_edit(ctx, params, src, instruction, checks=("blur", "layout_kept"),
+                                       characters=_likeness(ctx, params, src), negative=guard)
+    out = _finish(ctx, params, Path(edited), recipe, report, "change")
+    ctx.app.library.update(out["items"][0], name=("Changed: " + text)[:80])
+    return out

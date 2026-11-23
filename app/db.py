@@ -10,7 +10,7 @@ import sqlite3
 import threading
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -85,6 +85,26 @@ class Database:
             self._conn.execute(
                 "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),)
             )
+            self._add_columns()
+
+    # columns added after the first build (23 Nov 2026): projects are folders, every item lives in one project
+    # (or the Shared area), versions stack, Recently deleted keeps things 3 days, built-ins are protected
+    ADDED = {
+        "projects": [("kind", "TEXT NOT NULL DEFAULT 'folder'"), ("private", "INTEGER NOT NULL DEFAULT 0"),
+                     ("cover", "TEXT NOT NULL DEFAULT ''"), ("deleted_at", "REAL NOT NULL DEFAULT 0"),
+                     ("updated", "REAL NOT NULL DEFAULT 0")],
+        "items": [("project_id", "TEXT"), ("stack", "TEXT"), ("chosen", "INTEGER NOT NULL DEFAULT 0"),
+                  ("deleted_at", "REAL NOT NULL DEFAULT 0"), ("builtin", "INTEGER NOT NULL DEFAULT 0")],
+    }
+
+    def _add_columns(self) -> None:
+        for table, cols in self.ADDED.items():
+            have = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})")}
+            for name, decl in cols:
+                if name not in have:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+        self._conn.execute("CREATE INDEX IF NOT EXISTS items_project ON items(project_id, deleted)")
+        self._conn.execute("CREATE INDEX IF NOT EXISTS items_stack ON items(stack)")
 
     def execute(self, sql: str, params=()) -> sqlite3.Cursor:
         with self._lock:

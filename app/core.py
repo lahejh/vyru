@@ -49,6 +49,8 @@ class VyruApp:
         self.templates = load_templates(self.paths.templates, self.blocks)
         self.history = History(self.db)
         self.library = Library(self.db, self.paths.library)
+        from .projects import migrate
+        migrate(self)   # once: projects are folders, items know their project (23 Nov 2026)
         self.actions = self._build_actions()
         docsgen.generate(self.paths.docs, self.blocks, self.templates, self.actions)
         self.docs = docsgen.DocsIndex(self.paths.docs)
@@ -89,10 +91,13 @@ class VyruApp:
         return self._guide_model
 
     def output_folder(self, job: dict) -> Path:
-        if job.get("project_id"):
-            row = self.db.one("SELECT folder FROM projects WHERE id=?", (job["project_id"],))
-            if row:
-                return self.paths.projects / row["folder"] / "results"
+        """A job's files go into its project's folder; with no project open, into My stuff."""
+        from .library import MY_STUFF
+        from .projects import ensure_my_stuff
+        pid = job.get("project_id") or ensure_my_stuff(self) or MY_STUFF
+        row = self.db.one("SELECT folder FROM projects WHERE id=?", (pid,))
+        if row:
+            return self.paths.projects / row["folder"] / "results"
         return self.paths.library / "results" / dt.date.today().isoformat()
 
     def delete_comfy_copy(self, f: dict) -> bool:
@@ -194,7 +199,10 @@ class VyruApp:
                 "paused": sorted(self.runner.pause_reasons), "jobs": counts, "thermal": self.thermal.summary(),
                 "mode": self.settings.get("mode"), "theme": self.settings.get("theme"),
                 "overnight": [self.settings.get("overnight_start"), self.settings.get("overnight_end")],
-                "game_pause": self.settings.get("game_pause"), "game_resume": self.settings.get("game_resume")}
+                "game_pause": self.settings.get("game_pause"), "game_resume": self.settings.get("game_resume"),
+                "games": list(getattr(self.runner, "game_names", [])),
+                "finished_today": self.db.one("SELECT COUNT(*) n FROM jobs WHERE state='done' AND updated > ?",
+                                              (time.time() - 86400,))["n"]}
 
     # ------------------------------------------------------------ the fixed action list
     def _build_actions(self) -> ActionList:

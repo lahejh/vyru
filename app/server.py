@@ -117,8 +117,16 @@ def make_handler(app):
                     return self._static(url.path)
                 if url.path == "/api/events":
                     return self._events()
-                result = route(app, method, url.path, parse_qs(url.query),
-                               self._body() if method == "POST" else {})
+                raw = None
+                if method == "POST" and url.path.startswith("/api/uploads/") and url.path.endswith("/piece"):
+                    n = int(self.headers.get("Content-Length") or 0)
+                    if n > 17 * 1024 * 1024:
+                        raise ApiError(413, "That piece is too large.")
+                    raw = self.rfile.read(n) if n else b""
+                    body = {}
+                else:
+                    body = self._body() if method == "POST" else {}
+                result = route(app, method, url.path, parse_qs(url.query), body, raw)
                 if isinstance(result, FileReply):
                     return self._file(result.path)
                 self._json(result)
@@ -202,9 +210,23 @@ def _plan(app, pid) -> Plan:
     return plan
 
 
-def route(app, method: str, path: str, query: dict, body: dict):
+def route(app, method: str, path: str, query: dict, body: dict, raw: bytes | None = None):
     parts = [p for p in path.split("/") if p][1:]  # drop "api"
     q = lambda k, d="": query.get(k, [d])[0]  # noqa: E731
+    from . import api2
+    try:
+        mine = api2.route(app, method, parts, q, body, raw)
+    except api2.Refused as e:
+        raise ApiError(e.status, e.plain) from None
+    if mine is not None:
+        return mine
+    from . import api3
+    try:
+        mine = api3.route(app, method, parts, q, body, raw)
+    except api3.Refused as e:
+        raise ApiError(e.status, e.plain) from None
+    if mine is not None:
+        return mine
 
     if method == "GET":
         if parts == ["status"]:
@@ -229,8 +251,14 @@ def route(app, method: str, path: str, query: dict, body: dict):
             item = dict(item)
             item["file_counts"] = {role: len(v) for role, v in item["files"].items()}
             item["origin"], item["children"] = _item_links(app, item)
+            from .api2 import kind_word
+            item["type"] = kind_word(item)
             item.pop("files")   # paths stay on the server; the page asks for each file by role and number
             item["versions"] = len(app.library.versions(parts[1]))
+            item["versions_stack"] = item.get("stack_size", 1)
+            asked = (item.get("recipe") or {}).get("asked") or {}
+            words = asked.get("prompt") or asked.get("change") or asked.get("motion") or ""
+            item["description"] = f"Asked for: {words}" if isinstance(words, str) and words else ""
             return item
         if len(parts) == 5 and parts[0] == "library" and parts[2] == "file":
             item = app.library.get(parts[1])
@@ -277,7 +305,7 @@ def route(app, method: str, path: str, query: dict, body: dict):
                 raise ApiError(404, "No example picture for that template yet.")
             return FileReply(f)
         if len(parts) == 3 and parts[0] == "library" and parts[2] == "image":
-            item = app.library.get(parts[1])
+            item = app.library.get(parts[1], deleted=q("deleted") == "1")
             picture = _item_picture(item)
             if not picture:
                 raise ApiError(404, "That picture isn't in the library.")
@@ -343,8 +371,9 @@ def route(app, method: str, path: str, query: dict, body: dict):
             app.runner.publish_job(jid)
             return {"job": jid}
         params = {k: v for k, v in asked.items() if v not in (None, "")}
+        params["stack_of"] = item["id"]
         jid = app.jobs.create("Redo a picture", [{"name": "Draw again", "block": "image.draw", "params": params}],
-                              "standard", project_id=body.get("project"), start_now=True)
+                              "standard", project_id=body.get("project") or item.get("project_id"), start_now=True)
         app.library.retag(item["id"], add=["redone"], remove=["review"])
         app.runner.publish_job(jid)
         return {"job": jid}
@@ -501,9 +530,12 @@ def route(app, method: str, path: str, query: dict, body: dict):
         text = str(body.get("text", "")).strip()
         if not text:
             raise ApiError(400, "Tell Gemma what you'd like to make.")
-        result = app.guide.plan(text, body.get("template"))
+        chosen = [str(c)[:80] for c in (body.get("chosen") or []) if c][:8]
+        result = app.guide.plan(text, body.get("template"), body.get("type") or None, chosen)
         if isinstance(result, dict):
             return result
+        from .api2 import estimate
+        result.estimate_s = estimate(app, result.template)
         app.plans[result.id] = result
         return result.to_dict()
     if parts == ["guide", "answer"]:
@@ -538,6 +570,14 @@ def route(app, method: str, path: str, query: dict, body: dict):
                               start_now=bool(body.get("start_now")), overnight=bool(body.get("overnight")))
         app.runner.publish_job(jid)
         return {"job": jid}
+    if parts == ["help", "answer"]:
+        q_text = str(body.get("q") or "").strip()[:500]
+        if not q_text:
+            raise ApiError(400, "Type your question.")
+        try:
+            return app.guide.answer_question(q_text)
+        except (ServiceDown, ServiceError):   # the guide isn't running: the pages themselves
+            return {"answer": "", "covered": False, "pages": app.docs.relevant(q_text, k=3, user_only=True), "offline": True}
     if parts == ["guide", "action"]:
         return app.guide.action(str(body.get("instruction", "")), body.get("context"))
     if parts == ["action"]:
@@ -755,7 +795,7 @@ def _timeline_post(app, tid, op, body):
     return _timeline_get(app, tid, [])
 
 
-LIBRARY_ACTIONS = ("pick", "lock", "unlock", "favourite", "export", "again", "variations", "rename",
+LIBRARY_ACTIONS = ("pick", "lock", "unlock", "favourite", "export", "again", "variations", "rename", "change", "not_right",
                    "lora_package", "test_grid", "try_again", "remove", "fix", "extend", "restyle", "outfit", "voice",
                    "animate", "carry_on", "smooth", "card", "more_options", "test_line", "upscale", "cutout")
 
@@ -962,8 +1002,10 @@ def _library_action(app, iid, action, body):
 
     def job(title, block, params, weight="standard"):
         tonight = bool(body.get("overnight")) and weight == "heavy"
+        # what is made from it lands beside it (its project), unless the page says where
         jid = app.jobs.create(title, [{"name": title, "block": block, "params": params}], weight,
-                              project_id=body.get("project"), start_now=not tonight, overnight=tonight)
+                              project_id=body.get("project") or item.get("project_id"), start_now=not tonight,
+                              overnight=tonight)
         app.runner.publish_job(jid)
         return {"job": jid, "tonight": tonight}
     if action == "pick":
@@ -993,6 +1035,28 @@ def _library_action(app, iid, action, body):
         safe = _re.sub(r"[^\w-]+", "_", name)[:40] or "item"
         path = app.library.export_package([iid], out / f"{safe}_{int(time.time())}.vyru.zip")
         return {"path": str(path)}
+    if action == "change":   # "Say what to change" under every picture
+        text = str(body.get("change") or "").strip()[:500]
+        if not text:
+            raise ApiError(400, "Say what to change.")
+        if not item["files"].get("image") or item["files"].get("video"):
+            raise ApiError(409, "Changes like this are for pictures. For a video, use Carry on or the Videos page.")
+        return job(("Change: " + text)[:80], "edit.change", {"image": iid, "change": text,
+                                                           "style": (item["recipe"].get("asked") or {}).get("style")})
+    if action == "not_right":   # a plain redraw with your reason (Home review decision, 23 Nov 2026)
+        asked = dict(item["recipe"].get("asked") or {})
+        reason = str(body.get("reason") or "").strip()[:300]
+        if not asked:
+            raise ApiError(409, "This one has no recipe to draw again from. Say what to change instead.")
+        params = {k: v for k, v in asked.items() if v not in (None, "") and k not in ("seed", "count")}
+        if reason:
+            params["prompt"] = (str(params.get("prompt") or "").rstrip(". ") + f". This time: {reason}").strip(". ")
+        params["stack_of"] = iid
+        app.library.retag(iid, add=["not_right"], remove=["review"])
+        block = "video.extend" if item["recipe"].get("carried_on_from") else (
+            "video.animate" if item["recipe"].get("workflow") == "minimax_i2v" else "image.draw")
+        return job("Draw it again" if block == "image.draw" else "Make it again", block, params,
+                   "heavy" if block != "image.draw" else "standard")
     if action in ("again", "variations"):
         asked = dict(item["recipe"].get("asked") or {})
         if not asked:
@@ -1003,6 +1067,7 @@ def _library_action(app, iid, action, body):
             asked["count"] = int(body.get("count", 3))
             asked.pop("seed", None)
         params = {k: v for k, v in asked.items() if v not in (None, "")}
+        params["stack_of"] = iid   # another version of the same picture: they stack under one tile
         if item["recipe"].get("workflow") == "minimax_i2v":
             if action == "variations":
                 raise ApiError(409, "Variations are for pictures. Use Make again for another take of the clip.")
@@ -1030,14 +1095,16 @@ def _library_action(app, iid, action, body):
         for k in ("look", "outfit"):
             if k in body:
                 card[k] = str(body[k]).strip()[:600]
-        if "fixed_traits" in body:
-            raw = body["fixed_traits"]
-            card["fixed_traits"] = [x.strip() for x in (raw if isinstance(raw, list) else str(raw).split(",")) if x.strip()][:8]
+        for key in ("fixed_traits", "changes"):   # "Always the same" and "Changes with the scene"
+            if key in body:
+                raw = body[key]
+                card[key] = [x.strip() for x in (raw if isinstance(raw, list) else str(raw).split(",")) if x.strip()][:8]
         return {"id": app.library.update(iid, data={"card": card})}
     if action == "more_options":
         if item["kind"] != "character":
             raise ApiError(409, "Only characters have sheet options.")
-        return job(f"New sheet options for {name}", "character.more_options", {"character": iid})
+        return job(f"New sheet options for {name}", "character.more_options",
+                   {"character": iid, "wrong": str(body.get("wrong") or "").strip()[:300]})
     if action == "test_line":
         if item["kind"] != "voice":
             raise ApiError(409, "Only voices can speak a test line.")

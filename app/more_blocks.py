@@ -332,3 +332,12 @@ def _models_look_test(ctx, params):
                             files={"image": [r["sheet"]] + [f for v in r["files"].values() for f in v]},
                             tags=["look-test", "realistic"])
     return {"files": [r["sheet"] for r in results], "models": [r["id"] for r in results]}
+
+
+@register("media.preview", "Light copy of a big video", "Video", "light", None,
+          "A 720p copy of a big uploaded video so it plays smoothly while you edit; only Cleanup's Free up clears it.",
+          accepts=("video",), produces=("video",))
+def _media_preview(ctx, params):
+    from .uploads import make_preview
+    out = make_preview(ctx.app, str(params.get("item") or ""))
+    return {"files": [str(out)] if out else [], "items": []}

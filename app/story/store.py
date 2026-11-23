@@ -215,19 +215,63 @@ class StoryStore:
         self.write_json(f"snapshots/after_{int(after):04d}.json", {"memory": self.memory(), "cast": self.cast()})
 
     def rewind(self, after: int) -> None:
-        """Back to how the story stood after chapter `after`: later chapters and their storyboards go."""
+        """Back to how the story stood after chapter `after`. The later chapters, their storyboards and panels go to
+        Recently deleted for 3 days (with the story notes as they were), so a rewind can be undone."""
         snap = self.read_json(f"snapshots/after_{int(after):04d}.json")
         if snap is None:
             raise KeyError("There's no saved story memory for that point.")
+        import time as _time
         with self.lock:
-            for n in self.chapter_numbers():
-                if n > after:
-                    for rel in (f"chapters/{n:04d}.json", f"chapters/{n:04d}.md", f"storyboards/{n:04d}.json",
-                                f"snapshots/after_{n:04d}.json"):
-                        self.path(rel).unlink(missing_ok=True)
-                    shutil.rmtree(self.path("panels", f"{n:04d}"), ignore_errors=True)
+            later = [n for n in self.chapter_numbers() if n > after]
+            batch = None
+            if later:
+                batch = self.path("deleted", f"{int(_time.time() * 1000)}")
+                batch.mkdir(parents=True, exist_ok=True)
+                (batch / "removed.json").write_text(json.dumps({"at": _time.time(), "after": int(after), "chapters": later,
+                                                                "memory": self.memory(), "cast": self.cast()}),
+                                                    encoding="utf-8")
+            for n in later:
+                for rel in (f"chapters/{n:04d}.json", f"chapters/{n:04d}.md", f"storyboards/{n:04d}.json",
+                            f"snapshots/after_{n:04d}.json"):
+                    src = self.path(rel)
+                    if src.exists():
+                        dest = batch / rel
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(src), str(dest))
+                panels = self.path("panels", f"{n:04d}")
+                if panels.is_dir():
+                    dest = batch / "panels" / f"{n:04d}"
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(panels), str(dest))
             self.save_memory(snap["memory"])
             self.save_cast(snap["cast"])
+
+    def restore_removed(self, batch: str) -> bool:
+        """Undo a rewind from Recently deleted: the chapters and the story notes come back as they were."""
+        src = self.path("deleted", "".join(c for c in str(batch) if c.isalnum()))
+        meta = src / "removed.json"
+        if not meta.is_file():
+            return False
+        m = json.loads(meta.read_text(encoding="utf-8"))
+        with self.lock:
+            if any(n in self.chapter_numbers() for n in m.get("chapters") or []):
+                raise ValueError("Newer chapters with those numbers were written since; they would be replaced.")
+            for f in src.rglob("*"):
+                if f.is_file() and f.name != "removed.json":
+                    dest = self.path(*f.relative_to(src).parts)
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(f), str(dest))
+            self.save_memory(m["memory"])
+            self.save_cast(m["cast"])
+            shutil.rmtree(src, ignore_errors=True)
+        return True
+
+    def forget_removed(self, batch: str) -> bool:
+        src = self.path("deleted", "".join(c for c in str(batch) if c.isalnum()))
+        if not src.is_dir():
+            return False
+        shutil.rmtree(src, ignore_errors=True)
+        return True
 
     # ------------------------------------------------------------ chapters
     def chapter_numbers(self) -> list[int]:

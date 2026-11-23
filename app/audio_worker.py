@@ -223,6 +223,23 @@ def transcribe(job: dict) -> dict:
 TASKS = {"voice": voice, "transcribe": transcribe}
 
 
+def serve_speech(model_dir: str) -> int:
+    """The microphone's listener: the speech model is loaded once on the processor (never the graphics card) and
+    each line on stdin names a 16 kHz wav to turn into text. One JSON line answers each."""
+    from faster_whisper import WhisperModel
+    model = WhisperModel(model_dir, device="cpu", compute_type="int8")
+    print(json.dumps({"ready": True}), flush=True)
+    for line in sys.stdin:
+        try:
+            ask = json.loads(line)
+            segs, info = model.transcribe(read_wav16k(ask["audio"]), vad_filter=True, language=ask.get("language") or None)
+            print(json.dumps({"ok": True, "text": " ".join(s.text.strip() for s in segs).strip(),
+                              "language": info.language}), flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(json.dumps({"ok": False, "error": f"{type(e).__name__}: {str(e)[:200]}"}), flush=True)
+    return 0
+
+
 def main(path: str) -> int:
     with open(path, encoding="utf-8") as f:
         job = json.load(f)
@@ -236,4 +253,6 @@ def main(path: str) -> int:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 2 and sys.argv[1] == "--speech":
+        raise SystemExit(serve_speech(sys.argv[2]))
     raise SystemExit(main(sys.argv[1]))

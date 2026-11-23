@@ -1,0 +1,507 @@
+// Vyru page: the shared parts. Plain JavaScript, no outside libraries; everything stays on this PC.
+"use strict";
+
+const state = { screen: "home", arg: null, plans: {}, templates: [], status: null, jobs: [], projects: [],
+  project: localStorage.getItem("vyru.project") || null, type: localStorage.getItem("vyru.type") || "Picture",
+  history: [], select: null };
+const $ = (id) => document.getElementById(id);
+
+// The browser's own append/replaceChildren write "null" for a missing optional part; skip those instead.
+for (const name of ["append", "replaceChildren", "prepend"]) {
+  const native = Element.prototype[name];
+  Element.prototype[name] = function (...kids) { return native.apply(this, kids.flat(Infinity).filter((k) => k !== null && k !== undefined && k !== false)); };
+}
+
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "class") el.className = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false)
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  return el;
+}
+
+async function api(path, body, opts = {}) {
+  const o = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Vyru": "1" }, body: JSON.stringify(body) };
+  const r = await fetch("/api/" + path, o);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { if (!opts.quiet) toast(friendly(data.error) || "Something went wrong.", { error: true, fix: data.code }); const e = new Error(data.error || r.status); e.data = data; e.status = r.status; throw e; }
+  return data;
+}
+
+// plain words for the programs behind Vyru (beginners' test, 23 Nov 2026)
+function friendly(text) {
+  if (!text) return text;
+  return String(text).replace(/ComfyUI|Comfy Desktop/g, "the part of Vyru that makes pictures and videos")
+    .replace(/Ollama/g, "the part of Vyru that runs Gemma").replace(/the graphics card/g, "your computer's full power");
+}
+
+// ------------------------------------------------------------------ words and times (in this PC's own format)
+const LABELS = { manhwa: "Manhwa", anime: "Anime", realistic: "Realistic", cartoon: "Cartoon", painted: "Painted",
+  matte: "Matte", satin: "Satin", honed: "Honed", polished: "Polished", landscape: "TV / computer", vertical: "Phone", square: "Square post",
+  auto: "Automatic", ask: "Ask me first", off: "Off", on: "On", fewer: "Fewer", normal: "Normal", more: "More", cpu: "Processor",
+  gpu: "Graphics card", daily: "Daily", weekly: "Weekly", never: "Never", monthly: "Monthly", dark: "Dark", light: "Light" };
+const cap = (s) => LABELS[s] || (s ? String(s)[0].toUpperCase() + String(s).slice(1) : "");
+const STYLES = ["manhwa", "anime", "realistic", "cartoon", "painted"];
+const dateText = (t) => t ? new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: new Date(t * 1000).getFullYear() === new Date().getFullYear() ? undefined : "numeric" }) : "";
+const clockText = (t) => new Date(t * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+const timeText = (t) => t ? new Date(t * 1000).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "";
+function hhmm(text) { const m = /^(\d\d):(\d\d)$/.exec(String(text || "")); if (!m) return text || "";
+  return new Date(2000, 0, 1, +m[1], +m[2]).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }); }
+const tonightAt = () => hhmm(state.status && state.status.overnight ? state.status.overnight[0] : "01:00");
+function minutes(s) { s = Math.round(s || 0); if (s < 60) return s < 45 ? `about ${Math.max(5, Math.round(s / 5) * 5)} seconds` : "about a minute"; const m = Math.round(s / 60); return m < 60 ? `about ${m} minute${m === 1 ? "" : "s"}` : `about ${Math.floor(m / 60)} h ${m % 60} min`; }
+function clock(s) { s = Math.max(0, Math.round(s)); const hh = Math.floor(s / 3600), mm = Math.floor(s / 60) % 60, ss = s % 60;
+  return (hh ? `${hh}:${String(mm).padStart(2, "0")}` : `${mm}`) + `:${String(ss).padStart(2, "0")}`; }
+function liveTime(started, progress) { const t = Date.now() / 1000 - started; const p = Number(progress) || 0;
+  return `running ${clock(t)}` + (p > 0.05 && p < 1 && t > 20 ? ` · ${minutes(t * (1 - p) / p)} left` : ""); }
+setInterval(() => document.querySelectorAll(".live-timer").forEach((el) => {
+  const s = +el.dataset.started; if (!s) return;
+  el.textContent = el.classList.contains("clockonly") ? clock(Date.now() / 1000 - s) : liveTime(s, +el.dataset.progress);
+}), 1000);
+function plural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }
+function shortValue(v, n = 80) { const s = String(v); return s.length > n ? s.slice(0, n) + "…" : s; }
+function gb(bytes) { bytes = Number(bytes) || 0; if (!bytes) return "nothing"; return bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : bytes >= 1e6 ? Math.round(bytes / 1e6) + " MB" : Math.max(1, Math.round(bytes / 1e3)) + " KB"; }
+const TYPE_ICON = { Picture: "▣", Video: "▶", Sound: "♪", Character: "☺", Style: "◐", Material: "▤", "3D design": "⬡", Voice: "♫", Pose: "✦", "3D file": "⬡", Book: "❐" };
+
+// ------------------------------------------------------------------ messages: they carry their next step
+let toastTimer, toastSticky = null;
+function toast(text, opts = {}) {
+  const t = $("toast");
+  clearTimeout(toastTimer);
+  t.className = "toast" + (opts.error ? " err" : "");
+  t.setAttribute("role", opts.error ? "alert" : "status");
+  const fix = opts.error && /isn't running|didn't answer|isn't answering/.test(text) ? startButton(text) : null;
+  t.replaceChildren(h("span", { class: "grow" }, text), fix,
+    opts.action ? h("button", { class: "btn", onclick: () => { t.classList.add("hidden"); opts.action.run(); } }, opts.action.label) : null,
+    h("button", { class: "btn ghost", "aria-label": "Close the message", onclick: () => t.classList.add("hidden") }, "Close"));
+  toastSticky = opts.undo ? t : null;   // an Undo stays until you click elsewhere
+  if (!opts.error && !opts.undo) toastTimer = setTimeout(() => t.classList.add("hidden"), opts.action ? 12000 : 6000);
+  $("announce").textContent = text;
+}
+document.addEventListener("pointerdown", (e) => { if (toastSticky && !toastSticky.contains(e.target)) { toastSticky.classList.add("hidden"); toastSticky = null; } }, true);
+
+// "Start it" for the part of Vyru that makes pictures (Comfy Desktop) or runs Gemma (Ollama), when it can be found
+function startButton(text) {
+  const which = /pictures and videos/.test(text) ? "comfyui" : /Gemma/.test(text) ? "ollama" : null;
+  if (!which) return null;
+  return h("button", { class: "btn", onclick: async () => { const r = await api("services/start", { name: which });
+    toast(r.started ? "Starting it — this can take a minute. Then try again." : r.note); } }, "Start it");
+}
+
+function started(res, what = "Started") {
+  if (res && res.tonight) toast(`Waiting for tonight: it starts at ${tonightAt()}.`, { action: { label: "See jobs", run: () => show("jobs") } });
+  else toast(`${what}. You can keep working.`, { action: { label: "See jobs", run: () => show("jobs") } });
+  refreshJobs();
+}
+function openFolder(path) { api("open-folder", { path }).then((r) => { if (r.ok === false) toast("The folder is: " + r.folder); }).catch(() => {}); }
+function openFile(path) { api("open-file", { path }).then((r) => { if (r.ok === false) toast("The file is: " + r.file); }).catch(() => {}); }
+
+// a long job: how long it takes first; above about five minutes, Start now or Run overnight
+function startButtons(label, seconds, run, primary = true, disabled = false) {
+  const long = (seconds || 0) > 300;
+  const time = seconds ? h("span", { class: "muted small" }, minutes(seconds)) : null;
+  if (!long) return [h("button", { class: "btn" + (primary ? " primary" : ""), disabled, onclick: () => run(false) }, label), time];
+  return [h("span", { class: "split", role: "group", "aria-label": label },
+    h("button", { class: "btn" + (primary ? " primary" : ""), disabled, onclick: () => run(false) }, "Start now"),
+    h("button", { class: "btn", disabled, title: `Starts at ${tonightAt()} and stops by ${hhmm(state.status && state.status.overnight ? state.status.overnight[1] : "07:00")}`,
+      onclick: () => run(true) }, `Run overnight (from ${tonightAt()})`)), time];
+}
+
+// a file picker that looks like the rest of the page
+function filePicker(label, accept, onPick, multiple = false) {
+  const input = h("input", { type: "file", accept, class: "hidden", multiple: multiple || null, "aria-label": label });
+  input.addEventListener("change", () => { if (input.files.length && onPick) onPick([...input.files]); input.value = ""; });
+  const wrap = h("span", { class: "filepick" }, h("button", { class: "btn", type: "button", onclick: () => input.click() }, label), input);
+  wrap.input = input;
+  return wrap;
+}
+
+// dialogs keep the keyboard inside until they close, then give it back
+function dialog(el, first) {
+  const before = document.activeElement;
+  el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true");
+  el.classList.add("dlg");
+  const back = h("div", { class: "dlgback" }, el);
+  back.addEventListener("pointerdown", (e) => { if (e.target === back) close(); });
+  const close = () => { back.remove(); document.removeEventListener("keydown", key, true); if (before && before.focus) before.focus(); };
+  const key = (e) => {
+    if (e.key === "Escape") { e.preventDefault(); close(); return; }
+    if (e.key !== "Tab") return;
+    const f = [...el.querySelectorAll("button, input, select, textarea, a[href], [tabindex='0']")].filter((x) => !x.disabled && x.offsetParent !== null);
+    if (!f.length) return;
+    if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+    else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+  };
+  document.addEventListener("keydown", key, true);
+  document.body.append(back);
+  (first || el.querySelector("input, button"))?.focus();
+  return close;
+}
+
+function confirmRow(text, label, yes, no) {
+  const row = h("div", { class: "confirm" }, h("span", { class: "grow" }, text),
+    h("button", { class: "btn danger", onclick: () => { row.remove(); yes(); } }, label),
+    h("button", { class: "btn ghost", onclick: () => { row.remove(); if (no) no(); } }, "Cancel"));
+  setTimeout(() => row.querySelector("button")?.focus(), 0);
+  return row;
+}
+
+// a few words in a small window (instead of the browser's own prompt)
+function askText(title, placeholder = "", value = "") {
+  return new Promise((ok) => {
+    let close;
+    const inp = h("input", { "aria-label": title, placeholder, value, class: "wide" });
+    const done = (v) => { close(); ok(v); };
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") done(inp.value.trim() || null); });
+    close = dialog(h("div", { class: "card" }, h("h3", {}, title), inp,
+      h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => done(inp.value.trim() || null) }, "OK"),
+        h("button", { class: "btn ghost", onclick: () => done(null) }, "Cancel"))), inp);
+  });
+}
+function railOn(key) {
+  document.querySelectorAll(".ri[data-screen]").forEach((b) => { const on = b.dataset.screen === key;
+    b.classList.toggle("on", on); on ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"); });
+}
+
+// a question in a small window: yes / no
+function ask(title, text, yesLabel, opts = {}) {
+  return new Promise((ok) => {
+    let close;
+    const done = (v) => { close(); ok(v); };
+    const box = h("div", { class: "card" }, h("h3", {}, title), text ? h("p", {}, text) : null, opts.extra || null,
+      h("div", { class: "row" }, h("button", { class: "btn " + (opts.danger ? "danger" : "primary"), onclick: () => done(true) }, yesLabel),
+        h("button", { class: "btn ghost", onclick: () => done(false) }, opts.noLabel || "Cancel")));
+    close = dialog(box);
+  });
+}
+
+// "Details": technical things folded away (no Simple/Advanced any more)
+function details(title, ...kids) {
+  return h("details", { class: "details" }, h("summary", {}, title || "Details"), h("div", { class: "detailsbody" }, kids));
+}
+
+function helpText(s) {
+  const out = [];
+  let table = null;
+  for (const raw of String(s).split("\n")) {
+    const l = raw.trim();
+    if (l.startsWith("|")) {
+      if (/^\|[\s:|-]+\|$/.test(l)) continue;
+      const cells = l.replace(/^\||\|$/g, "").split("|").map((x) => x.trim());
+      if (!table) { table = h("table", { class: "help" }); out.push(table); }
+      table.append(h("tr", {}, cells.map((x) => h("td", {}, x.replace(/`/g, "")))));
+      continue;
+    }
+    table = null;
+    if (!l) continue;
+    out.push(/^#+\s/.test(l) ? h("h4", {}, l.replace(/^#+\s*/, "")) : h("p", {}, l.replace(/\*\*/g, "").replace(/`/g, "")));
+  }
+  return h("div", { class: "helptext" }, out);
+}
+
+// ------------------------------------------------------------------ uploads: up to 500 MB, in pieces, with progress
+async function uploadFiles(files, opts = {}) {
+  const out = [];
+  const batch = files.length > 1 ? Math.random().toString(36).slice(2, 10) : "";
+  for (const file of files) {
+    if (file.size > 500 * 1024 * 1024) { toast(`${file.name} is bigger than 500 MB. Make a shorter or smaller copy first.`, { error: true }); continue; }
+    const bar = progressToast(`Sending ${file.name}`);
+    try {
+      const st = await api("uploads/start", { name: file.name, size: file.size, project: opts.project === undefined ? state.project : opts.project,
+        purpose: opts.purpose || "", batch });
+      let at = 0;
+      while (at < file.size) {
+        const piece = file.slice(at, at + st.piece);
+        const r = await fetch(`/api/uploads/${st.upload}/piece?offset=${at}`, { method: "POST", headers: { "X-Vyru": "1", "Content-Type": "application/octet-stream" }, body: piece });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.error || "The upload stopped.");
+        at = d.received;
+        bar.set(at / file.size);
+      }
+      out.push(await api(`uploads/${st.upload}/finish`, {}));
+      bar.done();
+    } catch (e) { bar.done(); toast(e.message || "The upload stopped. Try again.", { error: true }); }
+  }
+  return out;
+}
+function progressToast(label) {
+  const box = $("uploads");
+  const fill = h("span");
+  const row = h("div", { class: "upl", role: "status" }, h("span", { class: "small" }, label), h("div", { class: "bar" }, fill));
+  box.append(row);
+  return { set: (p) => { fill.style.width = Math.round(p * 100) + "%"; }, done: () => setTimeout(() => row.remove(), 600) };
+}
+
+// ------------------------------------------------------------------ tiles: one per thing (versions stack under it)
+function pictureSrc(i) { return `/api/library/${i.id}/image`; }
+function tile(i, opts = {}) {
+  const pic = h("span", { class: "tpic" }, h("span", { class: "ticon", "aria-hidden": "true" }, TYPE_ICON[i.type] || "▣"));
+  if (i.picture !== false) { const img = h("img", { src: pictureSrc(i), alt: "", loading: "lazy", onerror: () => img.remove() }); pic.prepend(img); }
+  const badges = [i.versions > 1 ? `${i.versions} versions` : "", i.review ? "to look at" : "", i.locked ? "protected" : "", i.builtin ? "comes with Vyru" : ""].filter(Boolean);
+  const meta = opts.meta !== undefined ? opts.meta : [i.type, dateText(i.taken || i.created)].filter(Boolean).join(" · ");
+  const sel = state.select;
+  const picked = sel && sel.ids.has(i.id);
+  const el = h("button", { class: "tile" + (picked ? " picked" : "") + (opts.compact ? " compact" : ""), draggable: opts.drag === false ? null : "true",
+    "aria-pressed": sel ? String(!!picked) : null, "data-id": i.id,
+    onclick: (e) => {
+      if (sel) { sel.toggle(i, e.shiftKey); return; }
+      if (opts.onPick) return opts.onPick(i);
+      openItem(i.id);
+    } },
+    sel ? h("span", { class: "tick", "aria-hidden": "true" }, picked ? "✓" : "") : null,
+    pic, h("span", { class: "tname" }, i.name), meta ? h("span", { class: "muted small" }, meta) : null,
+    badges.length ? h("span", { class: "badges small" }, badges.join(" · ")) : null);
+  el.addEventListener("dragstart", (e) => { const ids = sel && sel.ids.has(i.id) ? [...sel.ids] : [i.id];
+    e.dataTransfer.setData("application/x-vyru-items", JSON.stringify(ids)); e.dataTransfer.effectAllowed = "move"; });
+  el.addEventListener("keydown", (e) => {
+    if (e.key === "Delete" && !sel) { e.preventDefault(); deleteItems([i.id], opts.after, e.shiftKey); }
+  });
+  return el;
+}
+
+function openItem(id) { show("item", id); }
+
+// a selection over a grid: a bar with the count and the actions (Move, Tag, Delete); Select all skips built-ins
+function selection(items, redraw, opts = {}) {
+  const sel = { ids: new Set(), last: null, items };
+  sel.toggle = (i, range) => {
+    if (range && sel.last) { const a = items.findIndex((x) => x.id === sel.last), b = items.findIndex((x) => x.id === i.id);
+      for (const x of items.slice(Math.min(a, b), Math.max(a, b) + 1)) sel.ids.add(x.id); }
+    else sel.ids.has(i.id) ? sel.ids.delete(i.id) : sel.ids.add(i.id);
+    sel.last = i.id; redraw();
+  };
+  sel.all = () => { const every = items.filter((x) => !x.builtin && !x.locked); const on = every.every((x) => sel.ids.has(x.id));
+    every.forEach((x) => on ? sel.ids.delete(x.id) : sel.ids.add(x.id)); sel.wasAll = !on; redraw(); };
+  sel.bar = () => {
+    const n = sel.ids.size;
+    const every = items.filter((x) => !x.builtin && !x.locked);
+    return h("div", { class: "selbar", role: "toolbar", "aria-label": "Chosen things" },
+      h("strong", {}, n ? `${n} chosen` : "Click things to choose them"),
+      h("button", { class: "btn ghost", onclick: sel.all }, every.length && every.every((x) => sel.ids.has(x.id)) ? "Choose none" : "Choose all"),
+      opts.move !== false ? h("button", { class: "btn", disabled: !n, onclick: () => moveDialog([...sel.ids], () => { sel.ids.clear(); opts.after && opts.after(); }) }, "Move to…") : null,
+      h("button", { class: "btn", disabled: !n, onclick: () => tagDialog([...sel.ids], () => { opts.after && opts.after(); }) }, "Tag"),
+      h("button", { class: "btn danger-ghost", disabled: !n, title: "Shift+click deletes for good, skipping Recently deleted",
+        onclick: (e) => deleteItems([...sel.ids], () => { sel.ids.clear(); opts.after && opts.after(); }, e.shiftKey, sel.wasAll) }, "Delete"),
+      h("button", { class: "btn ghost", onclick: () => { state.select = null; redraw(); } }, "Done"));
+  };
+  return sel;
+}
+
+// delete: into Recently deleted (3 days) with Undo right there; Shift skips Recently deleted; a built-in asks first
+async function deleteItems(ids, after, forGood = false, selectAll = false) {
+  if (forGood && !(await ask(`Delete ${plural(ids.length, "thing", "things")} for good?`, "Shift+Delete skips Recently deleted, so this can't be undone.", "Delete for good", { danger: true }))) return;
+  const r = await api("library/delete", { ids, for_good: forGood, select_all: selectAll });
+  const n = r.deleted.length;
+  const notes = [];
+  if (r.locked) notes.push(`${plural(r.locked, "protected thing stays", "protected things stay")}`);
+  if (typeof r.builtin === "number" && r.builtin) notes.push(`${plural(r.builtin, "thing that comes with Vyru was", "things that come with Vyru were")} skipped`);
+  if (Array.isArray(r.builtin) && r.builtin.length) {
+    const b = r.builtin[0];
+    if (await ask(`${b.name} comes with Vyru`, "Delete it anyway? It goes to Recently deleted for 3 days.", "Delete it")) {
+      const again = await api("library/delete", { ids: r.builtin.map((x) => x.id), confirm_builtin: true });
+      n + again.deleted.length && toast(`Deleted ${plural(n + again.deleted.length, "thing", "things")}.`, { undo: true, action: { label: "Undo", run: async () => { await api("library/restore", { ids: [...r.deleted, ...again.deleted] }); toast("Brought back."); if (after) after(); } } });
+      if (after) after();
+      return;
+    }
+  }
+  if (n) toast(`${forGood ? "Deleted for good" : "Moved to Recently deleted"}: ${plural(n, "thing", "things")}.` + (notes.length ? ` ${notes.join("; ")}.` : ""),
+    forGood ? {} : { undo: true, action: { label: "Undo", run: async () => { await api("library/restore", { ids: r.deleted }); toast("Brought back."); if (after) after(); } } });
+  else toast(notes.length ? notes.join("; ") + "." : "Nothing was deleted.");
+  if (after) after();
+}
+
+async function moveDialog(ids, after) {
+  const cards = await api("projects");
+  let close;
+  const go = async (pid) => { const r = await api("library/move", { ids, project: pid }); close();
+    toast(`Moved ${plural(r.moved.length, "thing", "things")}.` + (r.shared_stayed ? ` ${plural(r.shared_stayed, "shared thing stays", "shared things stay")} in the Shared area.` : ""));
+    if (after) after(); };
+  const name = h("input", { placeholder: "Or a new project's name", "aria-label": "New project name" });
+  const box = h("div", { class: "card" }, h("h3", {}, `Move ${plural(ids.length, "thing", "things")} to…`),
+    h("div", { class: "pgrid small" }, cards.map((c) => h("button", { class: "pcard mini", onclick: () => go(c.id) }, coverPic(c), h("span", { class: "tname" }, c.name)))),
+    h("div", { class: "row" }, name, h("button", { class: "btn", onclick: async () => { if (!name.value.trim()) return name.focus();
+      const r = await api("projects", { name: name.value.trim() }); go(r.id); } }, "Make it and move")),
+    h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: () => close() }, "Cancel")));
+  close = dialog(box);
+}
+
+async function tagDialog(ids, after) {
+  let close;
+  const words = h("input", { placeholder: "Tags, comma between (for example harbour, night)", "aria-label": "Tags", class: "wide" });
+  const go = async (remove) => { const list = words.value.split(",").map((x) => x.trim()).filter(Boolean); if (!list.length) return words.focus();
+    await api("library/tag", remove ? { ids, remove: list } : { ids, add: list }); close(); toast(remove ? "Tags taken off." : "Tagged."); if (after) after(); };
+  words.addEventListener("keydown", (e) => { if (e.key === "Enter") go(false); });
+  const box = h("div", { class: "card" }, h("h3", {}, `Tag ${plural(ids.length, "thing", "things")}`), words,
+    h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => go(false) }, "Add the tags"),
+      h("button", { class: "btn ghost", onclick: () => go(true) }, "Take these tags off"), h("button", { class: "btn ghost", onclick: () => close() }, "Cancel")));
+  close = dialog(box);
+}
+
+// a project's cover picture (or its first letter; a private project shows a lock)
+function coverPic(c) {
+  if (c.private) return h("span", { class: "pcover lock", "aria-hidden": "true" }, "🔒");
+  if (c.cover) { const img = h("img", { src: `/api/library/${c.cover}/image`, alt: "", loading: "lazy" }); const s = h("span", { class: "pcover" }, img);
+    img.addEventListener("error", () => s.replaceChildren(c.name.slice(0, 1).toUpperCase())); return s; }
+  return h("span", { class: "pcover letter", "aria-hidden": "true" }, c.kind === "book" ? "❐" : c.name.slice(0, 1).toUpperCase());
+}
+
+// drop things on a project card to move them there
+function dropTarget(el, pid, after) {
+  el.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("application/x-vyru-items")) { e.preventDefault(); el.classList.add("drop"); } });
+  el.addEventListener("dragleave", () => el.classList.remove("drop"));
+  el.addEventListener("drop", async (e) => { e.preventDefault(); el.classList.remove("drop");
+    const ids = JSON.parse(e.dataTransfer.getData("application/x-vyru-items") || "[]"); if (!ids.length) return;
+    const r = await api("library/move", { ids, project: pid }); toast(`Moved ${plural(r.moved.length, "thing", "things")}.`); if (after) after(); });
+}
+
+// a picture full size (Esc or a click outside closes it)
+function viewer(src, label) {
+  let close;
+  const box = h("div", { class: "viewer", "aria-label": label },
+    h("img", { src, alt: label }),
+    h("div", { class: "row" }, h("span", { class: "muted small grow" }, label),
+      h("a", { class: "btn ghost", href: src, target: "_blank", rel: "noopener" }, "Open in a new tab"),
+      h("button", { class: "btn", onclick: () => close() }, "Close")));
+  close = dialog(box, null);
+}
+
+function watchJob(jid, done) {
+  const tick = async () => { const j = await api(`jobs/${jid}`, undefined, { quiet: true }).catch(() => null); if (!j) return;
+    if (["done", "failed", "stopped", "dismissed"].includes(j.state)) { if (j.state === "failed") toast(friendly(j.error_plain) || "It stopped.", { error: true }); done(j); return; }
+    setTimeout(tick, 1500); };
+  setTimeout(tick, 1200);
+}
+
+// ------------------------------------------------------------------ the open project (things land there, else My stuff)
+function setProject(id) {
+  state.project = id || null;
+  try { localStorage.setItem("vyru.project", state.project || ""); } catch (e) { /* private mode */ }
+  drawWhere();
+}
+function currentProject() { return state.projects.find((p) => p.id === state.project) || null; }
+function drawWhere() {
+  const p = currentProject();
+  const el = $("where"); if (!el) return;
+  el.replaceChildren(h("span", { class: "muted" }, "Saving to"), h("strong", {}, p ? p.name : "My stuff"), p ? h("button", { class: "linkbtn small", onclick: () => { setProject(null); show(state.screen, state.arg); } }, "close") : null);
+  el.title = p ? `New things land in ${p.name}` : "No project is open, so new things land in My stuff";
+}
+async function refreshProjects() { state.projects = await api("projects").catch(() => state.projects); if (state.project && !state.projects.some((p) => p.id === state.project)) setProject(null); drawWhere(); }
+
+// ------------------------------------------------------------------ screens and the rail
+const TITLES = { home: "Home", projects: "Projects", project: "Projects", books: "Books", book: "Books", videos: "Videos", design3d: "3D",
+  library: "Library", item: "Library", search: "Search", bin: "Recently deleted", jobs: "Jobs", starts: "Starting points",
+  settings: "Settings", help: "Help", review: "To look at" };
+const RAIL_OF = { project: "projects", book: "books", item: "library", search: "library", bin: "library", review: "home", starts: "home", jobs: null };
+const SCREENS = {};
+
+function show(screen, arg = null) {
+  state.screen = screen; state.arg = arg; state.select = null;
+  const railOn = RAIL_OF[screen] !== undefined ? RAIL_OF[screen] : screen;
+  document.querySelectorAll(".ri[data-screen]").forEach((b) => {
+    const on = b.dataset.screen === railOn;
+    b.classList.toggle("on", on); on ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
+  });
+  $("screen-title").textContent = TITLES[screen] || "";
+  $("announce").textContent = TITLES[screen] || "";
+  // each visit draws into its own box, so a slow screen never fills the one you moved on to
+  const c = h("div", { class: "screen" });
+  $("content").replaceChildren(c);
+  (SCREENS[screen] || SCREENS.home)(c, arg);
+  window.scrollTo(0, 0);
+}
+
+// ------------------------------------------------------------------ top bar: the jobs pill always shows
+function pauseText(st) {
+  const reasons = st.paused || [];
+  const names = (st.games || []).join(", ");
+  if (reasons.includes("game")) return names ? `Paused: ${names} is running (a game)` : "Paused while your game runs";
+  if (reasons.includes("heat")) return "Paused: your computer is hot — Vyru carries on when it cools";
+  if (reasons.includes("game_closed")) return "Your game closed — press Resume to carry on";
+  if (reasons.includes("user")) return "Paused by you";
+  return "";
+}
+function drawPause() {
+  const st = state.status || {}, pill = $("paused"), btn = $("pause-all");
+  const reasons = st.paused || [];
+  pill.replaceChildren();
+  if (reasons.length) {
+    pill.append(h("span", {}, pauseText(st)));
+    if (reasons.includes("game") && (st.games || []).length)
+      pill.append(h("button", { class: "linkbtn small", onclick: async () => { for (const n of st.games) await api("games", { name: n, counts: false });
+        toast(`Marked ${st.games.join(", ")} as not a game. Carrying on.`); refreshStatus(); } }, "This isn't a game"));
+    pill.classList.remove("hidden");
+  } else pill.classList.add("hidden");
+  const yours = reasons.includes("user") || reasons.includes("game_closed");
+  btn.textContent = yours ? "Resume" : "Pause everything"; btn.classList.toggle("primary", yours); btn.dataset.paused = yours ? "1" : "";
+}
+function drawJobsPill() {
+  const pill = $("jobs-pill"); if (!pill) return;
+  const run = state.jobs.find((j) => j.state === "running");
+  const queued = state.jobs.filter((j) => j.state === "queued").length;
+  const done = state.status ? state.status.finished_today || 0 : state.jobs.filter((j) => j.state === "done" && j.updated > Date.now() / 1000 - 86400).length;
+  const waiting = state.jobs.filter((j) => ["failed", "paused"].includes(j.state) || (j.state === "waiting" && !j.overnight)).length;
+  pill.replaceChildren(
+    h("span", { class: "led " + (run ? "warn" : waiting ? "bad" : "good") }),
+    run ? h("span", {}, shortValue(run.title, 28), " · ", h("span", { class: "live-timer clockonly", "data-started": run.started || Date.now() / 1000 }, clock(Date.now() / 1000 - (run.started || Date.now() / 1000))),
+      queued ? ` · ${queued} next` : "") : h("span", {}, "Nothing running"),
+    !run && done ? ` · ${done} finished today` : "", waiting ? h("span", { class: "warn" }, ` · ${waiting} need you`) : "");
+  pill.title = run ? `${run.title}: ${run.step_name || "working"}` : "Jobs";
+}
+async function refreshStatus() {
+  state.status = await api("status", undefined, { quiet: true });
+  document.documentElement.classList.toggle("light", state.status.theme === "light");
+  drawPause(); drawJobsPill();
+}
+async function refreshJobs() {
+  state.jobs = await api("jobs", undefined, { quiet: true }).catch(() => state.jobs);
+  drawJobsPill();
+  if (typeof onJobsChanged === "function") onJobsChanged();
+}
+let onJobsChanged = null;
+
+function listen() {
+  const es = new EventSource("/api/events");
+  let jobTimer, lost = false;
+  es.onerror = () => {
+    if (lost) return;
+    lost = true;
+    document.body.append(h("div", { id: "offline", class: "offline", role: "status" },
+      "Vyru isn't answering. It may have been closed: start it again with Vyru.bat. This page reconnects by itself."));
+  };
+  es.onopen = () => { if (!lost) return; lost = false; $("offline")?.remove(); refreshStatus().catch(() => {}); refreshJobs().catch(() => {}); toast("Vyru is back."); };
+  es.onmessage = (m) => {
+    const ev = JSON.parse(m.data);
+    if (ev.type === "gpu") { if (state.status) { const was = (state.status.paused || []).join() + (state.status.games || []).join(); state.status.paused = ev.data.paused || []; state.status.games = ev.data.games || [];
+      if (was !== state.status.paused.join() + state.status.games.join()) { drawPause(); refreshJobs(); } } }
+    else if (ev.type === "settings") refreshStatus();
+    else if (ev.type.startsWith("job:")) { clearTimeout(jobTimer); jobTimer = setTimeout(() => { refreshJobs(); refreshStatus().catch(() => {}); }, 400); }
+    else if (ev.type === "paused" || ev.type === "resumed") refreshStatus();
+  };
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+  document.querySelectorAll(".ri[data-screen]").forEach((b) => b.addEventListener("click", () => show(b.dataset.screen)));
+  $("jobs-pill").addEventListener("click", () => show("jobs"));
+  $("theme").addEventListener("click", () => api("action", { action: "set_theme", params: { value: document.documentElement.classList.contains("light") ? "dark" : "light" } }).then(refreshStatus));
+  $("pause-all").addEventListener("click", async () => {
+    if ($("pause-all").dataset.paused) { await api("resume-all", {}); await refreshStatus(); toast(state.status.paused.length ? pauseText(state.status) + "." : "Carrying on."); }
+    else { await api("pause-all", {}); refreshStatus(); toast("Everything is paused, and your computer's full power is free."); }
+  });
+  // drop files anywhere: they go into the open project
+  document.addEventListener("dragover", (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) e.preventDefault(); });
+  document.addEventListener("drop", async (e) => {
+    if (!e.dataTransfer || !e.dataTransfer.files.length || e.defaultPrevented) return;
+    e.preventDefault();
+    const got = await uploadFiles([...e.dataTransfer.files]);
+    if (got.length) { toast(`Added ${plural(got.length, "file", "files")} to ${currentProject() ? currentProject().name : "My stuff"}.`); show(state.screen, state.arg); }
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && state.select) { state.select = null; show(state.screen, state.arg); } });
+  state.templates = await api("templates").catch(() => []);
+  await Promise.all([refreshStatus().catch(() => {}), refreshJobs().catch(() => {}), refreshProjects()]);
+  show(location.hash ? location.hash.slice(1) : "home");
+  listen();
+});

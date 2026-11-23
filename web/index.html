@@ -6,47 +6,48 @@
 <title>Vyru</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/app.css">
-<script src="/app.js" defer></script>
+<link rel="stylesheet" href="/v2.css">
+<script src="/js/core.js" defer></script>
+<script src="/js/home.js" defer></script>
+<script src="/js/projects.js" defer></script>
+<script src="/js/library.js" defer></script>
+<script src="/js/item.js" defer></script>
+<script src="/js/books.js" defer></script>
+<script src="/js/videos.js" defer></script>
+<script src="/js/design.js" defer></script>
+<script src="/js/more.js" defer></script>
 </head>
 <body>
 <div class="shell">
   <nav class="rail" aria-label="Main">
     <div class="logo"><span class="dot"></span>Vyru</div>
-    <button class="ri" data-screen="home"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 5.6L20 9l-4.4 3.8L17 19l-5-3.2L7 19l1.4-6.2L4 9l5.8-.4z"/></svg><span>Make</span></button>
-    <button class="ri" data-screen="library"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg><span>Library</span></button>
-    <button class="ri" data-screen="project"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Projects</span></button>
-    <button class="ri" data-screen="timeline"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 10h16M9 5v5M15 5v5"/></svg><span>Timeline</span></button>
+    <button class="ri" data-screen="home"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Home</span></button>
+    <button class="ri" data-screen="projects"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Projects</span></button>
+    <button class="ri" data-screen="books"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 5v16M8 7h7"/></svg><span>Books</span></button>
+    <button class="ri" data-screen="videos"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h13v12H3zM16 10l5-3v10l-5-3"/></svg><span>Videos</span></button>
     <button class="ri" data-screen="design3d"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9 5v10l-9 5-9-5V7zM12 12l9-5M12 12L3 7M12 12v10"/></svg><span>3D</span></button>
-    <details class="more" id="rail-more">
-      <summary class="ri" data-more="1"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg><span>More</span></summary>
-      <div class="morebody">
-        <button class="ri" data-screen="queue"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg><span>Queue</span></button>
-        <button class="ri" data-screen="templates"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/></svg><span>Templates</span></button>
-        <button class="ri" data-screen="system"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span>System</span></button>
-        <button class="ri" data-screen="help"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01"/></svg><span>Help</span></button>
-      </div>
-    </details>
+    <button class="ri" data-screen="library"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg><span>Library</span></button>
+    <div class="railend">
+      <button class="ri" data-screen="settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Settings</span></button>
+      <button class="ri" data-screen="help"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01"/></svg><span>Help</span></button>
+    </div>
   </nav>
   <div class="main">
     <header class="top">
-      <div class="title"><h1 id="screen-title">Home</h1>
-        <label class="projpick small"><span class="muted">Project</span><select id="project-pick" aria-label="Project new jobs are saved to"></select></label></div>
+      <div class="title"><h1 id="screen-title">Home</h1><span class="where small" id="where"></span></div>
       <div class="ctl">
-        <span class="pill warn hidden" id="paused-pill" role="status"></span>
-        <details class="qpill hidden" id="queue-pill"><summary class="pill" id="queue-pill-text" title="What is running"></summary>
-          <div class="qbody card" id="queue-pill-body"></div></details>
-        <span class="gpu" id="gpu-chip" title="Who is using the graphics card and how hot it is"><span class="led" id="gpu-led"></span><span id="gpu-text">Graphics card</span></span>
-        <button class="btn" id="pause-all" title="Pause every job and free the graphics card">Pause everything</button>
-        <div class="seg" role="group" aria-label="How much to show">
-          <button id="mode-simple" aria-pressed="true" title="Only what you need">Simple</button><button id="mode-advanced" aria-pressed="false" title="Also technical details, temperatures, folders and the self-check">Advanced</button>
-        </div>
-        <button class="icon" id="theme" aria-label="Switch to the light theme"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path id="theme-icon" d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/></svg></button>
+        <span class="pill warn hidden" id="paused" role="status"></span>
+        <button class="jobspill" id="jobs-pill" aria-label="Jobs"></button>
+        <button class="btn ghost" id="pause-all" title="Pause every job and free your computer's full power">Pause everything</button>
+        <button class="icon" id="theme" aria-label="Switch between dark and light"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/></svg></button>
       </div>
     </header>
     <main class="content" id="content"></main>
+    <footer class="foot small muted">Nothing leaves your PC.</footer>
     <div class="sr" id="announce" aria-live="polite"></div>
   </div>
 </div>
+<div class="uploads" id="uploads" aria-live="polite"></div>
 <div class="toast hidden" id="toast" role="status"></div>
 </body>
 </html>

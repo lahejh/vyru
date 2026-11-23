@@ -161,6 +161,7 @@ class Runner:
         self.clock, self.poll = clock, poll
         self.watchdog = Watchdog(settings.get("stall_seconds"))
         self.pause_reasons: set[str] = set()
+        self.game_names: list[str] = []
         self._stop_requests: set[str] = set()
         self._pause_requests: set[str] = set()
         self._tonight_requests: set[str] = set()
@@ -193,6 +194,7 @@ class Runner:
             self.log.write("resumed_heat", temp=reading.temp_c)
         games = (self.gamewatch.games(self.monitor.processes(), self.monitor)
                  if self.settings.get("game_pause") != "off" else [])
+        self.game_names = sorted({g.name for g in games})   # named on the page, with "This isn't a game"
         if games and "game" not in self.pause_reasons:
             self.pause_reasons.add("game")
             self.log.write("paused_game", count=len(games))
@@ -205,7 +207,7 @@ class Runner:
             self.log.write("game_closed")
         self.events.publish("gpu", {"temp_c": reading.temp_c, "used_mb": reading.used_mb,
                                     "total_mb": reading.total_mb, "holder": self.gpu.holder,
-                                    "paused": sorted(self.pause_reasons)})
+                                    "paused": sorted(self.pause_reasons), "games": self.game_names})
 
     # ------------------------------------------------------------ controls
     def pause_all(self) -> None:
@@ -408,7 +410,10 @@ class Runner:
             self.store.set_step(jid, idx, state="running", attempts=attempts, started=time.time())
             self.watchdog.progress(ctx.key)
             try:
-                result = block.run(ctx, step["params"])
+                params = dict(step["params"] or {})
+                stack_of = params.pop("stack_of", None)
+                with self.app.library.landing(job.get("project_id"), stack_of):   # lands in the job's project
+                    result = block.run(ctx, params)
                 self.store.set_step(jid, idx, state="done", result=result, finished=time.time())
                 return
             except JobStopped:
@@ -503,8 +508,9 @@ class Runner:
                 self.store.create("Daily backup", [{"name": "backup", "block": "backup.run", "params": {}}], "light")
         except Exception as e:  # noqa: BLE001 — a backup problem never stops the queue
             self.log.write("backup_not_started", error=type(e).__name__)
-        try:   # files of things you deleted more than a week ago are freed (Undo works until then)
-            self.app.library.purge(self.app.paths.root)
+        try:   # Recently deleted keeps things 3 days; then their files are freed
+            from ..bin import purge_all
+            purge_all(self.app)
         except Exception as e:  # noqa: BLE001
             self.log.write("purge_failed", error=type(e).__name__)
         if now - getattr(self, "_comfy_at", -1e9) >= 600:   # ComfyUI updated itself? (looked at every ten minutes)

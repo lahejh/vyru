@@ -130,9 +130,20 @@ class Plan:
 
     def to_dict(self) -> dict:
         return {"id": self.id, "template": self.template.id, "template_name": self.template.name,
+                "group": self.template.group, "type": type_of(self.template.group),
                 "values": {k: v.to_dict() for k, v in self.values.items()},
                 "questions": [q.to_dict() for q in self.questions], "ready": self.ready,
-                "approved": self.approved, "weight": self.template.weight}
+                "approved": self.approved, "weight": self.template.weight,
+                "estimate_s": getattr(self, "estimate_s", None)}
+
+
+TYPES = {"Images": "Picture", "Edits": "Picture", "Export": "Picture", "Comics": "Picture", "Characters": "Character",
+         "Video": "Video", "Audio": "Sound", "3D design": "3D", "Writing": "Book"}
+
+
+def type_of(group: str) -> str:
+    """The type tag on Home's bar for a template's group."""
+    return TYPES.get(group, "Picture")
 
 
 class PlanNotReady(RuntimeError):
@@ -252,7 +263,10 @@ def build_plan(template: Template, user_text: str, proposal: dict | None, questi
             if need.default is not None:
                 plan.values[need.key] = Value(need.default, "default", True)
             continue
-        if (question_level == "fewer" and need.default is not None and not need.costly):
+        # Gemma asks only when a wrong guess is costly (3D sizes, video length, heavy jobs); otherwise the usual
+        # value is used and shown as a chip you can click to change (Home review, 23 Nov 2026)
+        costly = need.costly or (template.weight == "heavy" and need.kind in ("number", "range", "choice"))
+        if question_level != "more" and need.default is not None and not costly:
             plan.values[need.key] = Value(need.default, "default", True)
             continue
         plan.questions.append(_question_for(need, "missing", plan.suggestions.get(need.key)))
