@@ -51,6 +51,22 @@ class BuildHelperTests(unittest.TestCase):
         self.assertTrue((self.root / "inbox" / "evil.ignored").exists())
 
 
+    def test_a_real_check_waits_while_vyru_is_open(self):
+        """A real check that finds Vyru open (exit 3) stays in the inbox and is tried again later"""
+        (self.root / "inbox" / "r2.request").write_text(json.dumps({"run": "realcheck"}))
+        fake = self.root / "fake3.py"
+        fake.write_text("print('Vyru is open.'); raise SystemExit(3)")
+        import app.buildhelper as bh
+        old = dict(bh.ALLOWED)
+        bh.ALLOWED["realcheck"] = [str(fake)]
+        try:
+            serve(self.paths, once=True, python=sys.executable, say=lambda *_: None)
+        finally:
+            bh.ALLOWED.clear()
+            bh.ALLOWED.update(old)
+        self.assertTrue((self.root / "inbox" / "r2.request").exists())
+        self.assertFalse((self.root / "inbox" / "r2.done").exists())
+
     def test_old_check_runs_and_logs_are_tidied(self):
         """Each kind of check keeps only its newest run; helper logs keep five; your own files are never touched"""
         import os

@@ -69,8 +69,11 @@ def serve(paths: Paths, once: bool = False, python: str = sys.executable, say=pr
     logs.mkdir(exist_ok=True)
     say(__doc__)
     say("Waiting for requests …")
+    later: dict[str, float] = {}   # checks that wait for Vyru to be closed: when to try again
     while True:
         for req in sorted(inbox.glob("*.request")):
+            if later.get(req.stem, 0) > time.time():
+                continue
             parsed = read_request(req)
             if not parsed:
                 req.rename(req.with_suffix(".ignored"))
@@ -85,6 +88,12 @@ def serve(paths: Paths, once: bool = False, python: str = sys.executable, say=pr
             with open(log, "w", encoding="utf-8", buffering=1) as out:
                 code = subprocess.call([python, "-u", *args], cwd=paths.root, stdout=out, stderr=subprocess.STDOUT,
                                        stdin=subprocess.DEVNULL, env=env)
+            if code == 3 and name == "realcheck":   # Vyru is open: the check waits and tries again every minute
+                req.with_suffix(".running").rename(req)
+                later[rid] = time.time() + 60
+                say(time.strftime("%H:%M ") + f"{name} waits until Vyru is closed.")
+                continue
+            later.pop(rid, None)
             (inbox / f"{rid}.done").write_text(json.dumps({"run": name, "exit": code, "log": log.name}), encoding="utf-8")
             req.with_suffix(".running").unlink(missing_ok=True)
             say(time.strftime("%H:%M ") + f"{name} finished (exit {code}).")
