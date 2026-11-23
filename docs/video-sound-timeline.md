@@ -6,6 +6,9 @@ Carry on starts a new clip from the end of a video and joins the two. With peopl
 Long videos: describe the whole video and Gemma plans the shots; new shots are drawn, the rest carry on, and everything lands on a timeline.
 Smoothing adds in-between frames. It needs the frame-interpolation model (65.7 MB), which Models and updates fetches only after you approve it.
 
+## Talking clips (lip sync)
+Give a picture and a voice line: the character speaks it with the mouth in time. With LTX-2.3 the whole character moves and talks (heavy on 12 GB). The other way, best for cartoon shots, hears which of the nine classic mouth shapes each moment needs (Rhubarb Lip Sync), draws the character's mouth once in each shape (only the mouth may change) and puts the right mouth in every frame.
+
 ## Voices and sound
 Voice lines are spoken by Chatterbox, in the default voice or a voice saved from a sample. Sound effects come from Stable Audio 3 small. Subtitles from speech are written with faster-whisper. Everything runs on this PC.
 

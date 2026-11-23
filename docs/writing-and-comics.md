@@ -6,6 +6,9 @@ Every story lives in a project (Project screen). Pick one or make one; the writi
 ## The story
 Write the premise (what the story is about), your writing rules (point of view, tense, tone, anything to avoid) and the language. Before the first chapter Gemma writes a story guide from the premise: the world, how power or conflict works, the tone, and hard rules the story must never break.
 
+## Searching the book
+The search box above the chapters looks through the whole book, however long (a novel of hundreds of chapters takes a moment the first time). Put "exact words" in quotes. When Gemma writes a chapter late in a long novel, it also gets a few exact passages from long-past chapters about the people and things in that chapter, so old details stay right.
+
 ## Lengths
 Words per chapter and panels per chapter are ranges: pick Short, Normal or Long, type your own (for example 3000-4000), or tell Gemma in a request ("write 2 chapters of 3000 to 4000 words"). A length stays until you change it.
 
