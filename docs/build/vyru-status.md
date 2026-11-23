@@ -33,8 +33,8 @@ Checks without fixed lists (repeats, busy places, counting any kind of thing, st
 
 ## Known limits
 - The face measure is weak when the face looks down (0.25 for a clearly matching face).
-- 3D: round parts always stand upright (a round wall plate becomes square); a cup body can come out oval.
-- LTX-2.3 lip sync ~7 min for a 5 s clip on 12 GB; a clip whose mouth stays shut is redone with mouth shapes.
+- 3D: Gemma's designs vary run to run (last run: mug right; vase lip a wide flat disc; towel ring's plate at the bottom). Round parts always stand upright.
+- LTX-2.3 lip sync 5–7 min for a 5 s clip on 12 GB; a clip whose mouth stays shut is redone with mouth shapes.
 - Nova (Danbooru-trained) needs the safe rating and unsafe negatives in every prompt; food/fluid colour words (cream) are said another way.
 - Repeat check: a lamp right beside its copy can still pass when its colours differ a little; a second, different window far across a room passes on purpose.
 - Grounding DINO is run one phrase at a time (the saved model scores later phrases too low), about 1–2 s a phrase on PC one's processor.

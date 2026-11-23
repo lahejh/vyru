@@ -13,7 +13,7 @@ change (388 on Windows, all passing, run 109). Real checks on PC one's card, mad
 - Repeat check calibration (run 104): 12 of 12 agree with the eye; repeats measured 0.82–0.89, mark 0.86.
 - Lip sync: the first LTX-2.3 clip (764 s for 4.7 s) moved the head but kept the mouth shut. Rebuilt as ComfyUI's
   own image + audio template (ancestral sampler, picture strength 0.7, a prompt about the speaking mouth with the
-  line): 421 s for 4.7 s and the mouth opens and closes with the words. Mouth shapes (Rhubarb + MOSS): 215–228 s,
+  line): 278–421 s for 4.7 s and the mouth opens and closes with the words (run 112: mouth 22.5 vs head 2.9). Mouth shapes (Rhubarb + MOSS): 215–228 s,
   eight shapes. A new mouth check measures it (talking LTX 26.8 vs head 6.2; frozen 0.5 vs 2.6; mouth shapes 28–31
   vs 0); in Auto a clip whose mouth stays shut is made again with mouth shapes.
 - Z-Image Turbo and FLUX.2 klein 4B quick tests pass (21 s, 18 s); the realistic look test drew six scenes twice
@@ -39,7 +39,9 @@ change (388 on Windows, all passing, run 109). Real checks on PC one's card, mad
 ### Known limits
 
 - The face measure is weak when the face looks down (0.25 for a clearly matching face).
-- 3D: round parts always stand upright, so a round wall plate becomes a square one; a cup body can come out oval.
+- 3D: Gemma's designs vary from run to run. Last run (112): the mug is right (rounded cup, handle on its side); the
+  vase has its neck and a lip, but the lip is a wide flat disc and the belly is straight; the towel ring's wall plate
+  sat at the bottom inside the ring. Round parts always stand upright, so a round plate on a wall can't face forward.
 - LTX-2.3 lip sync is heavy on 12 GB (about 7 minutes for a 5-second clip).
 - Still to be tried by you: a real game during a job, SketchUp add-on 1.2 (press Update in System), training in HBL.
 
