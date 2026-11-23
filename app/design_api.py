@@ -338,8 +338,9 @@ def _mpfb_install(ctx, params):
 
 PERSON_SYSTEM = ("Turn a description of a person into body settings for a 3D human maker and a pose. Values 0..1: "
                  "gender (0 woman, 1 man), age (0.5 = 25 years, 1 = 90 years; 0.1875 = 11 years), muscle, weight, height, "
-                 "proportions (1 = long-legged idealised, as in manhwa). Pose: degrees for these bones only, [x, y, z]: "
-                 "upperarm_l, upperarm_r, lowerarm_l, lowerarm_r, thigh_l, thigh_r, shin_l, shin_r, spine, neck, head. "
+                 "proportions (1 = long-legged idealised, as in manhwa). Pose: degrees for these bones only, [x, y, z], each "
+                 "turned from the starting pose (standing, arms angled down and out to the sides, about 45 degrees): upperarm_l, upperarm_r, lowerarm_l, "
+                 "lowerarm_r, thigh_l, thigh_r, shin_l, shin_r, spine, neck, head. "
                  'Answer in JSON only: {"name": "...", "gender": n, "age": n, "muscle": n, "weight": n, "height": n, '
                  '"proportions": n, "pose": {"bone": [x, y, z]}}')
 

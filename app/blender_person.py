@@ -10,20 +10,14 @@ import bpy
 
 
 def human(macros):
-    from bl_ext.blender_org.mpfb.services.humanservice import HumanService   # MPFB's own entry point
-    basemesh = HumanService.create_human()
+    """MPFB's own entry point, with the body settings as its macro dictionary (checked on PC one, MPFB 2.0.16)."""
+    from bl_ext.blender_org.mpfb.services.humanservice import HumanService
+    from bl_ext.blender_org.mpfb.services.targetservice import TargetService
+    details = TargetService.get_default_macro_info_dict()
     for key, value in macros.items():
-        try:
-            from bl_ext.blender_org.mpfb.services.targetservice import TargetService
-            TargetService.set_macro_value(basemesh, key, float(value))
-        except Exception:  # noqa: BLE001 — an unknown setting is skipped
-            pass
-    try:
-        from bl_ext.blender_org.mpfb.services.targetservice import TargetService
-        TargetService.reapply_macro_details(basemesh)
-    except Exception:  # noqa: BLE001
-        pass
-    return basemesh
+        if key in details and not isinstance(details[key], dict):
+            details[key] = float(value)
+    return HumanService.create_human(macro_detail_dict=details)
 
 
 def rig(basemesh):
@@ -32,11 +26,16 @@ def rig(basemesh):
     return next(o for o in bpy.data.objects if o.type == "ARMATURE")
 
 
+BONES = {"upperarm_l": "upperarm01.L", "upperarm_r": "upperarm01.R", "lowerarm_l": "lowerarm01.L", "lowerarm_r": "lowerarm01.R",
+         "thigh_l": "upperleg01.L", "thigh_r": "upperleg01.R", "shin_l": "lowerleg01.L", "shin_r": "lowerleg01.R",
+         "spine": "spine03", "neck": "neck01", "head": "head"}   # MPFB's default rig (PC one, 23 Nov 2026)
+
+
 def pose(armature, angles):
     bpy.context.view_layer.objects.active = armature
     bpy.ops.object.mode_set(mode="POSE")
     for name, rot in (angles or {}).items():
-        bone = armature.pose.bones.get(name) or armature.pose.bones.get(name.replace("_l", ".L").replace("_r", ".R"))
+        bone = armature.pose.bones.get(BONES.get(name, name))
         if bone is None or not isinstance(rot, (list, tuple)) or len(rot) != 3:
             continue
         bone.rotation_mode = "XYZ"
@@ -44,13 +43,26 @@ def pose(armature, angles):
     bpy.ops.object.mode_set(mode="OBJECT")
 
 
-def cartoon(scene):
-    scene.render.engine = "BLENDER_WORKBENCH"
-    scene.display.shading.light = "FLAT"
-    scene.display.shading.color_type = "SINGLE"
-    scene.display.shading.single_color = (0.92, 0.88, 0.84)
+def cartoon(scene, objs):
+    """Flat colour with clean outlines (Freestyle works with EEVEE, not Workbench: a real check drew no lines)."""
+    scene.render.engine = "BLENDER_EEVEE"
+    mat = bpy.data.materials.new("Vyru flat")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    emit = nt.nodes.new("ShaderNodeEmission")
+    emit.inputs["Color"].default_value = (0.92, 0.86, 0.80, 1.0)
+    emit.inputs["Strength"].default_value = 1.0
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    nt.links.new(emit.outputs[0], out.inputs[0])
+    for o in objs:
+        if o.type == "MESH":
+            o.data.materials.clear()
+            o.data.materials.append(mat)
+    scene.view_settings.view_transform = "Standard"
     scene.render.use_freestyle = True
-    scene.render.line_thickness = 1.4
+    scene.render.line_thickness_mode = "ABSOLUTE"
+    scene.render.line_thickness = 2.0
     scene.render.film_transparent = True
 
 
@@ -63,7 +75,7 @@ def main(job_file):
         body = human(job["macros"])
         arm = rig(body)
         pose(arm, job.get("pose"))
-        cartoon(scene)
+        cartoon(scene, [body] + [o for o in bpy.data.objects if o.parent is body])
         cam_data = bpy.data.cameras.new("cam")
         cam = bpy.data.objects.new("cam", cam_data)
         scene.collection.objects.link(cam)
