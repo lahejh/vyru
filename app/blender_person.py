@@ -72,6 +72,8 @@ def cartoon(scene, objs):
         ls.select_by_visibility = True
         ls.select_by_edge_types = True
         ls.select_silhouette = ls.select_border = ls.select_crease = True
+        if ls.linestyle is None:
+            ls.linestyle = bpy.data.linestyles.new("Vyru outline")
         ls.linestyle.color = (0.12, 0.1, 0.1)
         ls.linestyle.thickness = 2.0
 
