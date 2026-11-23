@@ -947,8 +947,11 @@ if __name__ == "__main__":
     except ValueError:
         _peek = {}
     if isinstance(_peek, dict) and _peek.get("mode") in ("games", "comfy-templates", "sketchup", "marks", "node-install",
-                                                        "node-install-direct", "node-details", "aitoolkit"):  # fine while Vyru is open
+                                                        "node-install-direct", "node-details", "aitoolkit", "small-tests"):  # fine while Vyru is open
         _note.unlink()
+        if _peek["mode"] == "small-tests":   # asked for while Vyru was open (23 Nov 2026); runs in a test copy
+            from .realcheck3 import small_tests
+            raise SystemExit(small_tests())
         if _peek["mode"] == "aitoolkit":   # read-only: where AI Toolkit is on this PC
             from .aitoolkit_find import main as find_aitoolkit
             raise SystemExit(find_aitoolkit())

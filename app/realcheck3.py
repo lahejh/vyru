@@ -559,3 +559,134 @@ def design_look(say=print) -> int:
         bad += bool(chk.get("left"))
     say(f"Pictures: {out}")
     return 1 if bad else 0
+
+
+def small_tests(say=print) -> int:
+    """A small real test of what only ran with stand-ins (asked for 23 Nov 2026): Home from a typed request, a short
+    Book (plan + one chapter + Word/PDF), Videos (Gemma edits, Save for phone), the microphone (a spoken made-up line
+    heard back), and a person in 3D (MPFB). Made-up material only, in a test copy of Vyru wiped afterwards; the pictures
+    are copied to logs\\small-tests-<time> to look at."""
+    import shutil
+    from pathlib import Path as _P
+    from .realcheck import sandbox_app
+    from .server import route
+    app = sandbox_app("smalltests")
+    out = app.paths.root / "logs" / f"small-tests-{time.strftime('%Y%m%d-%H%M')}"
+    out.mkdir(parents=True, exist_ok=True)
+    bad = 0
+
+    def api(method, path, body=None):
+        return route(app, method, "/api/" + path, {}, body or {})
+
+    def run(jid, limit=3600):
+        t0 = time.time()
+        while time.time() - t0 < limit:
+            job = app.jobs.get(jid)
+            if job["state"] in ("done", "failed", "stopped"):
+                return job, time.time() - t0
+            if not app.runner.run_next():
+                time.sleep(1)
+        return app.jobs.get(jid), time.time() - t0
+
+    def files_of(job):
+        return [f for s in job["steps"] for f in ((s.get("result") or {}).get("files") or [])]
+
+    def items_of(job):
+        return [i for s in job["steps"] for i in ((s.get("result") or {}).get("items") or [])]
+
+    def report(ok, text):
+        nonlocal bad
+        bad += 0 if ok else 1
+        say(f"{'PASS' if ok else 'FAIL'}  {text}")
+
+    pid = api("POST", "projects", {"name": "Made-up small test"})["id"]
+    picture = None
+    # 1. Home: a typed request, the plan Gemma makes, Start, the picture
+    try:
+        t0 = time.time()
+        plan = api("POST", "guide/plan", {"text": "a made-up red lighthouse on a rocky island at sunset", "type": "Picture"})
+        asked = [q["text"] for q in plan.get("questions") or []]
+        for q in plan.get("questions") or []:
+            plan = api("POST", "guide/answer", {"plan": plan["id"], "key": q["key"], "you_choose": True})
+        say(f"INFO  Home plan in {time.time() - t0:.0f} s: {plan.get('title') or plan.get('template')}; asked {asked or 'nothing'}; "
+            f"time shown {plan.get('estimate_s')} s")
+        jid = api("POST", "guide/approve", {"plan": plan["id"], "project": pid, "start_now": True})["job"]
+        job, secs = run(jid)
+        picture = (items_of(job) or [None])[0]
+        pics = [f for f in files_of(job) if f.lower().endswith((".png", ".jpg", ".webp"))]
+        if pics:
+            shutil.copyfile(pics[0], out / "home_picture.png")
+        report(job["state"] == "done" and bool(pics), f"Home: picture made in {secs:.0f} s ({job['state']}{': ' + str(job.get('error_plain')) if job['state'] != 'done' else ''})")
+    except Exception as e:  # noqa: BLE001
+        report(False, f"Home: {type(e).__name__}: {str(e)[:200]}")
+    # 2. Books: a made-up book, Gemma's plan and three questions, one chapter, Word and PDF
+    try:
+        bid = api("POST", "books", {"title": "Made-up Lantern Keeper", "about": "A made-up lantern keeper in a small harbour town "
+                                    "finds a lamp that shows ships that sank years ago."})["id"]
+        job, secs = run(api("POST", f"books/{bid}/plan")["job"])
+        story = app.story(bid).story()
+        report(job["state"] == "done" and bool(story.get("guide")), f"Books: Gemma's plan in {secs:.0f} s; world: {str((story.get('guide') or {}).get('world'))[:120]}")
+        api("POST", f"books/{bid}/answers", {"ending": "She lets the lamp go out", "change": "not sure yet", "turn": "The lamp shows her own boat"})
+        job, secs = run(api("POST", f"books/{bid}/write", {"count": 1})["job"])
+        store = app.story(bid)
+        text = store.chapter_text(1) if 1 in store.chapter_numbers() else ""
+        words = len(text.split())
+        (out / "book_chapter1.txt").write_text(text, encoding="utf-8")
+        report(job["state"] == "done" and words > 600, f"Books: chapter 1 written in {secs:.0f} s, {words} words")
+        for fmt in ("word", "pdf"):
+            p = _P(api("POST", f"books/{bid}/export", {"format": fmt})["path"])
+            report(p.is_file() and p.stat().st_size > 2000, f"Books: {fmt} export {p.name}, {p.stat().st_size / 1024:.0f} KB")
+    except Exception as e:  # noqa: BLE001
+        report(False, f"Books: {type(e).__name__}: {str(e)[:200]}")
+    # 3. Videos: a video from the picture, Gemma edits it from words, Save for phone
+    try:
+        if not picture:
+            raise RuntimeError("no picture from the Home test")
+        v = api("POST", "videos", {"name": "Made-up lighthouse", "project": pid, "add": [picture, picture]})
+        t0 = time.time()
+        r = api("POST", f"videos/{v['id']}/ask", {"text": "fade everything in slowly and add the title 'The Made-up Light' at the start"})
+        clips = r.get("tracks", [{}])[0].get("clips", []) if "tracks" in r else []
+        titles = [c for tr in r.get("tracks") or [] if tr["kind"] == "titles" for c in tr["clips"]]
+        say(f"INFO  Videos ask in {time.time() - t0:.0f} s: reply {r.get('reply')!r}; question {r.get('question')}; notes {r.get('notes')}")
+        report(bool(titles) and all(c.get("fade_in", 0) > 0 for c in clips), f"Videos: Gemma's edit — {len(titles)} title(s), fades {[c.get('fade_in') for c in clips]}")
+        u = api("POST", f"videos/{v['id']}/undo")
+        report(not [c for tr in u["tracks"] if tr["kind"] == "titles" for c in tr["clips"]], "Videos: one Undo takes the whole request back")
+        api("POST", f"videos/{v['id']}/redo")
+        job, secs = run(api("POST", f"videos/{v['id']}/save", {"shape": "vertical"})["job"])
+        mp4 = [f for f in files_of(job) if f.endswith(".mp4")]
+        report(job["state"] == "done" and bool(mp4), f"Videos: saved for phone in {secs:.0f} s: {_P(mp4[0]).name if mp4 else job.get('error_plain')}")
+        if mp4:
+            shutil.copyfile(mp4[0], out / "video_phone.mp4")
+    except Exception as e:  # noqa: BLE001
+        report(False, f"Videos: {type(e).__name__}: {str(e)[:200]}")
+    # 4. Microphone: a made-up line spoken by Vyru's voice, then heard by the speech model
+    try:
+        line = "Draw a made-up red lighthouse on a rocky island at sunset."
+        job, secs = run(app.jobs.create("speak", [{"name": "Speak", "block": "audio.voice", "params": {"text": line}}], "standard", start_now=True))
+        wav = [f for f in files_of(job) if f.lower().endswith((".wav", ".mp3", ".flac"))]
+        if not wav:
+            raise RuntimeError(f"no voice line ({job['state']}: {job.get('error_plain')})")
+        from . import speech
+        t0 = time.time()
+        heard = speech.hear(app, _P(wav[0]).read_bytes())
+        got = str(heard.get("text") or "")
+        want = set(w.strip(".,").lower() for w in line.split())
+        hit = len(want & set(w.strip(".,").lower() for w in got.split())) / len(want)
+        report(hit >= 0.8, f"Microphone: heard {got!r} in {time.time() - t0:.0f} s ({hit:.0%} of the words)")
+    except Exception as e:  # noqa: BLE001
+        report(False, f"Microphone: {type(e).__name__}: {str(e)[:200]}")
+    # 5. People in 3D: an MPFB body from words, for panels
+    try:
+        from .design_api import mpfb_status
+        if not mpfb_status(app)["installed"]:
+            raise RuntimeError("MPFB isn't set up yet")
+        r = api("POST", "designs/person", {"what": "a made-up tall woman in her thirties with her arms crossed", "use": "panels", "project": pid})
+        job, secs = run(r["job"])
+        stills = [f for f in files_of(job) if f.endswith(".png")]
+        for k, f in enumerate(stills[:4]):
+            shutil.copyfile(f, out / f"person_{k + 1}.png")
+        report(job["state"] == "done" and len(stills) >= 4, f"People in 3D: {len(stills)} pictures in {secs:.0f} s ({job['state']}{': ' + str(job.get('error_plain')) if job['state'] != 'done' else ''})")
+    except Exception as e:  # noqa: BLE001
+        report(False, f"People in 3D: {type(e).__name__}: {str(e)[:200]}")
+    say(f"Files: {out}")
+    return 1 if bad else 0
