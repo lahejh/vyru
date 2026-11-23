@@ -425,8 +425,24 @@ def _floating(parts: list[dict], tol: float) -> list[dict]:
     return [p for p in parts if p not in held]
 
 
+# words for an outline that isn't straight (not "curved" or "round": a real check asked for "a round cup with a curved
+# C-shaped handle", the cup body was sent back for being straight and Gemma made it a plain cylinder)
 CURVE_WORDS = re.compile(r"\b(belly|bellied|neck|flare[ds]?|flaring|taper(s|ed|ing)?|bulb(ous)?|bulg\w*|waist(ed)?|"
-                         r"hourglass|curv\w*|rounded|swell\w*|lip|dome[ds]?|egg|gourd|pear)\b", re.I)
+                         r"hourglass|swell\w*|dome[ds]?|egg-shaped|gourd|pear-shaped|tulip|urn|amphora)\b", re.I)
+ROUND = ("cylinder", "turned", "sphere", "cone")
+
+
+def _handle_host(p: dict, parts: list[dict], tol: float):
+    """The round part a C handle is fixed to (a mug's cup), if any."""
+    if p["shape"] != "handle":
+        return None
+    hosts = [q for q in parts if q is not p and q["shape"] in ROUND and _gap(q, p) <= tol]
+    return max(hosts, key=_volume) if hosts else None
+
+
+def _off_centre(p: dict, host: dict) -> float:
+    """How far a handle sits from the middle of its round part, front to back (mm)."""
+    return (p["position_mm"][1] + p["size_mm"][1] / 2) - (host["position_mm"][1] + host["size_mm"][1] / 2)
 
 
 def problems(spec: dict, tol: float = 2.0, what: str = "") -> list[str]:
@@ -434,6 +450,12 @@ def problems(spec: dict, tol: float = 2.0, what: str = "") -> list[str]:
     two parts filling the same space, a turned part left straight when the words ask for a curved outline.
     Rotated parts are judged by their unrotated box."""
     parts, out, hidden = spec["parts"], [], set()
+    for p in parts:   # a handle stuck on the front of a mug, not its side (a real check)
+        host = _handle_host(p, parts, tol)
+        if host and abs(_off_centre(p, host)) > 0.15 * host["size_mm"][1]:
+            out.append(f"'{p['name']}' sits {'in front of' if _off_centre(p, host) < 0 else 'behind'} the middle of "
+                       f"'{host['name']}'; centre it front to back (y = "
+                       f"{host['position_mm'][1] + host['size_mm'][1] / 2 - p['size_mm'][1] / 2:g})")
     if CURVE_WORDS.search(what or ""):
         for p in parts:
             prof = p.get("profile") or []
@@ -558,6 +580,11 @@ def settle(spec: dict, tol: float = 2.0) -> tuple[dict, list[str]]:
     for p in _backs_at_front(parts):
         p["position_mm"][1] = round(max(q["position_mm"][1] + q["size_mm"][1] for q in parts) - p["size_mm"][1], 2)
         done.append(f"moved '{p['name']}' to the back")
+    for p in parts:
+        host = _handle_host(p, parts, tol)
+        if host and abs(_off_centre(p, host)) > 0.15 * host["size_mm"][1]:
+            p["position_mm"][1] = round(p["position_mm"][1] - _off_centre(p, host), 2)
+            done.append(f"centred '{p['name']}' on '{host['name']}'")
     for p in _floating(parts, tol):
         beside = [q for q in parts if q is not p and q not in _floating(parts, tol) and _gap(q, p) <= tol]
         if not beside:

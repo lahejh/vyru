@@ -478,6 +478,16 @@ class CurvedShapeTests(unittest.TestCase):
         found = d3.problems(spec, what="a made-up tall clay vase with a round belly, a narrow neck and a flared lip")
         self.assertTrue(any("straight all the way up" in f and "belly" in f for f in found), found)
         self.assertEqual(d3.problems(spec, what="a made-up straight tea cup"), [])     # straight is right here
+        self.assertEqual(d3.problems(spec, what="a made-up round cup with a curved C-shaped handle"), [])   # the handle is curved
+        # the second run: Gemma's handle stuck on the front of the cup, not its side; found, and settled to the middle
+        front = {"parts": [{"name": "mug body", "shape": "cylinder", "size_mm": [80.9, 80.9, 100], "position_mm": [0, 4.08, 0]},
+                           {"name": "handle", "shape": "handle", "size_mm": [42.67, 12.94, 66.67], "position_mm": [77.33, 0, 22.22],
+                            "bar_mm": 12}]}
+        spec = d3.clean_spec(front, None)
+        self.assertTrue(any("in front of the middle" in f for f in d3.problems(spec)), d3.problems(spec))
+        settled, done = d3.settle(spec)
+        self.assertIn("centred 'handle' on 'mug body'", done)
+        self.assertEqual(d3.problems(d3.clean_spec(settled, None)), [])
         ring = d3.clean_spec({"parts": [{"name": "towel ring", "shape": "ring", "size_mm": [180, 43.33, 188.57],
                                          "position_mm": [0, 0, 0], "bar_mm": 65}]}, None)
         self.assertEqual(ring["parts"][0]["bar_mm"], 30.0)
