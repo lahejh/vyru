@@ -2,6 +2,27 @@
 
 Every full and wider test of Vyru, newest first, in one file (folded together on 23 Nov 2026). Made-up material only.
 
+## Next build — 23 Nov 2026
+
+The whole "Next build" list in one build (projects as folders, Home, Library, Books, Videos, 3D, content rules,
+words read by Gemma instead of word lists, real checks in a test copy). Automatic tests after every change: 435 on
+Windows, all passing (run 116). Real checks on PC one, made-up material only, each in a test copy of Vyru wiped
+afterwards (runs 117–122).
+
+### Results
+- 3D exports (run 117, no graphics card): Blender file 114 KB in 2 s; STL with every part joined into one solid
+  (boolean union in Blender 5.3) 105 KB, 2,150 triangles, in 2 s.
+- 3D built the new way (runs 119, 120, 122): vase, towel ring, mug, nightstand. First run: the vase's lip was a wide
+  flat disc, the nightstand's legs stood in a row, its knob was hidden in the top, the towel ring's round wall plate
+  stood up like a cup. Fixed by measuring the parts (a thin round part on a turned part joins its outline; parts
+  alike standing on the floor go under what sits on one of them, spread to its corners; a hidden part goes onto the
+  front of what it's fixed to; a round part's axis comes from its two equal sides). Second run: all four right by
+  eye, nothing left over, Gemma's look all yes except "fixed to the wall?" (no wall is drawn) and "is the handle
+  small?". Builds 40–85 s each.
+- AI Toolkit on 12 GB (run 121): 30 training steps on made-up faces at 768 px in 143 s with loading, 2.86 s a step,
+  card memory peak 10.9 GB of 12; a LoRA file was made. Training on PC one works.
+- Earlier the same day (run 118, before the 3D fixes): one part changed, drawn in a style, turntable (217 s for 3 s).
+
 ## 30-item build — 22–23 Nov 2026
 
 All 30 items in one build, plus delete/edit for results and the simpler screens. Automatic tests after every
