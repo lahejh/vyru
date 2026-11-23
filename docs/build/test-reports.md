@@ -2,6 +2,47 @@
 
 Every full and wider test of Vyru, newest first, in one file (folded together on 23 Nov 2026). Made-up material only.
 
+## 30-item build — 22–23 Nov 2026
+
+All 30 items in one build, plus delete/edit for results and the simpler screens. Automatic tests after every
+change (388 on Windows, all passing, run 109). Real checks on PC one's card, made-up material only, runs 104–112
+(`logs\partscheck-20261123-0653`, `-0831` and the last run). Every picture, clip and design was looked at.
+
+### Results
+
+- Repeat check calibration (run 104): 12 of 12 agree with the eye; repeats measured 0.82–0.89, mark 0.86.
+- Lip sync: the first LTX-2.3 clip (764 s for 4.7 s) moved the head but kept the mouth shut. Rebuilt as ComfyUI's
+  own image + audio template (ancestral sampler, picture strength 0.7, a prompt about the speaking mouth with the
+  line): 421 s for 4.7 s and the mouth opens and closes with the words. Mouth shapes (Rhubarb + MOSS): 215–228 s,
+  eight shapes. A new mouth check measures it (talking LTX 26.8 vs head 6.2; frozen 0.5 vs 2.6; mouth shapes 28–31
+  vs 0); in Auto a clip whose mouth stays shut is made again with mouth shapes.
+- Z-Image Turbo and FLUX.2 klein 4B quick tests pass (21 s, 18 s); the realistic look test drew six scenes twice
+  with MOSS, Z-Image and klein (351 s).
+- Older face (Odile, seventies, glasses): likeness up from 0.37–0.40 to 0.41–0.46 in close and medium shots; a wide
+  cliff-path shot has a face too small to measure. One scene of her looking down at a letter measured 0.25 though
+  it is clearly her: the face measure is weak for faces turned down.
+- Curved 3D parts: a mug with a C handle, a vase with a belly and neck, a towel ring. Found by looking: a mug handle
+  set into the cup was called "the same space" (now judged by the real shapes), Gemma's vase came out straight
+  (now sent back when the words ask for a belly, neck, flare or taper), a 65 mm bar on an 18 cm towel ring (bars
+  are kept thin), a handle stuck on the front of the cup (now centred on its side).
+- Webtoon chain (Anima layout → Nova repaint): seven panels, two versions each, special panels (fight, monster),
+  lettering, reader page, series look test. Found by looking: in a plain close-up Nova put white drops on the
+  woman's face. The layout was clean; it came from "(cream shirt:1.3)". Fixed with Danbooru's safe rating and
+  unsafe negatives in every Anima and Nova prompt, cream said as beige, and clothes without extra weight in
+  close-ups.
+- Template example pictures: 46 of 46 drawn (627 s); one (a teal-haired girl) looked like a known character and was
+  redrawn with a different made-up woman.
+- Self-check on Windows found what the cloud tests couldn't: the Rhubarb stand-in, a test that opened a made-up page
+  on the desktop (opening files is now replaced in tests), a drive path with backslashes, and test copies picking up
+  this PC's example pictures.
+
+### Known limits
+
+- The face measure is weak when the face looks down (0.25 for a clearly matching face).
+- 3D: round parts always stand upright, so a round wall plate becomes a square one; a cup body can come out oval.
+- LTX-2.3 lip sync is heavy on 12 GB (about 7 minutes for a 5-second clip).
+- Still to be tried by you: a real game during a job, SketchUp add-on 1.2 (press Update in System), training in HBL.
+
 ## Wider real test — 22 Nov 2026
 
 Several examples of each part instead of one, on PC one's graphics card, with made-up characters, places,
