@@ -927,14 +927,16 @@ if __name__ == "__main__":
     except ValueError:
         _peek = {}
     if isinstance(_peek, dict) and _peek.get("mode") in ("games", "comfy-templates", "sketchup", "marks", "node-install",
-                                                        "node-details"):  # fine while Vyru is open
+                                                        "node-install-direct", "node-details"):  # fine while Vyru is open
         _note.unlink()
-        if _peek["mode"] in ("node-install", "node-details"):
+        if _peek["mode"] in ("node-install", "node-install-direct", "node-details"):
             from .clients.comfy import ComfyClient
             from .config import Settings
-            from .nodeinstall import install as install_node, node_details
+            from .nodeinstall import install as install_node, install_direct, node_details
             _paths = Paths().ensure()
             _comfy = ComfyClient(Settings(_paths.settings_file).get("comfy_url"))
+            if _peek["mode"] == "node-install-direct":   # approved 23 Nov 2026 when Manager couldn't fetch it
+                raise SystemExit(install_direct(_comfy, str(_peek.get("id") or "comfyui-gguf")))
             if _peek["mode"] == "node-install":   # only a node you approved (app/nodeinstall.py APPROVED)
                 raise SystemExit(install_node(_comfy, str(_peek.get("id") or "comfyui-gguf"),
                                               reboot=_peek.get("reboot", True) is not False))

@@ -140,3 +140,108 @@ def node_details(comfy, names: list[str]) -> dict:
     """ComfyUI's description of a few nodes (inputs, choices of files), for Claude to read."""
     info = comfy.get("/object_info", timeout=300) or {}
     return {k: v for k, v in info.items() if any(n.lower() in k.lower() for n in names)}
+
+
+ZIPS = {"comfyui-gguf": ("https://github.com/city96/ComfyUI-GGUF/archive/refs/heads/main.zip", "ComfyUI-GGUF")}
+
+
+def comfy_places(comfy) -> dict:
+    """ComfyUI's own folder, its custom_nodes folder and its Python, read from what ComfyUI says about itself."""
+    from pathlib import Path
+    stats = comfy.get("/system_stats", timeout=30) or {}
+    argv = [str(a) for a in ((stats.get("system") or {}).get("argv") or [])]
+    base = None
+    if "--base-directory" in argv and argv.index("--base-directory") + 1 < len(argv):
+        base = Path(argv[argv.index("--base-directory") + 1])
+    main = Path(argv[0]) if argv else None
+    code = main.parent if main and main.name == "main.py" else None
+    nodes = next((p for p in ([base / "custom_nodes"] if base else []) + ([code / "custom_nodes"] if code else [])
+                  if p.is_dir()), None)
+    pythons = []
+    for root in [b for b in (base, code, code.parent if code else None) if b]:
+        pythons += [root / ".venv" / "Scripts" / "python.exe", root / "python_embeded" / "python.exe",
+                    root / "venv" / "Scripts" / "python.exe"]
+    python = next((p for p in pythons if p.is_file()), None)
+    return {"argv": argv[:12], "base": str(base) if base else None, "code": str(code) if code else None,
+            "custom_nodes": str(nodes) if nodes else None, "python": str(python) if python else None}
+
+
+def _uv_exe() -> str | None:
+    """Comfy Desktop's own uv (its venv may have no pip)."""
+    import os
+    from pathlib import Path
+    local = Path(os.environ.get("LOCALAPPDATA", ""))
+    for p in (local / "Programs" / "@comfyorgcomfyui-electron" / "resources" / "uv" / "win" / "uv.exe",
+              local / "Programs" / "ComfyUI" / "resources" / "uv" / "win" / "uv.exe"):
+        if p.is_file():
+            return str(p)
+    import shutil
+    return shutil.which("uv")
+
+
+def install_direct(comfy, node_id: str = "comfyui-gguf", say=print, opener=None, run=None) -> int:
+    """The approved node put in place by Vyru itself (approved by you on 23 Nov 2026 after Manager couldn't fetch
+    it): its code from the maker's GitHub into custom_nodes, its Python packages into ComfyUI's Python, then one
+    restart of ComfyUI."""
+    import io
+    import shutil
+    import subprocess
+    import zipfile
+    from pathlib import Path
+    if node_id not in APPROVED or node_id not in ZIPS:
+        say(f"{node_id} isn't on the approved list; nothing installed.")
+        return 2
+    spec = APPROVED[node_id]
+    if all(n in comfy.node_types() for n in spec["nodes"]):
+        say(f"{node_id} is already installed (its nodes answer).")
+        return 0
+    places = comfy_places(comfy)
+    say(f"ComfyUI says: {json.dumps(places)[:600]}")
+    if not places["custom_nodes"] or not places["python"]:
+        say("Couldn't find ComfyUI's custom_nodes folder or its Python; nothing installed.")
+        return 1
+    url, folder = ZIPS[node_id]
+    target = Path(places["custom_nodes"]) / folder
+    if not target.exists():
+        from .downloads import _open
+        say(f"Downloading {url} …")
+        with (opener or _open)(url, timeout=120) as r:
+            data = r.read()
+        say(f"  {len(data)} bytes")
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            top = z.namelist()[0].split("/")[0]
+            tmp = Path(places["custom_nodes"]) / f".vyru-{folder}"
+            shutil.rmtree(tmp, ignore_errors=True)
+            z.extractall(tmp)
+            (tmp / top).rename(target)
+            shutil.rmtree(tmp, ignore_errors=True)
+        say(f"  put in {target}")
+    else:
+        say(f"{target} is already there.")
+    req = target / "requirements.txt"
+    packages = [ln.strip() for ln in req.read_text(encoding="utf-8").splitlines()
+                if ln.strip() and not ln.startswith("#")] if req.is_file() else []
+    run = run or (lambda cmd: subprocess.run(cmd, capture_output=True, text=True, timeout=900,
+                                             creationflags=0x08000000 if hasattr(subprocess, "CREATE_NO_WINDOW") else 0))
+    if packages:
+        say(f"Python packages: {packages}")
+        res = run([places["python"], "-m", "pip", "install", *packages])
+        say(f"  pip: exit {res.returncode} {(res.stdout or '')[-300:]} {(res.stderr or '')[-300:]}")
+        if res.returncode != 0:
+            uv = _uv_exe()
+            if uv:
+                res = run([uv, "pip", "install", "--python", places["python"], *packages])
+                say(f"  uv: exit {res.returncode} {(res.stdout or '')[-300:]} {(res.stderr or '')[-300:]}")
+        if res.returncode != 0:
+            say("The Python packages couldn't be added; the node's folder stays, ComfyUI was not restarted.")
+            return 1
+    if _idle(comfy):
+        say("Restarting ComfyUI so the new nodes load …")
+        if not _try(comfy, "POST", "/v2/manager/reboot", {}, say=say)[0]:
+            _try(comfy, "GET", "/manager/reboot", say=say)
+        _wait_back(comfy, say)
+    else:
+        say("ComfyUI is busy drawing: restart it yourself when it's done (the new nodes load then).")
+    found = [n for n in spec["nodes"] if n in comfy.node_types()]
+    say(f"Nodes now answering: {found or 'none'}")
+    return 0 if len(found) == len(spec["nodes"]) else 1

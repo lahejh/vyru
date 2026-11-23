@@ -328,3 +328,51 @@ class NodeInstallTests(unittest.TestCase):
         c = self.Comfy()
         self.assertEqual(nodeinstall.install(c, "some-other-node", say=lambda *_: None), 2)
         self.assertEqual(c.calls, [])
+
+
+class DirectNodeInstallTests(unittest.TestCase):
+    def test_puts_the_node_in_custom_nodes_adds_its_packages_and_restarts(self):
+        import io
+        import tempfile
+        import zipfile
+        from pathlib import Path
+        from app import nodeinstall
+        base = Path(tempfile.mkdtemp())
+        (base / "custom_nodes").mkdir()
+        (base / ".venv" / "Scripts").mkdir(parents=True)
+        (base / ".venv" / "Scripts" / "python.exe").write_text("")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("ComfyUI-GGUF-main/__init__.py", "# made-up")
+            z.writestr("ComfyUI-GGUF-main/requirements.txt", "gguf>=0.13.0\n")
+
+        class Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        ran = []
+
+        class Comfy(NodeInstallTests.Comfy):
+            def get(self, path, timeout=None, raw=False):
+                if path == "/system_stats":
+                    return {"system": {"argv": ["C:/ComfyUI/main.py", "--base-directory", str(base)]}}
+                if path == "/queue":
+                    return {"queue_running": [], "queue_pending": []}
+                return b"{}"
+
+            def post(self, path, body=None, timeout=None, raw=False):
+                self.calls.append(("POST", path))
+                self.nodes |= {"UnetLoaderGGUF", "DualCLIPLoaderGGUF"}
+                return b"{}"
+        c = Comfy()
+        with mock.patch.object(nodeinstall.time, "sleep"):
+            code = nodeinstall.install_direct(c, "comfyui-gguf", say=lambda *_: None,
+                                              opener=lambda url, timeout=None: Resp(buf.getvalue()),
+                                              run=lambda cmd: ran.append(cmd) or mock.Mock(returncode=0, stdout="", stderr=""))
+        self.assertEqual(code, 0)
+        self.assertTrue((base / "custom_nodes" / "ComfyUI-GGUF" / "__init__.py").is_file())
+        self.assertEqual(ran[0][-1], "gguf>=0.13.0")
+        self.assertIn(("POST", "/v2/manager/reboot"), c.calls)
+        self.assertEqual(nodeinstall.install_direct(c, "not-approved", say=lambda *_: None), 2)
