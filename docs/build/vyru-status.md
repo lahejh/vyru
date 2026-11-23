@@ -10,6 +10,7 @@ Technical facts and decisions only. No story content. A new chat can carry on fr
 
 ## PCs
 - **PC one** (`xhbl`, `C:\Users\USER`): RTX 4070 Ti 12 GB, ~32 GB RAM, ~938 GB free on C:. Git for Windows, Tailscale.
+- AI Toolkit on PC one too (found 23 Nov): `C:\Users\USER\AI-Toolkit-Easy-Install\AI-Toolkit` (Easy Install, embedded Python; torch 2.13 cu130), web page on port 8675. Vyru isn't connected to it yet; training on 12 GB is untested.
 - **HBL** (`desktop-q62rmuf`, `C:\Users\MPC`): RTX 4070 Ti Super 16 GB, AI Toolkit for LoRA training (later).
 - SketchUp on PC one: settings for 2023, 2025, 2026; program 2025 (25.0.571). Vyru add-on 1.2 (curved parts); 1.1 is installed until the user presses Update in System (1.2 not yet tried live).
 - Blender 5.3: `C:\Program Files\Blender Foundation\Blender 5.3\blender.exe`.
@@ -32,7 +33,7 @@ Technical facts and decisions only. No story content. A new chat can carry on fr
 Checks without fixed lists (repeats, busy places, counting any kind of thing, style kinds, letters on asked things), game spotting by behaviour, steadier older-face likeness, curved 3D parts, materials starter set, space-saving backups, ComfyUI update report, pass-mark recheck after model updates, long-novel search, months-of-use cleanup test, doc cleanup, lip sync (LTX-2.3 + mouth shapes), manhwa panel engine (Anima → Nova, look test, two versions per panel, contact sheets, picks, reader page, lettering, special panels, true-scale layouts, character prompt rules, LoRA recipe, model cards), template example pictures, live Queue timer; delete/edit/select all for results; jobs wait (and say why) instead of failing when ComfyUI or Ollama restarts or the card is full; the simpler screens (Make with one prompt bar and a Just made feed, picture page with main actions first, More menu in the rail, Queue pill, chapter review, timeline lip sync).
 
 ## Waiting for the user
-- Restart Vyru for the new screens. A real game during a job; SketchUp: press Update the add-on in System (1.2) and try a curved design; LoRA training in HBL (later).
+- Restart Vyru for the new screens. A real game during a job; SketchUp: press Update the add-on in System (1.2) and try a curved design; LoRA training (AI Toolkit is on PC one and HBL; not connected yet).
 - Test panels from real-check runs 107 and 110 (real-check project, "Chapter 1 panel 2", seeds 41/42) had white drops on the face; can be deleted.
 
 ## Known limits
@@ -46,6 +47,6 @@ Checks without fixed lists (repeats, busy places, counting any kind of thing, st
 
 ## How to work on the PC
 - The chat's device shell is a Linux VM that sees only `C:\Vyru`. Ask for delete permission on `C:\Vyru` at the start of a session (Git needs it). The safety check refused access to ComfyUI's own log folder — don't ask again.
-- Windows work goes through the build helper (`BuildHelper.bat`, user starts it): `inbox\NN-name.request` with `{"run": "selfcheck"|"realcheck"|"check-installed"|"setup"}`; output `logs\helper-NN-name.txt`, exit code in `inbox\NN-name.done`. A real check that finds Vyru open waits and retries every minute. Modes via `inbox\realcheck-mode.json` (consumed per run): parts (`{"mode": "parts", "parts": [...]}`), writing, guides, serve, heat, quality, node-info, node-details (`names`), node-install / node-install-direct (approved nodes only), games, comfy-templates (`want`), sketchup, marks (calibration set `C:\Vyru\calibration`). Last request number: 112. PC head `6000d33` (23 Nov).
+- Windows work goes through the build helper (`BuildHelper.bat`, user starts it): `inbox\NN-name.request` with `{"run": "selfcheck"|"realcheck"|"check-installed"|"setup"}`; output `logs\helper-NN-name.txt`, exit code in `inbox\NN-name.done`. A real check that finds Vyru open waits and retries every minute. Modes via `inbox\realcheck-mode.json` (consumed per run): parts (`{"mode": "parts", "parts": [...]}`), writing, guides, serve, heat, quality, node-info, node-details (`names`), node-install / node-install-direct (approved nodes only), games, comfy-templates (`want`), sketchup, marks (calibration set `C:\Vyru\calibration`), aitoolkit (read-only: where AI Toolkit is). Last request number: 113. PC head `74078a6` (23 Nov).
 - Moving code: workspace clone; `git bundle create <base>..main`; device_commit_files to `backups\sync-in.bundle`; compare sha256; `git checkout -- docs/generated`; fetch `+main:refs/remotes/sync/main`; fast-forward; delete the bundle. Don't sync while a helper run is going.
 - The PC's database is in WAL mode: copy `vyru.db` and `vyru.db-wal` to /tmp before reading.
