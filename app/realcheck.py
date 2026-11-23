@@ -934,7 +934,7 @@ def queued_mode(paths) -> dict | None:
     finally:
         note.unlink()
     return data if isinstance(data, dict) and data.get("mode") in ("node-info", "heat", "quality", "writing", "guides", "serve", "parts",
-                                                                 "tidy-tests", "aitoolkit-test", "design-files") else None
+                                                                 "tidy-tests", "aitoolkit-test", "design-files", "design-look") else None
 
 
 if __name__ == "__main__":
@@ -994,6 +994,9 @@ if __name__ == "__main__":
     if mode and mode["mode"] == "aitoolkit-test":   # the 12 GB training test on made-up faces (approved build list)
         from .aitoolkit import quick_test
         raise SystemExit(quick_test())
+    if mode and mode["mode"] == "design-look":   # the 3D review's designs built the new way, on the card
+        from .realcheck3 import design_look
+        raise SystemExit(design_look())
     if mode and mode["mode"] == "design-files":   # 3D exports (Blender STL, .blend) on a made-up design, in a test copy
         from .realcheck3 import design_files
         raise SystemExit(design_files())

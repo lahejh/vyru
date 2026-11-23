@@ -517,3 +517,45 @@ def design_files(say=print) -> int:
             line += f", {tris} triangles"
         say(line)
     return 1 if bad else 0
+
+
+DESIGN_LOOK = [
+    ("a made-up tall clay vase with a round belly, a narrow neck and a thin flared lip", {"width": "16 cm", "depth": "16 cm", "height": "32 cm"}),
+    ("a made-up chrome towel ring for a bathroom wall: a round wall plate, a short arm and a ring hanging from it", {"width": "18 cm", "depth": "7 cm", "height": "22 cm"}),
+    ("a made-up white coffee mug with a round body and a small handle on its right side", {"width": "12 cm", "depth": "9 cm", "height": "10 cm"}),
+    ("a made-up wooden nightstand with four legs, a top and one drawer with a knob", {"width": "45 cm", "depth": "35 cm", "height": "55 cm"}),
+]
+
+
+def design_look(say=print) -> int:
+    """The 3D review's designs, built the new way (Gemma names parts and relations, Vyru does the numbers, Gemma looks
+    at the render), in a test copy of Vyru. The first picture of each is copied to logs\\design-look-<time> to look at."""
+    import shutil
+    from .realcheck import sandbox_app
+    app = sandbox_app("designlook")
+    out = app.paths.root / "logs" / f"design-look-{time.strftime('%Y%m%d-%H%M')}"
+    out.mkdir(parents=True, exist_ok=True)
+    bad = 0
+    for k, (what, sizes) in enumerate(DESIGN_LOOK, 1):
+        jid = app.jobs.create(f"design {k}", [{"name": "Build", "block": "design3d.build", "params": {"what": what, **sizes}}],
+                              "standard", start_now=True)
+        t0 = time.time()
+        app.runner.run_next()
+        job = app.jobs.get(jid)
+        if job["state"] != "done":
+            say(f"FAIL  {k}. {what[:50]} — {job['error_plain']}")
+            bad += 1
+            continue
+        res = job["steps"][0]["result"]
+        item = app.library.get(res["design"])
+        chk = item["data"].get("checked") or {}
+        looked = "; ".join(f"{'yes' if a['ok'] else 'NO'}: {a['question']}" for a in chk.get("looked") or [])
+        say(f"{'PASS' if not chk.get('left') else 'FAIL'}  {k}. {what[:60]} — {time.time() - t0:.0f} s, parts "
+            + ", ".join(f"{p['name']} {p['shape']}" for p in res["parts"]) + f"; left {chk.get('left') or 'none'}")
+        say(f"INFO  look: {looked or 'none'}; Gemma fixed: {item['data'].get('fixed') or '-'}")
+        say("INFO  relations: " + json.dumps(item["data"]["spec"].get("relations") or [])[:600])
+        for n, f in enumerate(item["files"].get("view") or []):
+            shutil.copyfile(f, out / f"design{k}_view{n + 1}.png")
+        bad += bool(chk.get("left"))
+    say(f"Pictures: {out}")
+    return 1 if bad else 0

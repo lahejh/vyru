@@ -1,17 +1,22 @@
 # 3D design and materials
 
 ## Designing an object
-Say what you want on the 3D design screen. Gemma asks for the real sizes first — width, depth and height with their unit — because a wrong size is costly. Then it splits the design into named parts: boxes, cylinders, spheres and cones, and curved parts — a part turned on a lathe from its widths at heights (a vase, a cup, a turned leg, hollow when it should be), and round bars bent into a ring, an arch or a C-shaped handle. Vyru checks the parts before anything is built: the overall size always matches what you confirmed, and parts that float in the air, small parts hidden inside others, or two parts in the same place are shown to Gemma to fix. If something is still off after that, Vyru settles it itself (lowers the floating part, puts the knob on the front).
-The design is built in Blender in the background (and in SketchUp too when the Vyru add-on is installed and SketchUp is open), rendered from two sides, and kept in the Library with its .blend and .glb files.
+Open 3D and describe what you want with its size ("a small oak side table with a shelf, 50 × 40 × 55 cm"). If you don't give the size, Vyru asks for width, depth and height, because a wrong size is costly in 3D. Gemma names the parts (boxes, cylinders, spheres, cones, parts turned on a lathe such as a vase or a cup, and round bars bent into a ring, an arch or a C-shaped handle) and says how they sit together: on top of, under, beside, in front of, inside, hanging from, with a side, a corner and a height ("the handle beside the cup, on its right, halfway up"). Vyru works out every position from that, so parts touch what they are fixed to, and scales the design to exactly your size. Round parts can lie down (a towel bar). Gemma then looks at the picture and answers a few yes/no questions about your words ("Is the lip a thin edge at the top of the vase?"); a "no" is fixed once, and a short line says what Gemma fixed.
 
-## Changing one part
-"Make the knob 10 mm wider", "the top 2 cm thicker": simple size changes are worked out exactly by Vyru; other changes go through Gemma. Only that part changes; the design is rebuilt and rendered with a before and after. Undo brings the last version back.
+## The 3D view
+The design is shown big; drag (or use the arrow keys) to turn it and the mouse wheel to zoom. The overall size is under its name. Point at a part to see its name and size; click it to type exact sizes. The parts list is folded away under Parts.
 
-## Pictures and turntables of a design
-Draw in a style makes a picture of the design in any style while keeping its exact shapes. Turntable renders a short video around it in Blender.
+## Changing it
+Say what to change in the bar: "make the legs taller", "make it oak", "the top 2 cm thicker". Every part a plural names changes the same way, and what sits on a part that grew moves with it. A material of that name in your Materials brings its real texture. Undo brings the last version back.
 
-## Materials from a photo
-Give a photo of any surface, its real size (for example 60 cm) and a finish. Vyru straightens it, evens out the light, makes it tile without seams and adds the maps Blender needs. The material is kept in the Library and can be used in designs.
+## Turn it around and Export
+Turn it around makes a video of the design turning (about a minute of rendering per second of video); one click puts it into a video in progress. Export: Pictures (realistic, from three sides), Video, or for 3D software and printing: a SketchUp file (each part a named component, needs SketchUp open with the Vyru add-on), a Blender file, or an STL for 3D printing (all parts joined into one solid, in millimetres). Exports land in the project's folder and are never deleted by Vyru.
 
 ## SketchUp
-System → SketchUp add-on installs a small add-on into SketchUp's Plugins folder. It only listens on this PC. Restart SketchUp afterwards. Curved parts need add-on 1.2; an older one shows them as boxes and System offers Update the add-on.
+Settings → SketchUp installs a small add-on (1.3) into SketchUp's Plugins folder; it only listens on this PC. Restart SketchUp afterwards. Designs are built there too when SketchUp is open, each part a named component with its material, on a tag named after the design. If you move, resize or recolour parts in SketchUp, "Get changes from SketchUp" brings those changes into Vyru's design as one step you can undo. "Try it" builds a made-up example in a new empty file only.
+
+## People in 3D
+A body from your words, posed by words, drawn in a flat cartoon look — for panels, or rigged for animation. This needs MPFB, a free Blender add-on (mpfb-2.0.16.zip, 42.9 MB, from extensions.blender.org). Nothing is downloaded until you press Download MPFB.
+
+## Materials from a photo
+Give a photo of any surface, its real size (for example 60 cm) and a finish. Vyru straightens it, evens out the light, makes it tile without seams and adds the maps Blender needs. The material is kept in Materials and can be used in designs.

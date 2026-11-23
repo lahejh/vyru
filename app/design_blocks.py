@@ -185,6 +185,7 @@ def _design_build(ctx, params):
         except PlainError as e:   # the look is a check, never a failed job
             log["look_error"] = str(e)[:200]
     files = res["files"]
+    log["left"] = d3.problems(spec, what=what)   # what the kept version still has
     ctx.app.library.update(did, data={"spec": spec, "layout": raw})
     ctx.app.library.set_files(did, "image", [files["stills"][0]])
     ctx.app.library.set_files(did, "view", files["stills"])

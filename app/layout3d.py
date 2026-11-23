@@ -173,7 +173,51 @@ def _upright_round(p: dict) -> bool:
     return p["shape"] in ("cylinder", "cone", "turned", "sphere") and not p.get("axis")
 
 
+def _face_the_host(child: dict, rel: dict) -> None:
+    """A thin board placed in front of, behind or beside something faces it: its thin side goes toward the part it's
+    fixed to (a real check: Gemma gave a drawer front as 420 × 320 × 13, lying flat). Measured on the sizes."""
+    S = child["size_mm"]
+    if child["shape"] != "box":
+        return
+    thin = S.index(min(S))
+    rest = sorted(v for i, v in enumerate(S) if i != thin)
+    if S[thin] > 0.25 * rest[0]:
+        return
+    r, side = rel["rel"], rel.get("side")
+    want = 1 if r in ("in_front_of", "behind") or (r == "beside" and side in ("front", "back")) else 0 if r == "beside" else None
+    if want is not None and want != thin:
+        S[thin], S[want] = S[want], S[thin]
+
+
+def _spread(spec: dict, rels: dict) -> None:
+    """Several parts with the same relation to the same part and no corner or side given (four legs under a top)
+    would all land in one spot: they are spread to the corners, or the sides, by how many there are."""
+    groups = {}
+    for p in spec["parts"]:
+        rel = rels.get(id(p))
+        if rel and rel.get("to") and rel["rel"] in ("under", "on_top_of", "inside", "beside", "in_front_of") \
+                and (rel.get("corner") in (None, "none")) and (rel.get("side") in (None, "middle")):
+            alike = tuple(round(v / 5) for v in sorted(p["size_mm"]))   # parts of one size (the legs, not the drawer)
+            groups.setdefault((str(rel["to"]).lower(), rel["rel"], rel.get("height"), alike), []).append(p)
+    for (_, how, _, _), group in groups.items():
+        if len(group) < 2:
+            continue
+        if how in ("under", "on_top_of", "inside") and len(group) == 4:
+            for p, c in zip(group, ("front-left", "front-right", "back-left", "back-right")):
+                rels[id(p)] = {**rels[id(p)], "corner": c}
+        elif how in ("under", "on_top_of", "inside", "in_front_of") and len(group) == 2:
+            for p, side in zip(group, ("left", "right")):
+                rels[id(p)] = {**rels[id(p)], "side": side}
+        elif how == "beside" and len(group) == 2:
+            for p, side in zip(group, ("left", "right")):
+                rels[id(p)] = {**rels[id(p)], "side": side}
+        else:   # in a row, evenly, left to right
+            for k, p in enumerate(group):
+                rels[id(p)] = {**rels[id(p)], "row": (k, len(group))}
+
+
 def _place_one(child: dict, rel: dict, host: dict) -> None:
+    _face_the_host(child, rel)
     S = child["size_mm"]
     lo = list(host["position_mm"])
     hi = [lo[i] + host["size_mm"][i] for i in range(3)]
@@ -250,6 +294,9 @@ def _place_one(child: dict, rel: dict, host: dict) -> None:
                 pos[1] = lo[1] + 0.2 * host["size_mm"][1] - S[1] / 2
         if side in ("left", "right"):
             align(0, "min" if side == "left" else "max")
+    if rel.get("row") and r not in ("beside",):   # one of several in a row across the host
+        k, n = rel["row"]
+        pos[0] = lo[0] + (k + 0.5) * host["size_mm"][0] / n - S[0] / 2
     child["position_mm"] = [round(v, 3) for v in pos]
 
 
@@ -264,6 +311,7 @@ def place(raw: dict) -> dict:
         p = _find(spec, rel.get("part"))
         if p is not None and (id(p) not in rels or rels[id(p)]["rel"] in ("on_floor", "on_wall")):
             rels[id(p)] = rel
+    _spread(spec, rels)
     placed = set()
     roots = [p for p in parts if rels.get(id(p), {}).get("rel") in (None, "on_floor", "on_wall") or
              _find(spec, rels[id(p)].get("to")) in (None, p)]
