@@ -44,6 +44,10 @@ MERGE_FACE = 0.45       # two groups whose faces agree this well (and never shar
 SAME_DRAWN = 0.178      # CCIP difference: the model's own published threshold for the same character
 MERGE_DRAWN = 0.16
 TOP = 5                 # a face is compared with the 5 closest faces of a group, not its average
+TRACK_GAP = 1.6         # pictures this close in time can follow a face from one to the next
+TRACK_IOU = (0.3, 0.45) # how much two face boxes must overlap: pictures half a second apart / further apart
+TRACK_FACE = 0.18       # ... and the faces must still be this alike (a cut to someone else measures about 0)
+TRACK_DRAWN = 0.35
 KEEP_VECTORS = 24
 MAIN_HEIGHT = 0.2       # a "main" person is at least a fifth of the frame tall (background people don't count)
 MAX_CARRY = 120.0       # the longest carry-on, in seconds (made as pieces of about PIECE seconds)
@@ -242,6 +246,7 @@ def group_people(sightings: list[dict], sameness: np.ndarray, family: str) -> li
             groups[at].append(i)
             frames[at].add(s["frame"])
     merge = MERGE_FACE if realistic else -MERGE_DRAWN
+    _follow(sightings, sameness, groups, frames, TRACK_FACE if realistic else -TRACK_DRAWN)
     joined = True
     while joined:
         joined = False
@@ -258,6 +263,43 @@ def group_people(sightings: list[dict], sameness: np.ndarray, family: str) -> li
             if joined:
                 break
     return groups
+
+
+def _overlap(a, b) -> float:
+    x0, y0, x1, y1 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+    inter = max(0, x1 - x0) * max(0, y1 - y0)
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _follow(sightings: list[dict], sameness: np.ndarray, groups: list[list[int]], frames: list[set], least: float) -> None:
+    """Following a face from one picture to the next: someone turning their head measures as two people (front
+    views and side views), but stays in the same place between pictures a moment apart. Groups joined that way
+    become one person, never two groups that share a picture (a real check, 23 Nov 2026: a made-up woman's side
+    views and front views became two people)."""
+    gid = {i: k for k, members in enumerate(groups) for i in members}
+    order = sorted(range(len(sightings)), key=lambda i: sightings[i]["t"])
+    for a_pos, i in enumerate(order):
+        for j in order[a_pos + 1:]:
+            dt = sightings[j]["t"] - sightings[i]["t"]
+            if dt > TRACK_GAP:
+                break
+            if dt <= 0 or sightings[i]["frame"] == sightings[j]["frame"]:
+                continue
+            need = TRACK_IOU[0] if dt <= 0.6 else TRACK_IOU[1]
+            if _overlap(sightings[i]["box"], sightings[j]["box"]) < need or sameness[i, j] < least:
+                continue
+            a, b = gid[i], gid[j]
+            if a == b or not groups[a] or not groups[b] or frames[a] & frames[b]:
+                continue
+            for m in groups[b]:
+                gid[m] = a
+            groups[a] += groups[b]
+            frames[a] |= frames[b]
+            groups[b], frames[b] = [], set()
+    keep = [k for k, g in enumerate(groups) if g]
+    groups[:] = [groups[k] for k in keep]
+    frames[:] = [frames[k] for k in keep]
 
 
 # ------------------------------------------------------------------ reference pictures

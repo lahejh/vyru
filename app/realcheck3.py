@@ -718,6 +718,24 @@ def small_tests(say=print, parts=("home", "books", "videos", "mic", "person")) -
         pass
     except Exception as e:  # noqa: BLE001
         report(False, f"Carry on: {type(e).__name__}: {str(e)[:300]}")
+    # 7. The people of a made-up video already made by part 6 (quick: no new video)
+    try:
+        if "people" not in parts:
+            raise LookupError
+        from . import video_people as vp
+        made = sorted((app.paths.root / "logs").glob("small-tests-*/carry_upload.mp4"))
+        if not made:
+            raise RuntimeError("no made-up upload from an earlier carry-on test")
+        t0 = time.time()
+        people = vp.people_of_video(app, made[-1], 4.0, None)
+        for p in people["people"]:
+            shutil.copyfile(p["sheet"], out / f"people_{p['name'].lower().replace(' ', '_')}_sheet.png")
+        report(len(people["people"]) == 2, f"People: {len(people['people'])} found in {made[-1].parent.name}\\{made[-1].name} "
+               f"({sum(1 for p in people['people'] if p['in_scene'])} in the scene) in {time.time() - t0:.0f} s")
+    except LookupError:
+        pass
+    except Exception as e:  # noqa: BLE001
+        report(False, f"People: {type(e).__name__}: {str(e)[:300]}")
     say(f"Files: {out}")
     return 1 if bad else 0
 

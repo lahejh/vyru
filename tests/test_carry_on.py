@@ -215,7 +215,7 @@ class People(unittest.TestCase):
 
     def sighting(self, vec, frame, t, side=100):
         return {"vec": vec / np.linalg.norm(vec), "frame": frame, "t": t, "side": side, "score": 0.9, "front": 1.0,
-                "quality": side * 0.9}
+                "quality": side * 0.9, "box": [0, 0, side, side]}
 
     def test_faces_group_into_people_and_one_frame_never_holds_one_person_twice(self):
         rng = np.random.default_rng(7)
@@ -233,6 +233,30 @@ class People(unittest.TestCase):
         for g in groups:
             frames = [s[i]["frame"] for i in g]
             self.assertEqual(len(frames), len(set(frames)))
+
+    def test_a_turned_head_is_followed_from_one_picture_to_the_next(self):
+        """Side views measure far from front views; the face staying in place half a second apart joins them"""
+        rng = np.random.default_rng(3)
+        front, b = rng.normal(size=512), rng.normal(size=512)
+        side = 0.35 * front + rng.normal(size=512)                    # the same woman turned away: about 0.3
+        s = []
+        for k in range(8):
+            t = k * 0.5
+            vec = front if k < 4 else side
+            s.append({**self.sighting(vec + rng.normal(scale=0.05, size=512), f"f{k}", t), "box": [100 + k, 100, 200 + k, 200]})
+            s.append({**self.sighting(b + rng.normal(scale=0.05, size=512), f"f{k}", t), "box": [400, 100, 500, 200]})
+        v = np.stack([x["vec"] for x in s])
+        self.assertLess(float(v[0] @ v[14]), vp.SAME_FACE)            # front and side alone: two people
+        groups = vp.group_people(s, v @ v.T, "realistic")
+        self.assertEqual(len(groups), 2)
+
+    def test_a_cut_to_someone_else_in_the_same_place_is_not_followed(self):
+        rng = np.random.default_rng(5)
+        a, b = rng.normal(size=512), rng.normal(size=512)
+        s = [{**self.sighting(a + rng.normal(scale=0.05, size=512), f"f{k}", k * 0.5), "box": [100, 100, 200, 200]} for k in range(4)]
+        s += [{**self.sighting(b + rng.normal(scale=0.05, size=512), f"g{k}", 2 + k * 0.5), "box": [100, 100, 200, 200]} for k in range(4)]
+        v = np.stack([x["vec"] for x in s])
+        self.assertEqual(len(vp.group_people(s, v @ v.T, "realistic")), 2)
 
     def test_times_from_gemma(self):
         self.assertEqual(vp._seconds_value("3:15"), 195)
