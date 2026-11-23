@@ -1305,6 +1305,14 @@ class VyruServer(ThreadingHTTPServer):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
 
+    def handle_error(self, request, client_address):
+        """A page that closes a connection mid-way (a tab closed, a reload) is normal: no traceback in Vyru's window
+        (seen on PC one, 23 Nov 2026). Anything else is still printed."""
+        import sys
+        if isinstance(sys.exc_info()[1], (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
+
 
 def serve(app, port: int | None = None) -> ThreadingHTTPServer:
     httpd = VyruServer(("127.0.0.1", app.settings.get("port") if port is None else port), make_handler(app))
