@@ -6,7 +6,7 @@ Every full and wider test of Vyru, newest first, in one file (folded together on
 
 All 30 items in one build, plus delete/edit for results and the simpler screens. Automatic tests after every
 change (388 on Windows, all passing, run 109). Real checks on PC one's card, made-up material only, runs 104–112
-(`logs\partscheck-20261123-0653`, `-0831` and the last run). Every picture, clip and design was looked at.
+(`logs\partscheck-20261123-0653`, `-0831`, `-0922`). Every picture, clip and design was looked at.
 
 ### Results
 
@@ -29,7 +29,7 @@ change (388 on Windows, all passing, run 109). Real checks on PC one's card, mad
   lettering, reader page, series look test. Found by looking: in a plain close-up Nova put white drops on the
   woman's face. The layout was clean; it came from "(cream shirt:1.3)". Fixed with Danbooru's safe rating and
   unsafe negatives in every Anima and Nova prompt, cream said as beige, and clothes without extra weight in
-  close-ups.
+  close-ups. Run 112: both versions of that close-up clean, the rest of the chapter unchanged.
 - Template example pictures: 46 of 46 drawn (627 s); one (a teal-haired girl) looked like a known character and was
   redrawn with a different made-up woman.
 - Self-check on Windows found what the cloud tests couldn't: the Rhubarb stand-in, a test that opened a made-up page
