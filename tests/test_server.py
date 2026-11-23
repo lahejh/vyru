@@ -85,11 +85,10 @@ class ServerTests(AppTestCase):
         self.assertTrue(any(t["id"] == "webtoon_chapter" for t in templates))
 
     def test_guide_flow_from_words_to_job(self):
-        """Words → plan with questions → answers → yes → a job in the queue"""
+        """Words → plan (a cheap choice like the style is the usual one, shown as a chip; you can change it) → yes →
+        a job in the queue"""
         plan = json.loads(self.req("POST", "/api/guide/plan", {"text": "a made-up fox in the snow"})[2])
-        self.assertFalse(plan["ready"])
-        status, _, data = self.req("POST", "/api/guide/approve", {"plan": plan["id"]})
-        self.assertEqual(status, 409)  # questions still open
+        self.assertTrue(plan["ready"])
         plan = json.loads(self.req("POST", "/api/guide/answer", {"plan": plan["id"], "key": "style",
                                                                  "you_choose": True})[2])
         self.assertTrue(plan["ready"])

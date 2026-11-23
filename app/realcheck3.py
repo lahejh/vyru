@@ -561,7 +561,7 @@ def design_look(say=print) -> int:
     return 1 if bad else 0
 
 
-def small_tests(say=print) -> int:
+def small_tests(say=print, parts=("home", "books", "videos", "mic", "person")) -> int:
     """A small real test of what only ran with stand-ins (asked for 23 Nov 2026): Home from a typed request, a short
     Book (plan + one chapter + Word/PDF), Videos (Gemma edits, Save for phone), the microphone (a spoken made-up line
     heard back), and a person in 3D (MPFB). Made-up material only, in a test copy of Vyru wiped afterwards; the pictures
@@ -603,6 +603,8 @@ def small_tests(say=print) -> int:
     picture = None
     # 1. Home: a typed request, the plan Gemma makes, Start, the picture
     try:
+        if "home" not in parts and "videos" not in parts:
+            raise LookupError
         t0 = time.time()
         plan = api("POST", "guide/plan", {"text": "a made-up red lighthouse on a rocky island at sunset", "type": "Picture"})
         asked = [q["text"] for q in plan.get("questions") or []]
@@ -617,10 +619,14 @@ def small_tests(say=print) -> int:
         if pics:
             shutil.copyfile(pics[0], out / "home_picture.png")
         report(job["state"] == "done" and bool(pics), f"Home: picture made in {secs:.0f} s ({job['state']}{': ' + str(job.get('error_plain')) if job['state'] != 'done' else ''})")
+    except LookupError:
+        pass
     except Exception as e:  # noqa: BLE001
         report(False, f"Home: {type(e).__name__}: {str(e)[:200]}")
     # 2. Books: a made-up book, Gemma's plan and three questions, one chapter, Word and PDF
     try:
+        if "books" not in parts:
+            raise LookupError
         bid = api("POST", "books", {"title": "Made-up Lantern Keeper", "about": "A made-up lantern keeper in a small harbour town "
                                     "finds a lamp that shows ships that sank years ago."})["id"]
         job, secs = run(api("POST", f"books/{bid}/plan")["job"])
@@ -636,10 +642,14 @@ def small_tests(say=print) -> int:
         for fmt in ("word", "pdf"):
             p = _P(api("POST", f"books/{bid}/export", {"format": fmt})["path"])
             report(p.is_file() and p.stat().st_size > 2000, f"Books: {fmt} export {p.name}, {p.stat().st_size / 1024:.0f} KB")
+    except LookupError:
+        pass
     except Exception as e:  # noqa: BLE001
         report(False, f"Books: {type(e).__name__}: {str(e)[:200]}")
     # 3. Videos: a video from the picture, Gemma edits it from words, Save for phone
     try:
+        if "videos" not in parts:
+            raise LookupError
         if not picture:
             raise RuntimeError("no picture from the Home test")
         v = api("POST", "videos", {"name": "Made-up lighthouse", "project": pid, "add": [picture, picture]})
@@ -657,10 +667,14 @@ def small_tests(say=print) -> int:
         report(job["state"] == "done" and bool(mp4), f"Videos: saved for phone in {secs:.0f} s: {_P(mp4[0]).name if mp4 else job.get('error_plain')}")
         if mp4:
             shutil.copyfile(mp4[0], out / "video_phone.mp4")
+    except LookupError:
+        pass
     except Exception as e:  # noqa: BLE001
         report(False, f"Videos: {type(e).__name__}: {str(e)[:200]}")
     # 4. Microphone: a made-up line spoken by Vyru's voice, then heard by the speech model
     try:
+        if "mic" not in parts:
+            raise LookupError
         line = "Draw a made-up red lighthouse on a rocky island at sunset."
         job, secs = run(app.jobs.create("speak", [{"name": "Speak", "block": "audio.voice", "params": {"text": line}}], "standard", start_now=True))
         wav = [f for f in files_of(job) if f.lower().endswith((".wav", ".mp3", ".flac"))]
@@ -673,10 +687,14 @@ def small_tests(say=print) -> int:
         want = set(w.strip(".,").lower() for w in line.split())
         hit = len(want & set(w.strip(".,").lower() for w in got.split())) / len(want)
         report(hit >= 0.8, f"Microphone: heard {got!r} in {time.time() - t0:.0f} s ({hit:.0%} of the words)")
+    except LookupError:
+        pass
     except Exception as e:  # noqa: BLE001
         report(False, f"Microphone: {type(e).__name__}: {str(e)[:200]}")
     # 5. People in 3D: an MPFB body from words, for panels
     try:
+        if "person" not in parts:
+            raise LookupError
         from .design_api import mpfb_status
         if not mpfb_status(app)["installed"]:
             raise RuntimeError("MPFB isn't set up yet")
@@ -686,6 +704,8 @@ def small_tests(say=print) -> int:
         for k, f in enumerate(stills[:4]):
             shutil.copyfile(f, out / f"person_{k + 1}.png")
         report(job["state"] == "done" and len(stills) >= 4, f"People in 3D: {len(stills)} pictures in {secs:.0f} s ({job['state']}{': ' + str(job.get('error_plain')) if job['state'] != 'done' else ''})")
+    except LookupError:
+        pass
     except Exception as e:  # noqa: BLE001
         report(False, f"People in 3D: {type(e).__name__}: {str(e)[:200]}")
     say(f"Files: {out}")

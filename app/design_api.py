@@ -281,8 +281,14 @@ def _from_sketchup(ctx, params):
 
 # ------------------------------------------------------------------ people as MPFB bodies
 
+def _mpfb_note(app):
+    """MPFB lives in the user's Blender, not in a project: its note is kept in the real data folder (a test copy of
+    Vyru sees it too)."""
+    return app.paths.root / "data" / "mpfb.json"
+
+
 def mpfb_status(app) -> dict:
-    f = app.paths.data / "mpfb.json"
+    f = _mpfb_note(app)
     try:
         have = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
     except (OSError, ValueError):
@@ -325,7 +331,8 @@ def _mpfb_install(ctx, params):
     if not res.get("ok") or not res.get("installed"):
         raise PlainError("Blender couldn't set up MPFB: " + str(res.get("error") or "it didn't turn on")[:200], "mpfb_failed",
                          fix=res.get("trace", ""))
-    (ctx.app.paths.data / "mpfb.json").write_text(json.dumps({"installed": True, "version": "2.0.16", "at": time.time()}), encoding="utf-8")
+    _mpfb_note(ctx.app).parent.mkdir(parents=True, exist_ok=True)
+    _mpfb_note(ctx.app).write_text(json.dumps({"installed": True, "version": "2.0.16", "at": time.time()}), encoding="utf-8")
     return {"files": [], "items": []}
 
 

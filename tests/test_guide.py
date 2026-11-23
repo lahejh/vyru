@@ -39,13 +39,16 @@ class NoSilentGuessTests(unittest.TestCase):
         self.assertIn("style", plan.open_keys())
         self.assertFalse(plan.ready)
 
-    def test_every_gap_is_asked_whatever_gemma_does(self):
-        """Even if Gemma returns nothing or rubbish, every need is asked (audit stays empty)"""
+    def test_every_gap_is_asked_or_shown_whatever_gemma_does(self):
+        """Even if Gemma returns nothing or rubbish, nothing is guessed silently (audit stays empty): what has no usual
+        value is asked; a cheap choice gets its usual value, shown as a chip you can change (Home review, 23 Nov 2026)"""
         for proposal in (None, {}, {"filled": "nonsense"}, {"filled": {"made_up_key": {"value": 1, "quote": "x"}}}):
             plan = build_plan(self.t, "something", proposal)
             self.assertEqual(plan.audit(), [])
-            self.assertEqual({"scene", "style"} - plan.open_keys(), set())
+            self.assertIn("scene", plan.open_keys())
+            self.assertEqual(plan.values["style"].source, "default")
         self.assertEqual(plan.dropped, ["made_up_key"])
+        self.assertIn("style", build_plan(self.t, "something", None, question_level="more").open_keys())
 
     def test_nothing_starts_until_you_say_yes(self):
         """Nothing starts until every need is settled and you say yes"""
@@ -62,7 +65,7 @@ class NoSilentGuessTests(unittest.TestCase):
 
     def test_you_choose_lets_gemma_decide(self):
         """'You choose' lets Gemma decide that part, using its suggestion"""
-        plan = build_plan(self.t, "x", {"suggestions": {"style": "cartoon"}})
+        plan = build_plan(self.t, "x", {"suggestions": {"style": "cartoon"}}, question_level="more")
         q = next(q for q in plan.questions if q.key == "style")
         self.assertEqual(q.guess, "cartoon")
         self.assertTrue(q.to_dict()["you_choose"])
@@ -267,7 +270,7 @@ class GuideEndToEndTests(AppTestCase):
         plan = self.app.guide.plan("a made-up fox in the snow")
         self.assertEqual(plan.template.id, "scene_from_description")
         self.assertEqual(plan.values["scene"].value, "a made-up fox")
-        self.assertIn("style", plan.open_keys())
+        self.assertEqual(plan.values["style"].source, "default")   # a cheap choice: the usual, shown as a chip
         self.assertEqual(self.ollama.still_loaded(), [])  # Gemma freed the card
 
     def test_you_choose_asks_gemma_when_it_has_no_suggestion(self):

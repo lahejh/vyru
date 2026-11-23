@@ -266,8 +266,11 @@ def build_plan(template: Template, user_text: str, proposal: dict | None, questi
         # Gemma asks only when a wrong guess is costly (3D sizes, video length, heavy jobs); otherwise the usual
         # value is used and shown as a chip you can click to change (Home review, 23 Nov 2026)
         costly = need.costly or (template.weight == "heavy" and need.kind in ("number", "range", "choice"))
-        if question_level != "more" and need.default is not None and not costly:
-            plan.values[need.key] = Value(need.default, "default", True)
+        usual = need.default
+        if usual is None and need.kind == "choice" and need.choices:   # a choice with no set default: Gemma's pick,
+            usual = plan.suggestions.get(need.key) or need.choices[0].value   # else the first (a real check: Home asked the style)
+        if question_level != "more" and usual is not None and not costly:
+            plan.values[need.key] = Value(usual, "default", True)
             continue
         plan.questions.append(_question_for(need, "missing", plan.suggestions.get(need.key)))
     return plan

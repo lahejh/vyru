@@ -951,7 +951,7 @@ if __name__ == "__main__":
         _note.unlink()
         if _peek["mode"] == "small-tests":   # asked for while Vyru was open (23 Nov 2026); runs in a test copy
             from .realcheck3 import small_tests
-            raise SystemExit(small_tests())
+            raise SystemExit(small_tests(parts=tuple(_peek.get("parts") or ("home", "books", "videos", "mic", "person"))))
         if _peek["mode"] == "aitoolkit":   # read-only: where AI Toolkit is on this PC
             from .aitoolkit_find import main as find_aitoolkit
             raise SystemExit(find_aitoolkit())
