@@ -30,7 +30,7 @@ EXAMPLES = {
     "illustration_with_dialogue": ("two made-up friends laughing on a park bench in autumn", "manhwa"),
     "import_novel": ("a stack of old books with a reading lamp on a desk", "painted"),
     "landscape_video": ("a wide made-up beach at sunset with gentle waves, film still", "realistic"),
-    "lora_training_set": ("a grid of nine portraits of the same made-up anime girl with teal hair, different angles",
+    "lora_training_set": ("a grid of nine portraits of the same made-up anime woman with short copper-red hair and freckles, different angles",
                           "anime"),
     "material_from_photo": ("a seamless close-up of weathered oak wood planks, even light", "realistic"),
     "narration": ("an old radio and a cup of cocoa on a table by a rainy window", "painted"),
