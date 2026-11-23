@@ -129,11 +129,32 @@ def _parts(raw: dict) -> list[dict]:
         return len(size) == 3 and min(size) > 0
     for old, new in zip([p for p in raw.get("parts") or [] if isinstance(p, dict) and usable(p)], spec["parts"]):
         by_old[str(old.get("name") or "").strip().lower()] = new
-        if old.get("axis") in ("left-right", "front-back") and new["shape"] in ("cylinder", "cone", "turned"):
-            new["axis"] = old["axis"]
+        axis = axis_of(new["shape"], new["size_mm"], old.get("axis"))
+        if axis == "up" and old.get("axis") == "up":
+            new.pop("axis", None)
+        if axis in ("left-right", "front-back") and new["shape"] in ("cylinder", "cone", "turned"):
+            new["axis"] = axis
             new.pop("round", None)
     spec["names"] = by_old
     return spec
+
+
+def axis_of(shape, size, given=None) -> str:
+    """Which way a round part's axis runs: as Gemma said, else from its sizes — the two equal sides are the circle,
+    the third is the axis (a real check: a towel ring's round wall plate given as 60 × 15 × 60 was drawn upright and
+    squashed)."""
+    if given in AXES or shape not in ("cylinder", "cone", "turned"):
+        return given if given in AXES else "up"
+    try:
+        x, y, z = (float(v) for v in size[:3])
+    except (TypeError, ValueError):
+        return "up"
+    near = lambda a, b: abs(a - b) <= 0.08 * max(a, b, 1e-6)  # noqa: E731
+    if not near(x, y) and near(x, z):
+        return "front-back"
+    if not near(x, y) and near(y, z):
+        return "left-right"
+    return "up"
 
 
 def _find(spec: dict, name) -> dict | None:
@@ -452,6 +473,8 @@ def _scale_parts(raw: dict, f: list[float]) -> dict:
             s = [float(v) for v in p["size_mm"]][:3]
         except (KeyError, TypeError, ValueError):
             continue
+        if p.get("shape") in ("cylinder", "cone", "turned"):
+            p["axis"] = axis_of(p.get("shape"), s, p.get("axis"))   # from the sizes Gemma gave, kept from here on
         s = [s[i] * f[i] for i in range(3)] if len(s) == 3 else s
         if p.get("shape") in ("cylinder", "cone", "turned", "sphere", "ring", "arch", "handle"):
             axis = p.get("axis") or "up"
