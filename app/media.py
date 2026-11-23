@@ -249,12 +249,14 @@ def fit_filter(width: int, height: int, fit: str = "bars") -> str:
     return f"scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
 
 
-def normalise_clip(app, src: Path, out: Path, width: int, height: int, fps: int = 24, fit: str = "bars") -> Path:
+def normalise_clip(app, src: Path, out: Path, width: int, height: int, fps: int = 24, fit: str = "bars",
+                   length: float | None = None) -> Path:
     """Same size, frame rate and sound format for every clip, so clips join without glitches.
-    Clips without sound get silence; pictures are fitted inside the frame (black bars, or filled and cropped)."""
+    Clips without sound get silence; pictures are fitted inside the frame (black bars, or filled and cropped).
+    length: only the first so many seconds (a video carried on from a point before its end)."""
     info = probe(app, src)
     vf = f"{fit_filter(width, height, fit)},setsar=1,fps={fps},format=yuv420p"
-    args = ["-i", str(src)]
+    args = (["-t", f"{length:.3f}"] if length else []) + ["-i", str(src)]
     if not info["audio"]:
         args += ["-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000"]
     args += ["-vf", vf, "-map", "0:v:0", "-map", "0:a:0" if info["audio"] else "1:a:0",
@@ -264,15 +266,18 @@ def normalise_clip(app, src: Path, out: Path, width: int, height: int, fps: int 
     return out
 
 
-def join_clips(app, clips: list[Path], out: Path, work: Path, width: int | None = None, height: int | None = None) -> Path:
-    """Clips one after another in one file (size taken from the first clip unless given)."""
+def join_clips(app, clips: list[Path], out: Path, work: Path, width: int | None = None, height: int | None = None,
+               lengths: list | None = None) -> Path:
+    """Clips one after another in one file (size taken from the first clip unless given). lengths: how much of
+    each clip to use from its start (None for all of it)."""
     if not clips:
         raise PlainError("There are no clips to join.", "no_clips")
     work.mkdir(parents=True, exist_ok=True)
     if not (width and height):
         first = probe(app, clips[0])
         width, height = int(first.get("width") or 832) // 2 * 2, int(first.get("height") or 480) // 2 * 2
-    parts = [normalise_clip(app, c, work / f"part_{k:03d}.mp4", width, height) for k, c in enumerate(clips)]
+    lengths = list(lengths or []) + [None] * len(clips)
+    parts = [normalise_clip(app, c, work / f"part_{k:03d}.mp4", width, height, length=lengths[k]) for k, c in enumerate(clips)]
     listing = work / "clips.txt"
     listing.write_text("".join(f"file '{p.as_posix()}'\n" for p in parts), encoding="utf-8")
     run_ffmpeg(app, ["-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(out)])

@@ -80,51 +80,6 @@ class VideoTests(Base):
         return [next(n["class_type"] for n in g.values() if n["class_type"] in ("TextEncodeMOSSImageEdit", "MiniMaxH3ImageToVideo"))
                 for g in self.comfy.prompts.values()]
 
-    def test_carry_on_without_people_is_not_reanchored(self):
-        """A reference with nobody in it has no faces to bring back: no re-anchor, so no invented person"""
-        from unittest import mock
-        prev = self.root / "prev.mp4"
-        prev.write_bytes(sample_video())
-        with mock.patch("app.video_blocks._people_in", return_value=0):
-            res = self.run_job("video.extend", {"video": str(prev), "motion": "the made-up kite lifts away",
-                                                "anchor": self.still("original.png"), "checks": []}, "heavy")
-        self.assertEqual(self.kinds(), ["MiniMaxH3ImageToVideo"])
-        self.assertIn("No people appear", list(self.comfy.prompts.values())[-1]["10"]["inputs"]["prompt"])
-        self.assertEqual(len(res["files"]), 2)
-
-    def test_reanchor_that_adds_someone_is_thrown_away(self):
-        """If re-anchoring puts an extra person in the frame, the original last frame is used instead"""
-        from unittest import mock
-        prev = self.root / "prev.mp4"
-        prev.write_bytes(sample_video())
-        with mock.patch("app.video_blocks._people_in", side_effect=[1, 1, 2]):
-            self.run_job("video.extend", {"video": str(prev), "motion": "the made-up pair walks on",
-                                          "anchor": self.still("original.png"), "checks": []}, "heavy")
-        self.assertEqual(self.kinds(), ["TextEncodeMOSSImageEdit", "MiniMaxH3ImageToVideo"])
-        logged = "".join(f.read_text() for f in self.app.paths.logs.glob("vyru-*.log"))
-        self.assertIn("reanchor_skipped", logged)
-
-    def test_reanchor_that_looks_less_like_the_reference_is_thrown_away(self):
-        """If the re-anchored frame looks less like the original person, the original last frame is used"""
-        from unittest import mock
-        prev = self.root / "prev.mp4"
-        prev.write_bytes(sample_video())
-        still = self.still("original.png")
-        iid = self.app.library.add("result", "made-up fisherman", files={"image": [still]}, recipe={"asked": {"style": "realistic"}})
-        seen = []
-
-        def score(ctx, picture, refs, style):
-            seen.append(style)
-            return (True, 0.62) if Path(picture).name == "last.png" else (False, 0.12)
-        with mock.patch("app.video_blocks._people_in", return_value=1), mock.patch("app.video_blocks._face_score", score):
-            self.run_job("video.extend", {"video": str(prev), "motion": "the made-up fisherman stands up",
-                                          "anchor": iid, "checks": []}, "heavy")
-        first = list(self.comfy.prompts.values())[-1]
-        logged = "".join(f.read_text() for f in self.app.paths.logs.glob("vyru-*.log"))
-        self.assertIn("\"less_alike\": true", logged)
-        self.assertEqual(seen, ["realistic", "realistic"])        # compared with the face model of a photo
-        self.assertTrue(any(str(v).endswith("last.png") for n in first.values() for v in n["inputs"].values()))
-
     def test_a_clip_from_a_still_is_compared_with_the_still_too(self):
         """A character's clip from a still: frames are compared with the sheet and with the still"""
         from unittest import mock
@@ -139,21 +94,6 @@ class VideoTests(Base):
         with mock.patch("app.video_blocks.check_clip", fake_check):
             self.run_job("video.animate", {"image": still, "characters": [cid], "motion": "she smiles"}, "heavy")
         self.assertEqual(seen[0][0]["references"], [sheet, still])
-
-    def test_carry_on_reanchors_the_last_frame(self):
-        """Carrying on: the last frame is brought back to the original first, then animated, then joined"""
-        from unittest import mock
-        prev = self.root / "prev.mp4"
-        prev.write_bytes(sample_video())
-        anchor = self.still("original.png")
-        with mock.patch("app.video_blocks._people_in", return_value=1):
-            res = self.run_job("video.extend", {"video": str(prev), "motion": "the made-up kite dives", "anchor": anchor,
-                                                "checks": []}, "heavy")
-        kinds = [next(n["class_type"] for n in g.values() if n["class_type"] in ("TextEncodeMOSSImageEdit", "MiniMaxH3ImageToVideo"))
-                 for g in self.comfy.prompts.values()]
-        self.assertEqual(kinds, ["TextEncodeMOSSImageEdit", "MiniMaxH3ImageToVideo"])   # re-anchor, then animate
-        joined = Path(res["files"][1])
-        self.assertAlmostEqual(media.probe(self.app, joined)["duration"], 2.0, delta=0.3)
 
     def test_long_video_from_shots(self):
         """Gemma's shot list: new stills are drawn, carry-ons continue, everything is joined and put on a timeline"""

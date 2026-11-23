@@ -100,8 +100,11 @@ SCREENS.item = async (c, id) => {
       it.recipe && it.recipe.asked ? h("button", { class: "btn", onclick: () => act("again") }, "Again") : null);
   }
   if (it.kind === "result" && fc.video) {
-    const motion = h("input", { class: "grow", "aria-label": "What happens next", placeholder: "What happens next, for example the kite lifts away" });
-    mainActs.push(h("div", { class: "row grow" }, motion, h("button", { class: "btn primary", onclick: () => act("carry_on", { motion: motion.value.trim() }) }, "Carry on")),
+    const motion = h("input", { class: "grow", "aria-label": "What happens next", placeholder: "What happens next, for example from 3:15 they sit down and order" });
+    const length = carryLength();
+    const go = () => carryOn(id, { motion: motion.value.trim(), seconds: length.value() });
+    motion.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+    mainActs.push(h("div", { class: "row grow" }, motion, length.el, h("button", { class: "btn primary", onclick: go }, "Carry on")),
       h("button", { class: "btn", onclick: () => act("smooth") }, "Smoother"),
       h("button", { class: "btn", onclick: () => toVideos(id) }, "Use in a video"));
   }
@@ -240,4 +243,42 @@ function markSpot(id, label, done) {
     h("div", { class: "row" }, change, go, h("button", { class: "btn", onclick: () => close() }, "Cancel")),
     h("p", { class: "muted small" }, "Drag over the picture, or use the arrow keys, to mark the area. Only that area is redrawn; the rest stays exactly as it is."));
   close = dialog(wrap, stage);
+}
+
+// Carry on: how long (5 s to 2 min, or your own), and Gemma's question when it isn't clear what happens next
+function carryLength() {
+  const pick = h("select", { "aria-label": "How long to carry on", title: "How long the new part is" },
+    [["5", "5 seconds"], ["10", "10 seconds"], ["20", "20 seconds"], ["30", "30 seconds"], ["60", "1 minute"], ["other", "Other…"]]
+      .map(([v, label]) => h("option", { value: v }, label)));
+  let own = null;
+  const value = () => pick.value === "other" ? (own || 5) : parseInt(pick.value, 10);
+  // about five minutes for every five seconds on this card (more when a piece is made again)
+  const time = h("span", { class: "muted small", title: "How long making it takes" });
+  const showTime = () => { time.textContent = minutes(Math.ceil(value() / 5) * 300); };
+  pick.addEventListener("change", async () => {
+    if (pick.value === "other") {
+      const n = Math.round(parseFloat(await askText("How many seconds? (up to 120)", "for example 45")));
+      const o = pick.querySelector('option[value="other"]');
+      if (n >= 2) { own = Math.min(n, 120); o.textContent = `${own} seconds`; } else { pick.value = "5"; own = null; o.textContent = "Other…"; }
+    }
+    showTime();
+  });
+  showTime();
+  return { el: h("span", { class: "row" }, pick, time), value };
+}
+
+async function carryOn(id, body) {
+  const res = await api(`library/${id}/carry_on`, body).catch(() => null);
+  if (!res) return;
+  if (res.job) { started(res, res.note || "Carrying on"); return; }
+  if (!res.question) return;
+  let close;
+  const own = h("input", { class: "grow", "aria-label": "What happens next", placeholder: "Or say what happens next" });
+  const pickIt = (what) => { if (!what) return own.focus(); close(); carryOn(id, { what, at: res.at, seconds: res.seconds }); };
+  own.addEventListener("keydown", (e) => { if (e.key === "Enter") pickIt(own.value.trim()); });
+  close = dialog(h("div", { class: "card" }, h("h3", {}, res.question.text),
+    res.question.picture ? h("img", { src: res.question.picture, alt: "Where the video carries on from", class: "askpic" }) : null,
+    (res.question.choices || []).length ? h("div", { class: "row" }, res.question.choices.map((ch) => h("button", { class: "chip", onclick: () => pickIt(ch) }, ch))) : null,
+    h("div", { class: "row" }, own, h("button", { class: "btn primary", onclick: () => pickIt(own.value.trim()) }, "Carry on"),
+      h("button", { class: "btn ghost", onclick: () => close() }, "Cancel"))), own);
 }

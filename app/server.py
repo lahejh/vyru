@@ -877,6 +877,38 @@ def _item_links(app, item) -> tuple[dict | None, list[dict]]:
     return origin, children
 
 
+def carry_on(app, item: dict, body: dict, job) -> dict:
+    """The Carry on box: Gemma reads what was typed (where to start, how long, what happens next). With nothing
+    said about what happens, Vyru asks, showing the frame it starts from and Gemma's ideas for it."""
+    from . import media
+    from . import video_people as vp
+    video = Path(item["files"]["video"][0])
+    duration = media.probe(app, video)["duration"] or 0.0
+    chosen = body.get("seconds")
+    if body.get("what") is not None:      # an answer to the question: nothing left to read
+        plan = {"what": str(body["what"]).strip()[:300], "start_at": body.get("at"), "seconds": None}
+    else:
+        plan = vp.read_request(app, str(body.get("motion") or ""), duration)
+    seconds = max(2.0, min(float(plan.get("seconds") or chosen or vp.PIECE), vp.MAX_CARRY))
+    at = plan.get("start_at")
+    at = None if at in (None, "") or float(at) >= duration - 0.05 else max(0.5, float(at))
+    if not plan["what"]:
+        work = app.paths.cache / "video" / f"ask_{int(time.time() * 1000)}"
+        typical = vp.quick_typical(app, video, duration, work)
+        frame, t0 = vp.clear_frame_before(app, video, duration if at is None else at, work / "start.png", typical, duration)
+        return {"question": {"text": f"What happens next, from {vp.clock(t0)}?", "choices": vp.suggestions(app, frame),
+                             "picture": vp.picture_data(frame)}, "at": at, "seconds": seconds}
+    asked = item["recipe"].get("asked") or {}
+    params = {"video": item["id"], "motion": plan["what"], "seconds": seconds, "start_at": at}
+    for k in ("characters", "style"):
+        if asked.get(k):
+            params[k] = asked[k]
+    title = "Carry on the video" + (f" from {vp.clock(at)}" if at is not None else "") + f" ({int(round(seconds))} s)"
+    res = job(title, "video.extend", params, "heavy")
+    res["note"] = "Carrying on" + (f" from {vp.clock(at)}" if at is not None else "") + f" for {int(round(seconds))} seconds"
+    return res
+
+
 def _clip_name(app, clip: dict) -> str:
     """A clip on the timeline is called what the Library calls it; a file of your own by its file name."""
     item = app.library.get(clip["item"]) if clip.get("item") else None
@@ -1113,16 +1145,7 @@ def _library_action(app, iid, action, body):
             raise ApiError(409, "There's no video here.")
         if action == "smooth":
             return job("Smooth the video", "video.smooth", {"video": iid}, "heavy")
-        asked = item["recipe"].get("asked") or {}
-        params = {"video": iid, "motion": str(body.get("motion", "")).strip()[:300],
-                  "seconds": float(body.get("seconds") or 5)}
-        anchor = item["recipe"].get("anchor") or asked.get("anchor") or item["recipe"].get("first_frame")
-        if anchor and (Path(str(anchor)).is_file() or app.library.get(str(anchor))):
-            params["anchor"] = anchor
-        for k in ("characters", "style"):
-            if asked.get(k):
-                params[k] = asked[k]
-        return job("Carry on the video", "video.extend", params, "heavy")
+        return carry_on(app, item, body, job)
     if action == "voice":
         voice = app.library.get(str(body.get("voice") or ""))
         if not voice or voice["kind"] != "voice":

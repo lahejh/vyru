@@ -157,3 +157,4 @@ textarea.editor{font-family:inherit;font-size:15px;line-height:1.6}
 .fixedline{color:var(--muted);max-height:3em;overflow:hidden;transition:max-height .6s,opacity .6s}
 .fixedline.folded{max-height:0;opacity:0;margin:0}
 h2.plain{font-size:20px;margin:0}
+.askpic{display:block;max-width:100%;max-height:40vh;border-radius:8px;margin:8px 0}

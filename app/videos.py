@@ -217,7 +217,9 @@ Steps:
  {"op": "join"} — close the gaps so the clips play back to back
  {"op": "shorter", "seconds": N} — make this video about N seconds long
  {"op": "shorter_version", "seconds": N} — a separate, shorter copy
- {"op": "carry_on", "after": "<clip name or end>", "scenes": ["what happens", "..."]} — new scenes that continue
+ {"op": "carry_on", "after": "<clip name or end>", "scenes": [{"what": "what happens", "place": "", "seconds": N}]}
+   — new scenes that continue with the same people; "place" only when that scene moves somewhere else (for example
+   "a beach at sunset"), otherwise ""; "seconds" only when they said how long (otherwise 5)
  {"op": "build", "description": "...", "seconds": N} — a new video made from words
  {"op": "voice", "text": "...", "who": "<voice or character name, or empty>"} — a spoken line
  {"op": "sound", "describe": "...", "at": seconds or null} — a sound effect
@@ -279,12 +281,15 @@ def ask(app, t, text: str) -> dict:
         scenes = []
         for s in steps:
             if s["op"] == "carry_on":
-                scenes += [{"text": x, "seconds": 5} for x in s.get("scenes") or []]
+                for x in _scenes(s):
+                    scenes.append({"text": x["what"] + (f" (somewhere new: {x['place']})" if x["place"] else ""),
+                                   "seconds": x["seconds"]})
             elif s["op"] == "build":
                 scenes.append({"text": s.get("description", ""), "seconds": float(s.get("seconds") or 20)})
             elif s["op"] == "life":
                 scenes.append({"text": s.get("motion", ""), "seconds": 5})
-        est = int(sum(max(5, x["seconds"]) for x in scenes) / 5 * 100)
+        # about five minutes for each five seconds on PC one's 12 GB card (a real carry-on, 23 Nov 2026: 5.5 min)
+        est = int(sum(max(5, x["seconds"]) for x in scenes) / 5 * 300)
         return {"plan": {"scenes": scenes, "estimate_s": est}, "steps": steps, "reply": data.get("reply", "")}
     return do(app, t, steps, {}, reply=data.get("reply", ""))
 
@@ -351,9 +356,25 @@ def do(app, t, steps: list[dict], body: dict, reply: str = "") -> dict:
                     notes.append("Carrying on needs a video clip to continue from.")
                     continue
                 steps_ = []
-                for k, scene in enumerate(s.get("scenes") or ["The scene carries on"]):
-                    steps_.append({"name": f"Scene {k + 1}", "block": "video.extend",
-                                   "params": {"video": last.get("item") or _src(t, last), "motion": str(scene)[:300], "seconds": 5, "join": False}})
+                src = last.get("item") or _src(t, last)
+                # where the clip stops on the timeline (it may be trimmed): the new part starts there
+                try:
+                    from . import media
+                    full = media.probe(app, media.resolve_file(app, src, ("video",)))["duration"] or 0.0
+                except Exception:  # noqa: BLE001 - not readable now: from its end
+                    full = 0.0
+                stop = round(float(last.get("out") or 0), 3)
+                at = stop if 0 < stop < full - 0.05 else None
+                for k, sc in enumerate(_scenes(s)):
+                    p = {"motion": sc["what"], "seconds": sc["seconds"], "join": False}
+                    if k == 0:   # the first scene starts from your clip; the others from the scene before
+                        p.update({"video": src, "start_at": at})
+                        if sc["place"]:
+                            p["people_from"] = {"video": src, "until": at}
+                    if sc["place"]:
+                        steps_.append({"name": f"Scene {k + 1}", "block": "video.new_place", "params": {**p, "place": sc["place"]}})
+                    else:
+                        steps_.append({"name": f"Scene {k + 1}", "block": "video.extend", "params": p})
                 steps_.append({"name": "Put it in the video", "block": "timeline.place", "params": {"timeline": t.data["id"], "track": "video", "at": None, "all": True}})
                 jobs.append(_job(app, t, "Carry on the video", steps_, "heavy", body))
             elif op == "build":
@@ -400,6 +421,27 @@ def _shorter_inline(t, seconds: float) -> None:
 
 def _src(t, c) -> str:
     return c.get("src") or ""
+
+
+def _scenes(step: dict) -> list[dict]:
+    """A carry-on's scenes from Gemma, cleaned: what happens, where (only when it moves), how long."""
+    from .video_people import MAX_CARRY, PIECE
+    out = []
+    for x in step.get("scenes") or []:
+        if isinstance(x, str):
+            x = {"what": x}
+        if not isinstance(x, dict):
+            continue
+        what = str(x.get("what") or x.get("text") or "").strip()[:300]
+        place = str(x.get("place") or "").strip()[:200]
+        try:
+            secs = float(x.get("seconds") or PIECE)
+        except (TypeError, ValueError):
+            secs = PIECE
+        if what or place:
+            out.append({"what": what or "The scene carries on naturally", "place": place,
+                        "seconds": max(2.0, min(secs, MAX_CARRY))})
+    return out or [{"what": "The scene carries on naturally", "place": "", "seconds": PIECE}]
 
 
 def _voice_for(app, who) -> str | None:

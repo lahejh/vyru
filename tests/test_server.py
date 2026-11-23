@@ -146,7 +146,7 @@ class ServerTests(AppTestCase):
         c.close()
 
     def test_video_item_actions(self):
-        """A clip in the library can be carried on (same anchor), smoothed, made again and put on a timeline"""
+        """A clip in the library can be carried on, smoothed, made again and put on a timeline"""
         from app.standins import sample_video
         from PIL import Image
         still = self.root / "made_up_still.png"
@@ -166,8 +166,10 @@ class ServerTests(AppTestCase):
             self.assertEqual(code, 200, res)
             steps = self.app.jobs.get(res["job"])["steps"]
             blocks.append(steps[0]["block"])
-            if path.endswith("carry_on"):
-                self.assertEqual(steps[0]["params"]["anchor"], str(still))
+            if path.endswith("carry_on"):   # Gemma reads the box first; the people come from the video itself
+                self.assertEqual(steps[0]["params"]["motion"], "the made-up kite lifts away")
+                self.assertEqual(steps[0]["params"]["seconds"], 5.0)
+                self.assertIsNone(steps[0]["params"]["start_at"])
         self.assertEqual(blocks, ["video.extend", "video.smooth", "video.animate", "video.animate"])
         self.assertEqual(self.req("POST", f"/api/library/{vid}/variations", {})[0], 409)
         self.assertEqual(self.req("POST", f"/api/library/{pic}/smooth", {})[0], 409)

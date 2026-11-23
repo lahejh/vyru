@@ -708,8 +708,95 @@ def small_tests(say=print, parts=("home", "books", "videos", "mic", "person")) -
         pass
     except Exception as e:  # noqa: BLE001
         report(False, f"People in 3D: {type(e).__name__}: {str(e)[:200]}")
+    # 6. Carry on: a made-up video of two made-up people with a black last second (the real case of 23 Nov 2026),
+    #    carried on from a time inside it for 10 seconds, typed in words; then a time alone, which asks
+    try:
+        if "carry" not in parts:
+            raise LookupError
+        _carry_test(app, api, run, files_of, items_of, report, say, out, pid)
+    except LookupError:
+        pass
+    except Exception as e:  # noqa: BLE001
+        report(False, f"Carry on: {type(e).__name__}: {str(e)[:300]}")
     say(f"Files: {out}")
     return 1 if bad else 0
+
+
+def _carry_test(app, api, run, files_of, items_of, report, say, out, pid) -> None:
+    import shutil
+    from pathlib import Path as _P
+    from . import media
+    from . import video_people as vp
+    t0 = time.time()
+    job, secs = run(app.jobs.create("made-up pair", [{"name": "Draw", "block": "image.draw", "params": {
+        "prompt": "a realistic photo of two made-up people at a small cafe table by a window, waist up: a woman in her "
+                  "thirties with short copper-red hair in a dark green jacket on the left, and an older man with a short "
+                  "grey beard and round glasses in a navy sweater on the right, each holding a glass, daylight",
+        "style": "realistic", "people": 2, "shape": "landscape"}}], "standard", project_id=pid, start_now=True))
+    still = (items_of(job) or [None])[0]
+    if job["state"] != "done" or not still:
+        raise RuntimeError(f"no made-up picture ({job['state']}: {job.get('error_plain')})")
+    job, secs = run(app.jobs.create("made-up clip", [{"name": "Animate", "block": "video.animate", "params": {
+        "image": still, "motion": "they talk and smile at each other", "seconds": 5}}], "heavy", project_id=pid, start_now=True))
+    clip = next((f for f in files_of(job) if f.endswith(".mp4")), None)
+    if job["state"] != "done" or not clip:
+        raise RuntimeError(f"no made-up clip ({job['state']}: {job.get('error_plain')})")
+    info = media.probe(app, _P(clip))
+    work = app.paths.cache / "carry_test"
+    work.mkdir(parents=True, exist_ok=True)
+    black = work / "black.mp4"
+    media.run_ffmpeg(app, ["-f", "lavfi", "-i", f"color=black:size={info['width']}x{info['height']}:rate=24:duration=1",
+                           "-pix_fmt", "yuv420p", str(black)])
+    upload = media.join_clips(app, [_P(clip), black], work / "made_up_upload.mp4", work / "join")
+    iid = app.library.add("result", "Made-up upload", files={"video": [str(upload)]}, recipe={"uploaded": "made_up_upload.mp4"},
+                          tags=["uploaded", "video"], project_id=pid)
+    shutil.copyfile(upload, out / "carry_upload.mp4")
+    say(f"INFO  Carry on: made-up upload of {media.probe(app, upload)['duration']:.1f} s ready in {time.time() - t0:.0f} s")
+    # a time alone: Vyru asks what happens next, with the frame and Gemma's ideas
+    t1 = time.time()
+    q = api("POST", f"library/{iid}/carry_on", {"motion": "cut the video at 0:03", "seconds": 5})
+    report("question" in q and q.get("at") == 3.0, f"Carry on: a time alone asks — {(q.get('question') or {}).get('text')!r}, "
+           f"ideas {(q.get('question') or {}).get('choices')}, at {q.get('at')} ({time.time() - t1:.0f} s)")
+    # time, length and what happens, all typed
+    t1 = time.time()
+    r = api("POST", f"library/{iid}/carry_on", {"motion": "from 0:04 they clink their glasses and laugh, for 10 seconds", "seconds": 5})
+    if "job" not in r:
+        raise RuntimeError(f"asked instead of starting: {r}")
+    params = app.jobs.get(r["job"])["steps"][0]["params"]
+    report(params.get("start_at") == 4.0 and params.get("seconds") == 10.0 and "clink" in str(params.get("motion")),
+           f"Carry on: Gemma read the box in {time.time() - t1:.0f} s — start {params.get('start_at')}, {params.get('seconds')} s, "
+           f"what {params.get('motion')!r}")
+    job, secs = run(r["job"], limit=4 * 3600)
+    res = (job["steps"][0].get("result") or {})
+    files = res.get("files") or []
+    if job["state"] != "done" or len(files) < 2:
+        raise RuntimeError(f"the carry-on didn't finish ({job['state']}: {job.get('error_plain')})")
+    new, joined = _P(files[0]), _P(files[1])
+    shutil.copyfile(new, out / "carry_new_part.mp4")
+    shutil.copyfile(joined, out / "carry_joined.mp4")
+    item = app.library.get(res["items"][0])
+    rec = item["recipe"]
+    nd, jd = media.probe(app, new)["duration"], media.probe(app, joined)["duration"]
+    report(abs(res.get("started_at", 0) - 4.0) < 0.2 and abs(jd - (res.get("started_at", 0) + nd)) < 0.5,
+           f"Carry on: started at {res.get('started_at')} s; new part {nd:.1f} s in {rec.get('pieces')} pieces; joined {jd:.1f} s; "
+           f"made in {secs / 60:.0f} min")
+    people = vp.people_of_video(app, upload, 4.0, None)
+    for p in people["people"]:
+        shutil.copyfile(p["sheet"], out / f"carry_{p['name'].lower().replace(' ', '_')}_sheet.png")
+    if _P(people.get("folder", "")).joinpath("moments.jpg").is_file():
+        shutil.copyfile(_P(people["folder"]) / "moments.jpg", out / "carry_moments.jpg")
+    report(len(people["people"]) == 2, f"Carry on: people found {len(people['people'])} "
+           f"({sum(1 for p in people['people'] if p['in_scene'])} in the scene), style {people['style']}, "
+           f"{len(people['frames'])} pictures in {people['seconds']} s")
+    details = rec.get("details") or {}
+    (out / "carry_details.json").write_text(json.dumps({"details": details, "beats": rec.get("beats")}, indent=1), encoding="utf-8")
+    report(bool(details.get("people")) and bool(details.get("place")), f"Carry on: Gemma's details — place {details.get('place')!r}; "
+           f"people {details.get('people')}; look {details.get('look')!r}")
+    checks = (item.get("data") or {}).get("checks") or {}
+    report("review" not in item["tags"], f"Carry on: the people check — ok {checks.get('ok')}, tries {checks.get('tries')}, "
+           f"why {checks.get('why')}")
+    frames = media.sample_frames(app, joined, work / "joined_frames", n=8)
+    vp.contact_sheet(frames, out / "carry_joined_frames.jpg", width=384, columns=4)
 
 
 MPFB_INFO = r'''
