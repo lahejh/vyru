@@ -146,6 +146,9 @@ def check(say=print, appdata: str | None = None, roots: list[str] | None = None,
     if not installed:
         return 1
     open_now = (pids or running_pids)()
+    if clear_vyru_parts and not open_now:   # the parts are in your model: nothing to do until it is open
+        say("WAIT  SketchUp isn't open: open the model with Vyru's parts in it, then ask again (nothing was started)")
+        return 1   # never 3: the build helper would take 3 as "Vyru is open" and run the full real check later
     if open_now:
         hello = _hello(port, 4, client_factory)
         if hello and clear_vyru_parts:   # with your OK: only the groups Vyru made are taken out (one undo step)

@@ -78,3 +78,9 @@ class SketchUpCheckTests(unittest.TestCase):
         code = self.run_check(pids=lambda: [4242], launch=lambda exe: None, clear_vyru_parts=True)
         self.assertEqual(code, 0)
         self.assertEqual(self.su.parts, {})
+
+    def test_clearing_parts_never_starts_sketchup(self):
+        started = []
+        code = self.run_check(pids=lambda: [], launch=lambda exe: started.append(exe), clear_vyru_parts=True)
+        self.assertEqual(code, 1)
+        self.assertEqual(started, [])
