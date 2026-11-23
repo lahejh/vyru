@@ -154,9 +154,21 @@ def comfy_places(comfy) -> dict:
     if "--base-directory" in argv and argv.index("--base-directory") + 1 < len(argv):
         base = Path(argv[argv.index("--base-directory") + 1])
     main = Path(argv[0]) if argv else None
-    code = main.parent if main and main.name == "main.py" else None
-    nodes = next((p for p in ([base / "custom_nodes"] if base else []) + ([code / "custom_nodes"] if code else [])
+    code = main.parent if main and main.name == "main.py" and main.is_absolute() else None
+    listed = []   # ComfyUI's own list of its folders (absolute paths)
+    for path in ("/internal/folder_paths", "/api/internal/folder_paths"):
+        try:
+            fp = comfy.get(path, timeout=30) or {}
+            listed = [Path(x) for x in (fp.get("custom_nodes") or [[]])[0]] if isinstance((fp.get("custom_nodes") or [[]])[0], list) \
+                else [Path(x) for x in (fp.get("custom_nodes") or [])]
+            if listed:
+                break
+        except Exception:  # noqa: BLE001
+            continue
+    nodes = next((p for p in listed + ([base / "custom_nodes"] if base else []) + ([code / "custom_nodes"] if code else [])
                   if p.is_dir()), None)
+    if nodes and not code:
+        code = nodes.parent
     pythons = []
     for root in [b for b in (base, code, code.parent if code else None) if b]:
         pythons += [root / ".venv" / "Scripts" / "python.exe", root / "python_embeded" / "python.exe",
