@@ -461,6 +461,27 @@ class CurvedShapeTests(unittest.TestCase):
         self.assertAlmostEqual(handle[0][0], 0, places=3)            # joins the mug at x = 0, top and bottom
         self.assertAlmostEqual(handle[-1][0], 0, places=3)
 
+    def test_real_check_findings(self):
+        """From the real check on the PC: a mug handle set into the cup is not 'the same space'; a vase asked
+        with a belly and a neck but drawn straight is a problem Gemma is asked to fix; a towel ring's bar is
+        kept thin (Gemma asked for 65 mm on an 18 cm ring)"""
+        mug = {"parts": [
+            {"name": "cup body", "shape": "turned", "size_mm": [109.09, 85.0, 100.0], "position_mm": [0, 0, 0],
+             "profile_mm": [[100, 0], [94.4, 11.1], [88.9, 22.2], [88.9, 77.8], [94.4, 88.9], [100, 100]], "wall_mm": 6},
+            {"name": "handle", "shape": "handle", "size_mm": [36.36, 14.57, 66.67], "position_mm": [83.64, 66.79, 22.22],
+             "bar_mm": 12}]}
+        found = d3.problems(d3.clean_spec(mug, None))
+        self.assertFalse(any("same space" in f for f in found), found)
+        vase = {"parts": [{"name": "base", "shape": "turned", "size_mm": [140, 140, 300], "position_mm": [0, 0, 0],
+                           "profile_mm": [[140, h] for h in range(0, 301, 20)], "wall_mm": 12}]}
+        spec = d3.clean_spec(vase, None)
+        found = d3.problems(spec, what="a made-up tall clay vase with a round belly, a narrow neck and a flared lip")
+        self.assertTrue(any("straight all the way up" in f and "belly" in f for f in found), found)
+        self.assertEqual(d3.problems(spec, what="a made-up straight tea cup"), [])     # straight is right here
+        ring = d3.clean_spec({"parts": [{"name": "towel ring", "shape": "ring", "size_mm": [180, 43.33, 188.57],
+                                         "position_mm": [0, 0, 0], "bar_mm": 65}]}, None)
+        self.assertEqual(ring["parts"][0]["bar_mm"], 30.0)
+
     def test_a_side_handle_touching_the_body_is_fine_and_one_in_the_air_is_not(self):
         spec = d3.clean_spec(self.MUG, None)
         self.assertEqual(d3.problems(spec), [])

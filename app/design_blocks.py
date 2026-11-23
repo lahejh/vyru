@@ -136,7 +136,7 @@ def _design_build(ctx, params):
     gemma = _gemma(ctx)
     raw = gemma.json(first, d3.SPEC_SCHEMA, temperature=0.3, images=images or None)
     spec = d3.clean_spec(raw, sizes)
-    found = d3.problems(spec)
+    found = d3.problems(spec, what=what)
     log = {"found": found, "rounds": 0}
     for _ in range(2):   # Gemma fixes what Vyru found; the version with the fewest problems is kept
         if not found:
@@ -147,7 +147,7 @@ def _design_build(ctx, params):
             spec2 = d3.clean_spec(raw2, sizes)
         except PlainError:
             continue
-        found2 = d3.problems(spec2)
+        found2 = d3.problems(spec2, what=what)
         if len(found2) < len(found):
             raw, spec, found = raw2, spec2, found2
     if found:
@@ -159,13 +159,13 @@ def _design_build(ctx, params):
             settled, done = d3.settle(spec)
             log["settled"] += done
             spec = d3.clean_spec(settled, sizes)
-            left = d3.problems(spec)
+            left = d3.problems(spec, what=what)
             if len(left) < best[0]:
                 best = (len(left), spec)
             if not left or not done:
                 break
         spec = best[1]
-    log["left"] = d3.problems(spec)
+    log["left"] = d3.problems(spec, what=what)
     spec = _material_specs(ctx.app, spec, params.get("material"))
     did = ctx.app.library.add("place", (what[:1].upper() + what[1:])[:80], data={"spec": spec, "history": [],
                                                                                  "sizes_mm": sizes, "what": what},

@@ -399,6 +399,78 @@ class LipSyncTests(Base):
         self.assertIn("couldn't find a mouth", self.app.jobs.get(jid)["error_plain"])
 
 
+class MouthMotionTests(Base):
+    """Is the mouth really moving? A clip where only the mouth opens and shuts passes; one where the whole head
+    sways but the mouth stays shut (what an LTX-2.3 clip did in the real check) does not"""
+
+    def clip(self, name, talking):
+        from PIL import ImageDraw
+        folder = self.root / name
+        folder.mkdir()
+        for k in range(36):
+            im = Image.new("RGB", (640, 480), (200, 220, 240))
+            d = ImageDraw.Draw(im)
+            dx = 0 if talking else int(12 * np.sin(k / 3))
+            d.ellipse((200 + dx, 100, 440 + dx, 400), fill=(230, 120, 40))           # the head
+            d.ellipse((260 + dx, 180, 300 + dx, 220), fill=(20, 20, 20))             # eyes
+            d.ellipse((340 + dx, 180, 380 + dx, 220), fill=(20, 20, 20))
+            open_ = (k % 6) * 6 if talking else 0
+            d.ellipse((290 + dx, 300 - open_ // 2, 350 + dx, 306 + open_), fill=(60, 10, 10))   # the mouth
+            im.save(folder / f"{k:03d}.png")
+        out = self.root / f"{name}.mp4"
+        media.run_ffmpeg(self.app, ["-framerate", "24", "-i", str(folder / "%03d.png"), "-pix_fmt", "yuv420p", str(out)])
+        return out
+
+    def test_mouth_motion(self):
+        from unittest import mock
+        from app import lipsync
+        with mock.patch.object(lipsync, "find_mouth", return_value=(290, 296, 350, 312)):
+            talking = lipsync.mouth_motion(self.app, self.clip("talking", True))
+            swaying = lipsync.mouth_motion(self.app, self.clip("swaying", False))
+        self.assertTrue(talking["moves"], talking)
+        self.assertFalse(swaying["moves"], swaying)
+
+
+class TimelineLipSyncTests(LipSyncTests):
+    """On the timeline: "Make the mouth follow the voice" uses the voice under the picture (only the overlapping
+    part), and the talking clip takes the place of that part of the picture; one undo puts the picture back"""
+
+    def test_from_the_timeline(self):
+        from unittest import mock
+        from app import lipsync
+        from app.server import route
+        self.fake_rhubarb()
+        t = Timeline.new(self.app, "made-up")
+        pic = t.add_clip("video", self.still(), start=0, seconds=4)
+        a = self.root / "made_up_line.wav"
+        a.write_bytes(sample_wav(3.0, 48000, 300))
+        t.add_clip("voice", str(a), start=1.0)
+        res = route(self.app, "POST", f"/api/timelines/{t.data['id']}/lipsync", {}, {"clip": pic["id"]})
+        params = self.app.jobs.get(res["job"])["steps"][0]["params"]
+        self.assertEqual((params["audio_from"], params["audio_to"], params["at"]), (0.0, 3.0, 1.0))
+        params["poll"] = 0.02
+        with mock.patch.object(lipsync, "find_mouth", return_value=(380, 260, 460, 300)):
+            self.app.runner.run_next()
+        job = self.app.jobs.get(res["job"])
+        self.assertEqual(job["state"], "done", job["error_plain"])
+        t = Timeline.load(self.app, t.data["id"])
+        video = sorted(t.track("video")["clips"], key=lambda c: c["start"])
+        self.assertEqual([c["kind"] for c in video], ["image", "video"], video)     # picture until 1 s, then it talks
+        self.assertEqual(video[0]["out"], 1.0)
+        self.assertAlmostEqual(video[1]["out"], 3.0, delta=0.2)
+        self.assertEqual(video[1]["volume_db"], -40.0)                       # the voice track plays, not twice
+        t.undo()
+        self.assertEqual([c["id"] for c in t.track("video")["clips"]], [pic["id"]])
+
+    def test_needs_a_voice_under_it(self):
+        from app.server import ApiError, route
+        t = Timeline.new(self.app, "made-up")
+        pic = t.add_clip("video", self.still(), start=0, seconds=4)
+        with self.assertRaises(ApiError) as e:
+            route(self.app, "POST", f"/api/timelines/{t.data['id']}/lipsync", {}, {"clip": pic["id"]})
+        self.assertIn("voice under this clip", str(e.exception))
+
+
 class LtxGraphTests(unittest.TestCase):
     def test_ltx_lipsync_graph(self):
         """LTX-2.3 lip sync: the GGUF model, the given voice kept (noise mask 0), 8k+1 frames, the voice in the clip"""

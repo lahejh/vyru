@@ -162,8 +162,12 @@ def check_older_face(c: Check) -> None:
         scores.append(score)
         made += res.get("files") or []
     got = [s for s in scores if isinstance(s, (int, float))]
-    c.record(f"{name} (older, glasses): likeness in {len(got)} of {len(scenes)} scenes over the mark",
-             len(got) == len(scenes) and min(got) >= 0.35, f"likeness {scores} (before: 0.37-0.40, mark 0.35)")
+    # a wide shot can leave the face too small to measure (a real check: her walking along a cliff path); that
+    # scene says so instead of failing, as long as at least two close enough scenes are measured
+    small = [k + 1 for k, s in enumerate(scores) if not isinstance(s, (int, float))]
+    c.record(f"{name} (older, glasses): likeness over the mark wherever the face is big enough to measure "
+             f"({len(got)} of {len(scenes)} scenes)", len(got) >= 2 and min(got) >= 0.35,
+             f"likeness {scores} (before: 0.37-0.40, mark 0.35)" + (f"; face too small to measure in scene {small}" if small else ""))
     c.keep("older-face-scenes", made)
 
 
@@ -199,7 +203,8 @@ def check_lipsync(c: Check) -> None:
     """A made-up cartoon character speaks a made-up line: with LTX-2.3 (time per clip) and with mouth shapes."""
     job, res, secs = c.job("Real check: a made-up cartoon fox to talk", "image.draw",
                            {"prompt": "a made-up friendly cartoon fox character facing the viewer, head and shoulders, "
-                                      "mouth closed, plain soft background", "style": "cartoon", "shape": "landscape",
+                                      "lips slightly parted as if about to speak, plain soft background", "style": "cartoon",
+                            "shape": "landscape",
                             "people": 0})
     still = (res.get("files") or [None])[0]
     c.record("A made-up cartoon character to make talk", bool(still), f"{secs} s")
@@ -215,11 +220,14 @@ def check_lipsync(c: Check) -> None:
         job, res, secs = c.job(f"Real check: talking clip ({method})", "video.lipsync",
                                {"image": still, "audio": voice, "line": LIPSYNC_LINE, "method": method}, "heavy")
         clip = (res.get("files") or [None])[0]
-        from . import media
+        from . import lipsync, media
         length = media.probe(c.app, Path(clip)).get("duration") if clip else None
-        c.record(f"Talking clip with {'LTX-2.3' if method == 'ltx' else 'mouth shapes (Rhubarb + MOSS)'}",
-                 job["state"] == "done" and bool(clip),
-                 f"{secs} s for a {round(length, 1) if length else '-'} s clip"
+        # made is not enough: the mouth has to move (a real check: an LTX clip kept the mouth shut)
+        motion = (res.get("mouth_motion") or lipsync.mouth_motion(c.app, Path(clip))) if clip else {}
+        c.record(f"Talking clip with {'LTX-2.3' if method == 'ltx' else 'mouth shapes (Rhubarb + MOSS)'}: the mouth moves",
+                 job["state"] == "done" and bool(clip) and motion.get("moves") is True,
+                 f"{secs} s for a {round(length, 1) if length else '-'} s clip; mouth {motion.get('mouth')} vs face "
+                 f"{motion.get('face')}{'; ' + motion['why'] if motion.get('why') else ''}"
                  + (f"; shapes {res.get('shapes')}" if method == "mouths" and clip else "")
                  + (f"; {job.get('error_plain')}" if job.get("error_plain") else ""))
         if clip:

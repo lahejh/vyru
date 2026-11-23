@@ -371,7 +371,7 @@ LTX_CONNECTORS = "ltx-2.3-22b-distilled_embeddings_connectors.safetensors"
 LTX_VIDEO_VAE = "ltx-2.3-22b-distilled_video_vae.safetensors"
 LTX_AUDIO_VAE = "ltx-2.3-22b-distilled_audio_vae.safetensors"
 LTX_SIGMAS = "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"   # the distilled model's 8 steps
-LTX_NEGATIVE = "blurry, low quality, still frame, frozen face, distorted mouth, extra limbs, text, watermark"
+LTX_NEGATIVE = "blurry, low quality, still frame, frozen face, closed mouth, scene cut, distorted mouth, extra limbs, text, watermark"
 
 
 def ltx_frames(seconds: float, fps: int = 24) -> int:
@@ -379,7 +379,7 @@ def ltx_frames(seconds: float, fps: int = 24) -> int:
     return max(9, int(round(seconds * fps / 8.0)) * 8 + 1)
 
 
-def ltx_lipsync(seconds: float = 5.0, width: int = 768, height: int = 512, fps: int = 24, image_strength: float = 0.85) -> dict:
+def ltx_lipsync(seconds: float = 5.0, width: int = 768, height: int = 512, fps: int = 24, image_strength: float = 0.7) -> dict:
     """LTX-2.3 distilled (GGUF, fits 12 GB with offloading): Picture 1 starts the clip and the voice is given
     (its latent is kept, not redrawn), so the character talks in time with it. From ComfyUI's own LTX-2.3
     image + audio template, one stage (no upscaler)."""
@@ -405,7 +405,7 @@ def ltx_lipsync(seconds: float = 5.0, width: int = 768, height: int = 512, fps: 
         "17": _n("SetLatentNoiseMask", samples=["15", 0], mask=["16", 0]),
         "18": _n("LTXVConcatAVLatent", video_latent=["12", 0], audio_latent=["17", 0]),
         "19": _n("RandomNoise", noise_seed=42),
-        "20": _n("KSamplerSelect", sampler_name="euler"),
+        "20": _n("KSamplerSelect", sampler_name="euler_ancestral_cfg_pp"),   # as ComfyUI's IA2V template (plain euler froze the mouth)
         "21": _n("ManualSigmas", sigmas=LTX_SIGMAS),
         "22": _n("CFGGuider", model=["4", 0], positive=["10", 0], negative=["10", 1], cfg=1.0),
         "23": _n("SamplerCustomAdvanced", noise=["19", 0], guider=["22", 0], sampler=["20", 0], sigmas=["21", 0],

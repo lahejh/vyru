@@ -201,6 +201,36 @@ class Timeline:
             return c, second
         return self._edit(fn)
 
+    def put_over(self, cid: str, src: str, start: float, item: str | None = None) -> dict:
+        """Lay a made clip (the talking version of a picture) over part of a clip on the video track: the part it
+        covers is cut out, the rest stays. Its own sound is turned right down, since the voice track plays. One undo step."""
+        path = Path(src)
+        length = float(media.probe(self.app, path)["duration"] or 0) if path.is_file() else 0.0
+        if length <= 0:
+            raise PlainError("The talking clip isn't there.", "file_missing")
+
+        def fn():
+            t, c = self.find(cid)
+            if t["kind"] != "video":
+                raise PlainError("Only clips on the video track can talk.", "wrong_track")
+            a, b = float(start), float(start) + length
+            c0, c1 = c["start"], c["start"] + clip_length(c)
+            keep = []
+            if a - c0 >= 0.2:   # the part before stays
+                before = copy.deepcopy(c)
+                before.update(id=_id(), out=round(c["in"] + (a - c0), 3), fade_out=0.0)
+                keep.append(before)
+            if c1 - b >= 0.2:   # and the part after
+                after = copy.deepcopy(c)
+                after.update(id=_id(), start=round(b, 3), **{"in": round(c["in"] + (b - c0), 3)}, fade_in=0.0)
+                keep.append(after)
+            t["clips"].remove(c)
+            new = {"id": _id(), "src": str(path), "kind": "video", "start": round(a, 3), "in": 0.0, "out": round(length, 3),
+                   "source_length": round(length, 3), "fade_in": 0.0, "fade_out": 0.0, "volume_db": -40.0, "item": item}
+            t["clips"].extend(keep + [new])
+            return new
+        return self._edit(fn)
+
     def remove(self, cid: str) -> None:
         def fn():
             t, c = self.find(cid)

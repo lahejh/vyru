@@ -97,6 +97,55 @@ def mouth_box(box, size, grow: float = 0.6) -> tuple[int, int, int, int]:
             min(size[0], int(x1 + grow * w / 2)), min(size[1], int(y1 + grow * h)))
 
 
+def _shift(ref, img) -> tuple[int, int]:
+    """How far img has moved against ref (whole pixels, phase correlation): the head's own movement."""
+    import numpy as np
+    a, b = ref - ref.mean(), img - img.mean()
+    r = np.fft.fft2(a) * np.conj(np.fft.fft2(b))
+    r /= np.abs(r) + 1e-9
+    c = np.abs(np.fft.ifft2(r))
+    dy, dx = np.unravel_index(int(c.argmax()), c.shape)
+    h, w = c.shape
+    return (-(dx - w if dx > w // 2 else dx), -(dy - h if dy > h // 2 else dy))
+
+
+def mouth_motion(app, clip: Path) -> dict:
+    """Does the mouth really move? Each frame is lined up with the first by the face around the mouth (so a
+    swaying head doesn't count), then the mouth's change from frame to frame is set against the face just above
+    it. A real check: an LTX-2.3 clip moved the head but kept the mouth shut; the mouth-shapes clip moved it."""
+    from PIL import Image
+    import numpy as np
+    from . import media
+    work = Path(app.paths.cache) / "lipsync" / f"motion_{int(time.time() * 1000)}"
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        media.run_ffmpeg(app, ["-ss", "0.5", "-i", str(clip), "-vf", "fps=12", str(work / "%04d.png")])
+        frames = sorted(work.glob("*.png"))
+        if len(frames) < 6:
+            return {"moves": None, "why": "too short to tell"}
+        first = Image.open(frames[0]).convert("RGB")
+        found = find_mouth(app, first)
+        if not found:
+            return {"moves": None, "why": "no mouth found"}
+        W, H = first.size
+        x0, y0, x1, y1 = mouth_box(found, first.size, grow=0.3)
+        w, h = x1 - x0, y1 - y0
+        fx0, fy0, fx1, fy1 = max(0, x0 - w), max(0, y0 - 3 * h), min(W, x1 + w), min(H, y1 + h)   # the face around it
+        grey = [np.asarray(Image.open(f).convert("L"), float) for f in frames]
+        ref = grey[0][fy0:fy1, fx0:fx1]
+        mouth, face = [], []
+        for g in grey:
+            dx, dy = _shift(ref, g[fy0:fy1, fx0:fx1])
+            dx, dy = int(np.clip(dx, -x0, W - x1)), int(np.clip(dy, -max(0, y0 - 2 * h), H - y1))
+            mouth.append(g[y0 + dy:y1 + dy, x0 + dx:x1 + dx])
+            face.append(g[max(0, y0 - 2 * h) + dy:max(1, y0 - h // 2) + dy, x0 + dx:x1 + dx])
+        dm = float(np.abs(np.diff(np.stack(mouth), axis=0)).mean())
+        du = float(np.abs(np.diff(np.stack(face), axis=0)).mean()) if face[0].size else 0.0
+        return {"moves": dm >= 1.0 and dm >= 1.5 * (du + 0.5), "mouth": round(dm, 2), "face": round(du, 2)}
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def compose(still: Path, mouths: dict[str, Path], box, cues: list[dict], audio: Path, out: Path, app,
             fps: int = FPS) -> Path:
     """The clip: the picture with the mouth for every frame (soft edges), and the voice."""
@@ -109,7 +158,7 @@ def compose(still: Path, mouths: dict[str, Path], box, cues: list[dict], audio: 
     feather.paste(inner, (4, 4))
     feather = feather.filter(ImageFilter.GaussianBlur(3))
     crops = {k: Image.open(p).convert("RGB").resize(base.size).crop(box) for k, p in mouths.items()}
-    end = max([c["end"] for c in cues] + [0.5])
+    end = max([c["end"] for c in cues] + [0.5, float(media.probe(app, audio).get("duration") or 0)])   # as long as the voice
     work = Path(app.paths.cache) / "lipsync" / f"frames_{int(time.time() * 1000)}"
     work.mkdir(parents=True, exist_ok=True)
     try:

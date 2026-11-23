@@ -61,7 +61,10 @@ def spec_messages(what: str, sizes: dict, notes: str = "", materials: list[str] 
             "parts as make the design recognisable. Boards, panels, tops, shelves, doors and drawer fronts are "
             "thin: their smallest side is the board thickness (about 18 mm for wood unless the design says "
             "otherwise). The front is at y = 0: knobs and handles sit in front of it, at negative y; back panels sit at "
-            "the back, at the largest y. Parts touch the part they are fixed to; they don't float or sit inside each other. If "
+            "the back, at the largest y. Something fixed to a wall has the wall at the back (the largest y): what lies flat "
+            "against the wall (a wall plate, a bracket) is a thin box in y at the back, and what hangs from it is in front of "
+            "it, not on the floor. Round parts always stand upright (their round side faces up). "
+            "Parts touch the part they are fixed to; they don't float or sit inside each other. If "
             "materials are wanted, use those exact names for the parts they suit. List each material once with an "
             "RGB colour (0..1) and a finish (matte, satin, honed or polished). Answer in JSON only.")},
         {"role": "user", "content": json.dumps({"design": what, "overall_size_mm": sizes, "notes": notes,
@@ -122,7 +125,9 @@ def clean_spec(raw: dict, sizes_mm: dict | None) -> dict:
                     part["wall_mm"] = round(max(0.0, min(float(p["wall_mm"]), min(size[0], size[2]) / 4)), 2)
         if part["shape"] in BARS:
             bar = float(p.get("bar_mm") or size[1])
-            part["bar_mm"] = round(max(1.0, min(bar, size[0] / 2, size[2] / 2)), 2)
+            # a bent bar is thin next to its loop (a real check: a 65 mm bar on an 18 cm towel ring)
+            share = 3 if part["shape"] == "handle" else 6
+            part["bar_mm"] = round(max(1.0, min(bar, min(size[0], size[2]) / share)), 2)
             part["size_mm"][1] = max(part["size_mm"][1], part["bar_mm"])
         if part["shape"] in ("cylinder", "cone", "sphere", "turned") and abs(size[0] - size[1]) <= 0.02 * max(size[0], size[1]):
             part["round"] = True   # round as Gemma drew it: kept round (see problems)
@@ -396,6 +401,17 @@ def _shared(a: dict, b: dict) -> float:
     return v
 
 
+def _solid_share(a: dict, b: dict) -> float:
+    """How much of either part lies inside the other, by their real shapes (a mug's C handle has its ends set
+    into the cup, but its box overlaps the cup by far more)."""
+    best = 0.0
+    for x, y in ((a, b), (b, a)):
+        pts = _points(x)
+        if len(pts):
+            best = max(best, float(_inside_solid(y, pts, 0.0).mean()))
+    return best
+
+
 def _floating(parts: list[dict], tol: float) -> list[dict]:
     """Parts not connected to the floor through parts that touch each other."""
     held = [p for p in parts if p["position_mm"][2] <= tol]
@@ -409,10 +425,22 @@ def _floating(parts: list[dict], tol: float) -> list[dict]:
     return [p for p in parts if p not in held]
 
 
-def problems(spec: dict, tol: float = 2.0) -> list[str]:
+CURVE_WORDS = re.compile(r"\b(belly|bellied|neck|flare[ds]?|flaring|taper(s|ed|ing)?|bulb(ous)?|bulg\w*|waist(ed)?|"
+                         r"hourglass|curv\w*|rounded|swell\w*|lip|dome[ds]?|egg|gourd|pear)\b", re.I)
+
+
+def problems(spec: dict, tol: float = 2.0, what: str = "") -> list[str]:
     """What a person would notice at once: parts floating in the air, small parts hidden inside others,
-    two parts filling the same space. Rotated parts are judged by their unrotated box."""
+    two parts filling the same space, a turned part left straight when the words ask for a curved outline.
+    Rotated parts are judged by their unrotated box."""
     parts, out, hidden = spec["parts"], [], set()
+    if CURVE_WORDS.search(what or ""):
+        for p in parts:
+            prof = p.get("profile") or []
+            if p["shape"] == "turned" and prof and max(w for w, _ in prof) - min(w for w, _ in prof) < 0.08:
+                out.append(f"'{p['name']}' is straight all the way up, but the design asks for a curved outline "
+                           f"({', '.join(sorted({m.group(0).lower() for m in CURVE_WORDS.finditer(what)}))}): give "
+                           "profile_mm different widths at different heights")
     for p in _floating(parts, tol):
         below = [q["position_mm"][2] + q["size_mm"][2] for q in parts if q is not p and
                  q["position_mm"][2] + q["size_mm"][2] <= p["position_mm"][2] + tol]
@@ -446,7 +474,8 @@ def problems(spec: dict, tol: float = 2.0) -> list[str]:
                 continue
             if any(_faces_front(x, parts) and _sticks_out_front(x, parts) for x in (a, b)):
                 continue   # a knob or handle set a little into the front it is fixed to is normal
-            if _shared(a, b) > 0.5 * min(_volume(a), _volume(b)):
+            curved = any(x["shape"] in BARS + ("turned",) for x in (a, b))
+            if (_solid_share(a, b) > 0.5) if curved else (_shared(a, b) > 0.5 * min(_volume(a), _volume(b))):
                 out.append(f"'{a['name']}' and '{b['name']}' fill the same space")
     return out
 
