@@ -66,6 +66,15 @@ def gender_of(text: str) -> str | None:
     return None
 
 
+# colour words that are also Danbooru tags for food or fluids: in a close-up, "(cream shirt:1.3)" put white drops
+# on a woman's face (a real check, 23 Nov 2026), so these colours are said another way in tags
+TAG_COLOUR = {"cream": "beige"}
+
+
+def _safe_colour(tag: str) -> str:
+    return re.sub(r"\b(" + "|".join(TAG_COLOUR) + r")\b", lambda m: TAG_COLOUR[m.group(1).lower()], tag, flags=re.I)
+
+
 def outfit_tags(text: str) -> tuple[list[str], list[str]]:
     """Weighted '(colour garment:1.3)' tags and the drift colours of the same garments for the negative."""
     tags, drift = [], []
@@ -73,7 +82,7 @@ def outfit_tags(text: str) -> tuple[list[str], list[str]]:
                      + "|".join(GARMENTS) + r")s?\b", re.I)
     for m in pat.finditer(text or ""):
         colour, base, garment = m.group(1).lower(), m.group(2).lower(), m.group(3).lower()
-        tag = f"({colour} {garment}:1.3)"
+        tag = _safe_colour(f"({colour} {garment}:1.3)")
         if tag not in tags:
             tags.append(tag)
             drift += [f"{d} {garment}" for d in DRIFT.get(base, ()) if f"{d} {garment}" not in drift]
@@ -137,6 +146,9 @@ def character_tags(card: dict, back_view: bool = False) -> tuple[list[str], list
     return tags, neg
 
 
+GARMENT_WEIGHT = re.compile(r"^\(([^:()]+):1\.\d+\)$")
+
+
 SHOT_TAGS = (("extreme close", "extreme close-up"), ("close", "close-up, portrait"), ("medium", "upper body"),
              ("full", "full body"), ("wide", "wide shot, scenery"), ("bird", "from above, wide shot"),
              ("low", "from below"), ("over-the-shoulder", "over the shoulder"))
@@ -164,9 +176,13 @@ def panel_tags(panel: dict, cards: list[dict], style_tags: str = "") -> tuple[st
     placement = panel.get("placement") or {}
     pos = [NOVA_QUALITY, count_tags(cards), shot_tags(panel.get("shot"))]
     neg = [NOVA_NEGATIVE]
+    close = "close" in (panel.get("shot") or "").lower()
     for c in cards:
         back = (placement.get(c.get("name"), {}) or {}).get("facing") == "away"
         tags, n = character_tags(c, back_view=back)
+        tags = [_safe_colour(t) for t in tags]
+        if close:   # clothes are mostly out of a close-up: said plainly, so their colours don't spill onto the face
+            tags = [GARMENT_WEIGHT.sub(r"\1", t) for t in tags]
         pos += tags
         neg += n
         if (c.get("avoid") or "").strip():   # colours this character drifted to before

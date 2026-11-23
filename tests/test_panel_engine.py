@@ -444,3 +444,18 @@ class SafeRatingTests(unittest.TestCase):
             self.assertIn(words, neg)
             self.assertIn(words, ANIMA_NEGATIVE)
         self.assertIn("safe.", ANIMA_QUALITY)
+
+
+class CloseUpColourTests(unittest.TestCase):
+    def test_a_cream_shirt_stays_off_the_face(self):
+        """A real check: '(cream shirt:1.3)' in a close-up put white drops on the face. Cream is said as beige in
+        tags, and clothes in a close-up lose their extra weight"""
+        from app.story.tags import panel_tags
+        card = {"name": "Mira", "appearance": "a made-up 27-year-old woman with short silver hair, a dark green coat, "
+                                              "a cream shirt and black trousers"}
+        close, _ = panel_tags({"shot": "close-up"}, [card])
+        wide, _ = panel_tags({"shot": "full shot"}, [card])
+        self.assertNotIn("cream", close + wide)
+        self.assertIn("beige shirt", close)
+        self.assertNotIn("(beige shirt:1.3)", close)
+        self.assertIn("(beige shirt:1.3)", wide)
