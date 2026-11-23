@@ -1,4 +1,4 @@
-# Vyru — status (one file; replaces setup-and-status and build-handoff, 23 Nov 2026)
+# Vyru — status (one file; replaces setup-and-status, build-handoff and the UI review, 23 Nov 2026)
 Technical facts and decisions only. No story content. A new chat can carry on from here.
 
 ## Rules
@@ -31,6 +31,10 @@ Technical facts and decisions only. No story content. A new chat can carry on fr
 ## Built in the 30-item build (22–23 Nov 2026)
 Checks without fixed lists (repeats, busy places, counting any kind of thing, style kinds, letters on asked things), game spotting by behaviour, steadier older-face likeness, curved 3D parts, materials starter set, space-saving backups, ComfyUI update report, pass-mark recheck after model updates, long-novel search, months-of-use cleanup test, doc cleanup, lip sync (LTX-2.3 + mouth shapes), manhwa panel engine (Anima → Nova, look test, two versions per panel, contact sheets, picks, reader page, lettering, special panels, true-scale layouts, character prompt rules, LoRA recipe, model cards), template example pictures, live Queue timer; delete/edit/select all for results; jobs wait (and say why) instead of failing when ComfyUI or Ollama restarts or the card is full; the simpler screens (Make with one prompt bar and a Just made feed, picture page with main actions first, More menu in the rail, Queue pill, chapter review, timeline lip sync).
 
+## Waiting for the user
+- Restart Vyru for the new screens. A real game during a job; SketchUp: press Update the add-on in System (1.2) and try a curved design; LoRA training in HBL (later).
+- Test panels from real-check runs 107 and 110 (real-check project, "Chapter 1 panel 2", seeds 41/42) had white drops on the face; can be deleted.
+
 ## Known limits
 - The face measure is weak when the face looks down (0.25 for a clearly matching face).
 - 3D: Gemma's designs vary run to run (last run: mug right; vase lip a wide flat disc; towel ring's plate at the bottom). Round parts always stand upright.
@@ -42,6 +46,6 @@ Checks without fixed lists (repeats, busy places, counting any kind of thing, st
 
 ## How to work on the PC
 - The chat's device shell is a Linux VM that sees only `C:\Vyru`. Ask for delete permission on `C:\Vyru` at the start of a session (Git needs it). The safety check refused access to ComfyUI's own log folder — don't ask again.
-- Windows work goes through the build helper (`BuildHelper.bat`, user starts it): `inbox\NN-name.request` with `{"run": "selfcheck"|"realcheck"|"check-installed"|"setup"}`; output `logs\helper-NN-name.txt`, exit code in `inbox\NN-name.done`. A real check that finds Vyru open waits and retries every minute. Modes via `inbox\realcheck-mode.json` (consumed per run): parts (`{"mode": "parts", "parts": [...]}`), writing, guides, serve, heat, quality, node-info, node-details (`names`), node-install / node-install-direct (approved nodes only), games, comfy-templates (`want`), sketchup, marks (calibration set `C:\Vyru\calibration`). Last request number: 112.
+- Windows work goes through the build helper (`BuildHelper.bat`, user starts it): `inbox\NN-name.request` with `{"run": "selfcheck"|"realcheck"|"check-installed"|"setup"}`; output `logs\helper-NN-name.txt`, exit code in `inbox\NN-name.done`. A real check that finds Vyru open waits and retries every minute. Modes via `inbox\realcheck-mode.json` (consumed per run): parts (`{"mode": "parts", "parts": [...]}`), writing, guides, serve, heat, quality, node-info, node-details (`names`), node-install / node-install-direct (approved nodes only), games, comfy-templates (`want`), sketchup, marks (calibration set `C:\Vyru\calibration`). Last request number: 112. PC head `6000d33` (23 Nov).
 - Moving code: workspace clone; `git bundle create <base>..main`; device_commit_files to `backups\sync-in.bundle`; compare sha256; `git checkout -- docs/generated`; fetch `+main:refs/remotes/sync/main`; fast-forward; delete the bundle. Don't sync while a helper run is going.
 - The PC's database is in WAL mode: copy `vyru.db` and `vyru.db-wal` to /tmp before reading.
