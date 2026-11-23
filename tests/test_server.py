@@ -241,3 +241,28 @@ class PageRulesTests(unittest.TestCase):
         js = (REPO / "web" / "app.js").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r"\bstyle:\s*[\"']", js), [])
         self.assertNotIn('setAttribute("style"', js)
+
+
+class LibraryDeleteTests(AppTestCase):
+    def test_delete_many_undo_and_files_freed_after_a_week(self):
+        """Select all and delete: locked items stay; Undo brings them back; a week later their files are freed"""
+        import time as _t
+        from unittest import mock
+        made = []
+        for k in range(3):
+            f = self.app.paths.library / "results" / f"made-up-{k}.png"
+            f.write_bytes(b"x" * 100)
+            made.append((self.app.library.add("result", f"Made-up {k}", files={"image": [str(f)]}), f))
+        self.app.library.lock(made[2][0])
+        from app.server import route
+        r = route(self.app, "POST", "/api/library/delete", {}, {"ids": [m[0] for m in made]})
+        self.assertEqual((len(r["deleted"]), r["locked"]), (2, 1))
+        self.assertIsNone(self.app.library.get(made[0][0]))
+        route(self.app, "POST", "/api/library/restore", {}, {"ids": [made[0][0]]})
+        self.assertIsNotNone(self.app.library.get(made[0][0]))
+        self.assertTrue(made[1][1].exists())                       # files stay for Undo
+        with mock.patch("time.time", return_value=_t.time() + 8 * 86400):
+            freed = self.app.library.purge(self.app.paths.root)
+        self.assertEqual(freed, {"items": 1, "files": 1})
+        self.assertFalse(made[1][1].exists())
+        self.assertTrue(made[0][1].exists() and made[2][1].exists())

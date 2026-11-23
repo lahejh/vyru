@@ -445,6 +445,23 @@ def route(app, method: str, path: str, query: dict, body: dict):
         return t.to_dict()
     if len(parts) == 3 and parts[0] == "timelines":
         return _timeline_post(app, parts[1], parts[2], body)
+    if parts == ["library", "delete"]:   # one or many (Select all); Undo restores them for a week
+        ids = [str(i) for i in (body.get("ids") or [])][:5000]
+        deleted, locked = [], 0
+        for iid in ids:
+            item = app.library.get(iid)
+            if not item:
+                continue
+            if item["locked"]:
+                locked += 1
+                continue
+            app.library.remove(iid)
+            deleted.append(iid)
+        app.log.write("library_deleted", items=len(deleted), locked=locked)
+        return {"deleted": deleted, "locked": locked}
+    if parts == ["library", "restore"]:
+        back = [str(i) for i in (body.get("ids") or []) if app.library.restore(str(i))]
+        return {"restored": back}
     if parts == ["library", "voice"]:
         from .media import resolve_file
         resolve_file(app, body.get("sample"), ("audio", "file"))
@@ -813,6 +830,13 @@ def _jobs_view(app) -> list[dict]:
             if isinstance(res, dict):
                 items += [i for i in (res.get("items") or []) if isinstance(i, str)]
         j["items"] = items[-6:]
+    gone = set()   # results you deleted are no longer offered
+    every = {i for j in jobs for i in j["items"]}
+    if every:
+        marks = ",".join("?" * len(every))
+        gone = {r["id"] for r in app.db.query(f"SELECT id FROM items WHERE deleted=1 AND id IN ({marks})", tuple(every))}
+    for j in jobs:
+        j["items"] = [i for i in j["items"] if i not in gone]
     return jobs
 
 

@@ -224,3 +224,6 @@ table.parts caption{text-align:left;padding-bottom:4px}
 }
 
 .tcard .tpic-ex{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:8px;margin-bottom:6px;display:block}
+.tile{position:relative}.tile .tick{position:absolute;top:10px;left:10px;width:24px;height:24px;border-radius:6px;border:2px solid var(--line);background:var(--panel);display:flex;align-items:center;justify-content:center;font-weight:700;z-index:1}
+.tile.picked{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset}.tile.picked .tick{background:var(--accent);color:#fff;border-color:var(--accent)}
+.selbar{gap:8px}

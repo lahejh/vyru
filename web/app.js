@@ -494,7 +494,10 @@ function jobRow(j) {
   if (["running", "queued"].includes(j.state)) buttons.push(h("button", { class: "btn", onclick: act("pause") }, "Pause"));
   if (running && j.weight === "heavy") buttons.push(h("button", { class: "btn ghost", onclick: act("tonight"), title: "Stops at the next safe point and carries on tonight" }, "Move to tonight"));
   if (["running", "queued", "waiting", "paused"].includes(j.state)) buttons.push(h("button", { class: "btn ghost", onclick: act("stop") }, "Cancel"));
-  if (j.state === "done" && (j.items || []).length) buttons.push(h("button", { class: "btn", onclick: () => openItem(j.items[j.items.length - 1]) }, j.items.length > 1 ? "Open the last result" : "Open the result"));
+  if (j.state === "done" && (j.items || []).length) buttons.push(h("button", { class: "btn", onclick: () => openItem(j.items[j.items.length - 1]) }, j.items.length > 1 ? "Open the last result" : "Open the result"),
+    h("button", { class: "btn ghost", onclick: () => { state.editOpen = true; openItem(j.items[j.items.length - 1]); } }, "Edit"),
+    h("button", { class: "btn danger-ghost", onclick: (e) => e.target.closest("li").append(confirmRow(`Delete ${j.items.length > 1 ? `the ${j.items.length} results` : "the result"} of this job? You can undo it for a week.`, "Delete",
+      () => deleteItems(j.items, refreshJobs))) }, j.items.length > 1 ? "Delete the results" : "Delete the result"));
   const status = { running: ["good", "Running"], queued: ["", "Up next"], waiting: ["warn", tonight ? "Tonight" : "Needs a yes"], paused: ["warn", "Paused"],
     failed: ["bad", "Failed"], stopped: ["", "Cancelled"], done: ["good", "Done"], dismissed: ["", "Dismissed"] }[j.state] || ["", j.state];
   const meta = [];
@@ -589,12 +592,12 @@ function templatesScreen(c) {
 const LIB_TYPES = [["", "Everything"], ["Picture", "Pictures"], ["Video", "Videos"], ["Sound", "Sounds"], ["Character", "Characters"],
   ["Style kit", "Style kits"], ["Material", "Materials"], ["3D design", "3D designs"], ["Voice", "Voices"]];
 
-function itemTile(i, meta, compact = false) {
+function itemTile(i, meta, compact = false, onPick = null) {
   const type = i.files ? typeName(i) : null;
   const pic = h("span", { class: "tpic" }, h("span", { class: "ticon", "aria-hidden": "true" }, TYPE_ICON[type] || "▣"));
   const img = h("img", { src: `/api/library/${i.id}/image`, alt: "", loading: "lazy", onerror: () => img.remove() });
   if (!i.files || [...Object.keys(i.files)].some((r) => ["image", "sheet", "view", "option", "sample", "albedo", "reference"].includes(r))) pic.prepend(img);
-  return h("button", { class: "tile" + (compact ? " compact" : ""), onclick: () => openItem(i.id) }, pic,
+  return h("button", { class: "tile" + (compact ? " compact" : ""), onclick: onPick || (() => openItem(i.id)) }, pic,
     h("span", { class: "tname" }, i.name), meta ? h("span", { class: "muted small" }, meta) : null);
 }
 
@@ -609,12 +612,33 @@ function libraryScreen(c) {
   const sort = h("select", { "aria-label": "Order" }, h("option", { value: "new", selected: state.libSort === "new" }, "Newest first"), h("option", { value: "name", selected: state.libSort === "name" }, "By name"));
   const chips = h("div", { class: "row", role: "group", "aria-label": "Show" });
   const grid = h("div", { class: "lgrid" });
+  // choose several (or Select all) and delete them together; Undo brings them back
+  let shown = [];
+  const picked = new Set();
+  const selBar = h("div", { class: "row selbar" });
+  const drawSel = () => selBar.replaceChildren(...(state.libSelect ? [
+    h("button", { class: "btn ghost", onclick: () => { const all = shown.length && shown.every((i) => picked.has(i.id));
+      shown.forEach((i) => all ? picked.delete(i.id) : picked.add(i.id)); run(); } }, shown.length && shown.every((i) => picked.has(i.id)) ? "Select none" : "Select all"),
+    h("button", { class: "btn danger", disabled: !picked.size, onclick: () => selBar.append(confirmRow(`Delete ${plural(picked.size, "item", "items")}? You can undo it for a week.`, "Delete",
+      () => deleteItems([...picked], () => { picked.clear(); run(); }))) }, `Delete${picked.size ? ` (${picked.size})` : ""}`),
+    h("button", { class: "btn ghost", onclick: () => { state.libSelect = false; picked.clear(); run(); } }, "Done")]
+    : [h("button", { class: "btn ghost", onclick: () => { state.libSelect = true; run(); } }, "Select…")]));
   const run = async () => {
     let items = await api(`library?q=${encodeURIComponent(q.value)}`);
     if (state.libType) items = items.filter((i) => typeName(i) === state.libType);
     items.sort((a, b) => state.libSort === "name" ? a.name.localeCompare(b.name) : b.updated - a.updated);
-    grid.replaceChildren(...(items.length ? items.map((i) => itemTile(i, [typeName(i), dateText(i.updated), i.locked ? "locked" : "", i.tags.includes("review") ? "to look at" : ""].filter(Boolean).join(" · ")))
+    shown = items;
+    for (const id of [...picked]) if (!items.some((i) => i.id === id)) picked.delete(id);
+    const tile = (i) => { const meta = [typeName(i), dateText(i.updated), i.locked ? "locked" : "", i.tags.includes("review") ? "to look at" : ""].filter(Boolean).join(" · ");
+      if (!state.libSelect) return itemTile(i, meta);
+      const t = itemTile(i, meta, false, () => { picked.has(i.id) ? picked.delete(i.id) : picked.add(i.id); run(); });
+      t.classList.toggle("picked", picked.has(i.id));
+      t.setAttribute("aria-pressed", picked.has(i.id) ? "true" : "false");
+      t.prepend(h("span", { class: "tick", "aria-hidden": "true" }, picked.has(i.id) ? "✓" : ""));
+      return t; };
+    grid.replaceChildren(...(items.length ? items.map(tile)
       : [h("p", { class: "muted" }, q.value ? "Nothing matches those words." : "Nothing here yet. What you make appears here.")]));
+    drawSel();
   };
   const drawChips = () => chips.replaceChildren(...LIB_TYPES.map(([v, l]) => h("button", { class: "chip" + (state.libType === v ? " on" : ""), "aria-pressed": state.libType === v ? "true" : "false",
     onclick: () => { state.libType = v; drawChips(); run(); } }, l)));
@@ -632,8 +656,17 @@ function libraryScreen(c) {
       h("div", { class: "field" }, h("strong", {}, "New style kit from your own frames"), h("span", { class: "muted small" }, "Name it, then choose a few pictures in the style you want."),
         h("div", { class: "row" }, kitName, frames))));
   c.append(h("section", { class: "card" },
-    h("div", { class: "row" }, h("label", { class: "cmdbox" }, q), sort, newMenu), chips), h("section", { class: "card" }, grid));
+    h("div", { class: "row" }, h("label", { class: "cmdbox" }, q), sort, newMenu), h("div", { class: "row between" }, chips, selBar)), h("section", { class: "card" }, grid));
   run();
+}
+
+// delete library items (locked ones stay), with Undo for a week
+async function deleteItems(ids, after) {
+  const r = await api("library/delete", { ids });
+  const n = r.deleted.length;
+  toast((n ? `Deleted ${plural(n, "item", "items")}.` : "Nothing deleted.") + (r.locked ? ` ${plural(r.locked, "locked item stays", "locked items stay")} (unlock first).` : ""),
+    n ? { action: { label: "Undo", run: async () => { await api("library/restore", { ids: r.deleted }); toast("Brought back."); if (after) after(); } } } : {});
+  if (after) after();
 }
 
 // ------------------------------------------------------------------ one library item: the work first, big
@@ -657,12 +690,25 @@ async function itemPage(c, id) {
     if (!res.job) itemPage(c, res.id && res.id !== id ? res.id : id);
   };
   const card = (it.data || {}).card || {};
+  // Edit: rename it, and for a picture or video go straight to its change tools
+  const newName = h("input", { class: "grow", value: it.name, "aria-label": "Name" });
+  const jump = (sel) => { const el = document.querySelector(sel); if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); el.focus?.(); } };
+  const editPanel = h("div", { class: "card" + (state.editOpen ? "" : " hidden"), id: "edit-panel" },
+    h("div", { class: "row" }, h("label", { class: "cmdbox grow" }, newName), h("button", { class: "btn", onclick: () => newName.value.trim() ? act("rename", { name: newName.value.trim() }) : newName.focus() }, "Save the name")),
+    it.kind === "result" && fc.image && !fc.video ? h("div", { class: "row" }, h("span", { class: "muted small" }, "Change the picture:"),
+      h("button", { class: "btn ghost", onclick: () => $("fix-spot")?.click() }, "Fix a spot"),
+      h("button", { class: "btn ghost", onclick: () => jump("#change-card") }, "Extend, restyle or swap the outfit")) : null,
+    it.kind === "result" && fc.video ? h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: () => jump("#video-change-card") }, "Carry on or smooth it")) : null);
   const head = h("section", { class: "card" },
     h("div", { class: "row between" }, h("div", {}, h("div", { class: "tag" }, type + (it.versions > 1 ? ` · version ${it.version}` : "")), h("h3", {}, it.name)),
       h("div", { class: "row" },
         h("button", { class: "btn ghost", onclick: () => { state.itemId = null; show("library"); } }, "Back to the library"),
+        h("button", { class: "btn", onclick: () => editPanel.classList.toggle("hidden") }, "Edit"),
         h("button", { class: "btn", onclick: () => act(it.locked ? "unlock" : "lock") }, it.locked ? "Unlock" : "Lock"),
-        h("button", { class: "btn", onclick: () => act("export") }, "Export as a package"))),
+        h("button", { class: "btn", onclick: () => act("export") }, "Export as a package"),
+        h("button", { class: "btn danger", disabled: it.locked, title: it.locked ? "Unlock it first" : "", onclick: () => head.append(confirmRow(`Delete ${it.name}? You can undo it for a week.`, "Delete",
+          () => deleteItems([id], () => { state.itemId = null; show("library"); }))) }, "Delete"))),
+    editPanel,
     it.locked ? h("p", { class: "muted small" }, "Locked: changes make a new version, so nothing changes by accident.") : null,
     it.origin || (it.children || []).length ? h("div", { class: "row small" },
       it.origin ? [h("span", { class: "muted" }, "Made from:"), h("button", { class: "chip", onclick: () => openItem(it.origin.id) }, it.origin.name)] : null,
@@ -755,7 +801,7 @@ async function itemPage(c, id) {
   };
   if (it.kind === "result" && fc.video) {
     const motion = h("input", { class: "grow", "aria-label": "What happens next", placeholder: "What happens next, for example the kite lifts away" });
-    parts.push(h("section", { class: "card" }, h("h3", {}, "Carry on, smooth or use it"),
+    parts.push(h("section", { class: "card", id: "video-change-card" }, h("h3", {}, "Carry on, smooth or use it"),
       h("div", { class: "row" }, motion, ...heavyButtons("Carry on", (ov) => act("carry_on", { motion: motion.value.trim(), overnight: ov }), true)),
       h("div", { class: "row" }, ...heavyButtons("Smooth it", (ov) => act("smooth", { overnight: ov })), h("button", { class: "btn", onclick: toTimeline }, "Add to the timeline"))));
   } else if (it.kind === "result" && fc.audio) {
@@ -765,7 +811,7 @@ async function itemPage(c, id) {
     const styleSel = h("select", { "aria-label": "Restyle as" }, STYLES.map((v) => h("option", { value: v }, cap(v))));
     const dirSel = h("select", { "aria-label": "Extend which way" }, [["wider", "Wider"], ["taller", "Taller"], ["left", "To the left"], ["right", "To the right"], ["top", "Upwards"], ["bottom", "Downwards"]].map(([v, l]) => h("option", { value: v }, l)));
     const outfit = h("input", { "aria-label": "New outfit", placeholder: "New outfit, for example a green raincoat" });
-    parts.push(h("section", { class: "card" }, h("h3", {}, "Change it"),
+    parts.push(h("section", { class: "card", id: "change-card" }, h("h3", {}, "Change it"),
       h("div", { class: "row" }, h("button", { class: "btn", id: "fix-spot", onclick: () => markSpot(id, it.name, (box, change) => act("fix", { box, change })) }, "Fix a spot…"),
         h("span", { class: "muted small" }, "Mark an area and say what it should become; the rest stays as it is.")),
       h("div", { class: "row" }, dirSel, h("button", { class: "btn", onclick: () => act("extend", { direction: dirSel.value, amount: "0.5" }) }, "Extend the picture")),
@@ -786,6 +832,7 @@ async function itemPage(c, id) {
           onclick: async () => { await api(`library/${id}/reject`, {}); toast("It waits on Home with the pictures to look at."); itemPage(c, id); } }, "Not right after all") : null)));
   }
   c.replaceChildren(...parts);
+  if (state.editOpen) { state.editOpen = false; newName.focus(); }
   if (state.autoFix === id) { state.autoFix = null; $("fix-spot")?.click(); }
 }
 

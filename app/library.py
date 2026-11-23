@@ -147,11 +147,50 @@ class Library:
         self.db.execute("INSERT OR IGNORE INTO item_usage(item_id, project_id) VALUES (?,?)", (iid, project_id))
 
     def remove(self, iid: str) -> None:
+        """Deleted at once from the library; its files stay a week (Undo brings it back), then purge() frees them."""
         item = self.get(iid)
         if item and item["locked"]:
             raise Locked("Unlock this item before deleting it.")
-        self.db.execute("UPDATE items SET deleted=1 WHERE id=?", (iid,))
+        self.db.execute("UPDATE items SET deleted=1, updated=? WHERE id=?", (time.time(), iid))
         self.db.execute("DELETE FROM items_fts WHERE id=?", (iid,))
+
+    def restore(self, iid: str) -> bool:
+        """Undo a delete (while its files are still there)."""
+        row = self.db.one("SELECT * FROM items WHERE id=? AND deleted=1", (iid,))
+        if not row:
+            return False
+        self.db.execute("UPDATE items SET deleted=0, updated=? WHERE id=?", (time.time(), iid))
+        item = self.get(iid)
+        self.db.execute("INSERT INTO items_fts(id, name, tags, notes) VALUES (?,?,?,?)",
+                        (iid, item["name"], " ".join(item["tags"]), str(item["data"].get("notes", ""))))
+        return True
+
+    def purge(self, root: Path, older_days: float = 7) -> dict:
+        """Frees the files of items deleted more than a week ago (only files inside the Vyru folder that no other
+        item still uses), then forgets the items."""
+        cutoff = time.time() - older_days * 86400
+        gone = [r["id"] for r in self.db.query("SELECT id FROM items WHERE deleted=1 AND updated < ?", (cutoff,))]
+        if not gone:
+            return {"items": 0, "files": 0}
+        root = Path(root).resolve()
+        files = 0
+        for iid in gone:
+            for f in self.db.query("SELECT path FROM item_files WHERE item_id=?", (iid,)):
+                p = Path(f["path"])
+                used = self.db.one("SELECT COUNT(*) n FROM item_files fi JOIN items i ON i.id = fi.item_id "
+                                   "WHERE fi.path=? AND i.deleted=0", (f["path"],))["n"]
+                try:
+                    inside = p.resolve().is_relative_to(root)
+                except (OSError, ValueError):
+                    inside = False
+                if not used and inside and p.is_file():
+                    p.unlink(missing_ok=True)
+                    files += 1
+            with self.db.transaction() as db:
+                db.execute("DELETE FROM item_files WHERE item_id=?", (iid,))
+                db.execute("DELETE FROM item_usage WHERE item_id=?", (iid,))
+                db.execute("DELETE FROM items WHERE id=?", (iid,))
+        return {"items": len(gone), "files": files}
 
     # ------------------------------------------------------------ finding
     def search(self, text: str = "", kind: str | None = None, tag: str | None = None,

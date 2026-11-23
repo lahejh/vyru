@@ -434,6 +434,10 @@ class Runner:
                 self.store.create("Daily backup", [{"name": "backup", "block": "backup.run", "params": {}}], "light")
         except Exception as e:  # noqa: BLE001 — a backup problem never stops the queue
             self.log.write("backup_not_started", error=type(e).__name__)
+        try:   # files of things you deleted more than a week ago are freed (Undo works until then)
+            self.app.library.purge(self.app.paths.root)
+        except Exception as e:  # noqa: BLE001
+            self.log.write("purge_failed", error=type(e).__name__)
         if now - getattr(self, "_comfy_at", -1e9) >= 600:   # ComfyUI updated itself? (looked at every ten minutes)
             self._comfy_at = now
             try:
