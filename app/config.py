@@ -83,6 +83,7 @@ SETTINGS: list[Setting] = [
     Setting("audio_python", "", "Python of Vyru's audio environment (python\\audio); empty means the usual place."),
     Setting("voice_language", "en", "Language voices speak when a voice has none of its own."),
     Setting("music_duck_db", -14, "How far music dips under voices on the timeline (dB).", minimum=-40, maximum=0),
+    Setting("starter_removed", [], "Starter materials you deleted for good; they are not added again."),
     # storage
     Setting("low_space_gb", 50, "Warn when free space on the drive drops below this (GB).", minimum=1, maximum=2000),
     Setting("budget_total_gb", 0, "Storage budget for all of Vyru in GB (0 = no limit).", minimum=0),

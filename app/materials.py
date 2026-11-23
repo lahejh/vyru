@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .db import loads
+
 import cv2
 import numpy as np
 from PIL import Image
@@ -131,7 +133,11 @@ def import_starter(app) -> list[str]:
     base = Path(app.paths.root) / "materials" / "starter"
     if not base.is_dir():
         return []
-    have = {i["data"].get("asset") for i in app.library.search(kind="material", tag="starter", limit=200)}
+    # every starter material ever added counts, also one in Recently deleted or deleted for good: a material you
+    # took out never comes back by itself when Vyru starts
+    have = {(loads(r["data"], {}) or {}).get("asset") for r in app.db.query(
+        "SELECT data FROM items WHERE kind='material' AND tags LIKE '%\"starter\"%'")}
+    have |= set(app.settings.get("starter_removed") or [])
     added = []
     for folder in sorted(base.iterdir()):
         asset = folder.name.split("_")[0]

@@ -914,7 +914,8 @@ def queued_mode(paths) -> dict | None:
         data = json.loads(note.read_text(encoding="utf-8"))
     finally:
         note.unlink()
-    return data if isinstance(data, dict) and data.get("mode") in ("node-info", "heat", "quality", "writing", "guides", "serve", "parts") else None
+    return data if isinstance(data, dict) and data.get("mode") in ("node-info", "heat", "quality", "writing", "guides", "serve", "parts",
+                                                                 "tidy-tests") else None
 
 
 if __name__ == "__main__":
@@ -966,6 +967,9 @@ if __name__ == "__main__":
     mode = queued_mode(Paths())
     if mode and mode["mode"] == "node-info":
         raise SystemExit(node_info())
+    if mode and mode["mode"] == "tidy-tests":   # Claude's test material out of your lists (approved 23 Nov 2026)
+        from .tidy import main as tidy_tests
+        raise SystemExit(tidy_tests(mode))
     if mode and mode["mode"] == "heat":
         raise SystemExit(heat(max(1, min(int(mode.get("n", 20)), 60))))
     if mode and mode["mode"] == "parts":
