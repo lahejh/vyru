@@ -227,3 +227,26 @@ table.parts caption{text-align:left;padding-bottom:4px}
 .tile{position:relative}.tile .tick{position:absolute;top:10px;left:10px;width:24px;height:24px;border-radius:6px;border:2px solid var(--line);background:var(--panel);display:flex;align-items:center;justify-content:center;font-weight:700;z-index:1}
 .tile.picked{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset}.tile.picked .tick{background:var(--accent);color:#fff;border-color:var(--accent)}
 .selbar{gap:8px}
+
+/* the rail's More menu and the Queue pill (simpler screens, 23 Nov 2026) */
+.more{position:relative;width:64px}.more>summary{list-style:none}.more>summary::-webkit-details-marker{display:none}
+.more .morebody{position:absolute;left:70px;top:0;z-index:30;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px;display:flex;flex-direction:column;gap:2px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.more .morebody .ri{flex-direction:row;justify-content:flex-start;gap:10px;width:150px;min-height:40px;padding:0 10px;font-size:13px}
+.qpill{position:relative}.qpill>summary{list-style:none;cursor:pointer}.qpill>summary::-webkit-details-marker{display:none}
+.qpill .qbody{position:absolute;right:0;top:38px;z-index:30;width:360px;display:flex;flex-direction:column;gap:10px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.qpill .qbody li{padding:8px 0;border-bottom:1px solid var(--line)}
+@media (max-width:900px){.more .morebody{left:0;top:48px}}
+.qpill>summary.pill{background:var(--soft);color:var(--text);gap:4px}
+.startfrom{position:relative}.startfrom>summary{list-style:none;font-size:20px;line-height:1;padding:0 14px}.startfrom>summary::-webkit-details-marker{display:none}
+.startfrom .startbody{position:absolute;left:0;top:52px;z-index:30;width:640px;max-width:80vw;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.tcard.small{padding:8px;gap:4px}.optrow{gap:8px}.optsel{min-height:36px;border-radius:999px;padding:0 12px}
+.feedwrap{position:relative}.tileacts{position:absolute;z-index:3;left:14px;right:14px;top:14px;display:none;flex-wrap:wrap;gap:4px;padding:6px;border-radius:10px;background:rgba(10,10,14,.82)}
+.feedwrap:hover .tileacts,.feedwrap:focus-within .tileacts{display:flex}.btn.small{min-height:28px;padding:0 8px;font-size:12px}
+.moreways>summary{cursor:pointer;padding:4px 0}.moreways[open]>summary{margin-bottom:10px}.moreways>.card{margin-top:10px}.mainacts{gap:8px}
+.previews{display:flex;flex-direction:column;gap:10px}.prow{display:flex;gap:12px;align-items:center;padding:8px;border-radius:10px;background:var(--soft)}
+.prow.flag{outline:1px solid var(--warn)}.pnum{display:flex;flex-direction:column;width:96px}.pvers{display:flex;gap:8px;overflow-x:auto;flex:1}
+.pver{display:flex;flex-direction:column;align-items:center;gap:4px;padding:4px;border-radius:8px;border:2px solid transparent;background:none;color:inherit;cursor:pointer}
+.pver img{height:140px;border-radius:6px}.pver.on{border-color:var(--accent)}
+.menubody .btn{justify-content:flex-start;text-align:left}
+.qbody ul{list-style:none;margin:0;padding:0}.qbody li{padding:8px 0;border-bottom:1px solid var(--line)}
+.feedwrap{position:relative;width:fit-content;max-width:100%}

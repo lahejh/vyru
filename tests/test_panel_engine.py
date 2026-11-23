@@ -229,6 +229,12 @@ class PanelEngineTests(StoryTestCase):
         route(self.app, "POST", f"/api/projects/{self.pid}/chapters/1/pick", {}, {"panel": 1, "version": 1})
         self.assertTrue(self.store.storyboard(1)["panels"][1]["picked"])
         self.assertTrue(route(self.app, "GET", f"/api/projects/{self.pid}/chapters/1/sheets", {}, {})["sheets"])
+        # the chapter review's buttons: draw another version of one panel, letter the chapter with your picks
+        again = route(self.app, "POST", f"/api/projects/{self.pid}/chapters/1/redraw", {}, {"panel": 1})
+        step = self.app.jobs.get(again["job"])["steps"][0]
+        self.assertEqual((step["block"], step["params"]["only"]), ("comic.draw_panels", [1]))
+        letter = route(self.app, "POST", f"/api/projects/{self.pid}/chapters/1/letter", {}, {})
+        self.assertEqual(self.app.jobs.get(letter["job"])["steps"][0]["block"], "export.webtoon")
         tagged = [g for g in self.comfy.prompts.values() if any(x["class_type"] == "CheckpointLoaderSimple"
                                                                  for x in g.values())]
         text = json.dumps(tagged[0])

@@ -517,6 +517,8 @@ def route(app, method: str, path: str, query: dict, body: dict):
         return reopen(_plan(app, body.get("plan")), body["key"]).to_dict()
     if parts == ["open-folder"]:
         return _open_folder(app, str(body.get("path") or ""))
+    if parts == ["open-file"]:
+        return _open_file(app, str(body.get("path") or ""))
     if parts == ["guide", "confirm"]:
         return confirm_guess(_plan(app, body.get("plan")), body["key"]).to_dict()
     if parts == ["guide", "approve"]:
@@ -525,7 +527,13 @@ def route(app, method: str, path: str, query: dict, body: dict):
             plan.approve()
         except PlanNotReady as e:
             raise ApiError(409, "Some questions are still open: " + ", ".join(sorted(e.keys))) from None
-        jid = app.jobs.create(plan.template.name, plan.steps(), plan.template.weight,
+        steps = plan.steps()
+        ref = app.library.get(str(body.get("reference") or "")) if body.get("reference") else None
+        if ref:   # "Use as reference": the next picture is drawn in the style of this one
+            for st in steps:
+                if st["block"] == "image.draw":
+                    st["params"]["style_ref"] = ref["id"]
+        jid = app.jobs.create(plan.template.name, steps, plan.template.weight,
                               project_id=body.get("project"), template_id=plan.template.id,
                               start_now=bool(body.get("start_now")), overnight=bool(body.get("overnight")))
         app.runner.publish_job(jid)
@@ -696,6 +704,30 @@ def _timeline_post(app, tid, op, body):
     elif op == "undo":
         if not t.undo():
             raise ApiError(409, "Nothing to undo.")
+    elif op == "lipsync":   # make the mouth follow the voice that plays over this picture
+        tr, c = t.find(body["clip"])
+        if tr["kind"] != "video" or c["kind"] not in ("image", "video"):
+            raise ApiError(409, "Pick a picture or clip on the video track.")
+        c0, c1 = c["start"], c["start"] + (c["out"] - c["in"])
+        best = None
+        for vt in t.data["tracks"]:
+            if vt["kind"] != "voice":
+                continue
+            for v in vt["clips"]:
+                a, b = max(c0, v["start"]), min(c1, v["start"] + (v["out"] - v["in"]))
+                if b - a > 0.3 and (not best or b - a > best[2] - best[1]):
+                    best = (v, a, b)
+        if not best:
+            raise ApiError(409, "Put a voice under this clip first (on a voice track), then try again.")
+        v, a, b = best
+        params = {"image": c["src"], "frame_at": c["in"], "audio": v["src"], "audio_from": round(v["in"] + (a - v["start"]), 3),
+                  "audio_to": round(v["in"] + (b - v["start"]), 3), "timeline": tid, "clip": c["id"], "at": round(a, 3)}
+        tonight = bool(body.get("overnight"))
+        jid = app.jobs.create("Make the mouth follow the voice", [{"name": "Talking clip", "block": "video.lipsync",
+                                                                   "params": params}], "heavy",
+                              project_id=t.data.get("project_id"), start_now=not tonight, overnight=tonight)
+        app.runner.publish_job(jid)
+        return {"job": jid, "tonight": tonight}
     elif op == "subtitles":
         t.subtitles_from_text(str(body.get("text", "")), num("start", 0.0))
     elif op in ("preview", "render", "transcribe"):
@@ -725,7 +757,7 @@ def _timeline_post(app, tid, op, body):
 
 LIBRARY_ACTIONS = ("pick", "lock", "unlock", "favourite", "export", "again", "variations", "rename",
                    "lora_package", "test_grid", "try_again", "remove", "fix", "extend", "restyle", "outfit", "voice",
-                   "animate", "carry_on", "smooth", "card", "more_options", "test_line")
+                   "animate", "carry_on", "smooth", "card", "more_options", "test_line", "upscale", "cutout")
 
 
 def _plain_error(e: Exception) -> str:
@@ -752,6 +784,21 @@ def _open_folder(app, path: str) -> dict:
         os.startfile(str(folder))   # noqa: S606 — this PC's own file window
         return {"ok": True}
     return {"ok": False, "folder": str(folder)}
+
+
+def _open_file(app, path: str) -> dict:
+    """Open a page or picture Vyru made (the chapter's reader page, a contact sheet) with this PC's own app."""
+    p = Path(path)
+    try:
+        p.resolve().relative_to(app.paths.root.resolve())
+    except (ValueError, OSError):
+        raise ApiError(400, "Vyru only opens its own files.") from None
+    if not p.is_file() or p.suffix.lower() not in (".html", ".png", ".jpg", ".jpeg", ".webp", ".pdf"):
+        raise ApiError(404, "That file isn't there any more.")
+    if os.name == "nt":
+        os.startfile(str(p))   # noqa: S606 — this PC's own browser or picture viewer
+        return {"ok": True}
+    return {"ok": False, "file": str(p)}
 
 
 PICTURE_ROLES = ("image", "sheet", "view", "option", "sample", "albedo", "reference")
@@ -960,6 +1007,9 @@ def _library_action(app, iid, action, body):
         if block != "image.draw":
             params.pop("count", None)
         return job("Make again" if action == "again" else "Variations", block, params)
+    if action in ("upscale", "cutout"):
+        block, title = ("edit.upscale", "Upscale") if action == "upscale" else ("edit.remove_background", "Remove the background")
+        return job(f"{title}: {name}"[:80], block, {"images": [iid], "style": (item["recipe"].get("asked") or {}).get("style")})
     if action in ("fix", "extend", "restyle", "outfit"):
         block = {"fix": "edit.fix_spot", "extend": "edit.extend", "restyle": "edit.restyle", "outfit": "edit.outfit_swap"}[action]
         params = {"image": iid, **{k: body[k] for k in ("box", "change", "direction", "amount", "style", "outfit", "who")
@@ -1083,6 +1133,20 @@ def _project_post(app, pid, rest, body):
                  {"name": "Gemma's story check", "block": "check.story", "params": {"chapter": n}},
                  {"name": "Letter and slice", "block": "export.webtoon", "params": {"chapter": n}}]
         return _project_job(app, pid, f"Webtoon chapter {n}", steps, "heavy", body)
+    if len(rest) == 3 and rest[0] == "chapters" and rest[2] in ("redraw", "letter"):
+        n = int(rest[1])
+        sb = store.storyboard(n) or {}
+        if rest[2] == "letter":   # letter and slice the chapter with the versions you picked
+            if not any(p.get("versions") for p in sb.get("panels") or []):
+                raise ApiError(409, "Draw the panels first.")
+            return _project_job(app, pid, f"Letter chapter {n}", [
+                {"name": "Letter and slice", "block": "export.webtoon", "params": {"chapter": n}}], "standard", body)
+        k = int(body.get("panel", -1))
+        if not 0 <= k < len(sb.get("panels") or []):
+            raise ApiError(400, "No such panel.")
+        return _project_job(app, pid, f"Chapter {n}: another panel {k + 1}", [
+            {"name": "Draw another version", "block": "comic.draw_panels", "params": {
+                "chapter": n, "only": [k], "change": str(body.get("change") or "").strip()[:300]}}], "standard", body)
     if len(rest) == 3 and rest[0] == "chapters" and rest[2] == "pick":
         from .story.engine import pick
         try:

@@ -266,3 +266,32 @@ class LibraryDeleteTests(AppTestCase):
         self.assertEqual(freed, {"items": 1, "files": 1})
         self.assertFalse(made[1][1].exists())
         self.assertTrue(made[0][1].exists() and made[2][1].exists())
+
+
+class SimplerScreenTests(AppTestCase):
+    """The simpler screens' actions: Use as reference, Upscale and Remove background on a picture, the chapter
+    review (draw another version of one panel, letter the chapter) and opening only Vyru's own files"""
+    ollama_responder = staticmethod(scripted_gemma)
+
+    def test_use_as_reference_and_picture_actions(self):
+        from app.server import route
+        f = self.app.paths.library / "results" / "made-up-ref.png"
+        f.write_bytes(b"x" * 100)
+        ref = self.app.library.add("result", "Made-up reference", files={"image": [str(f)]})
+        for verb, block in (("upscale", "edit.upscale"), ("cutout", "edit.remove_background")):
+            r = route(self.app, "POST", f"/api/library/{ref}/{verb}", {}, {})
+            step = self.app.jobs.get(r["job"])["steps"][0]
+            self.assertEqual((step["block"], step["params"]["images"]), (block, [ref]))
+        plan = route(self.app, "POST", "/api/guide/plan", {}, {"text": "a made-up fox in the snow", "template": "scene_from_description"})
+        route(self.app, "POST", "/api/guide/answer", {}, {"plan": plan["id"], "key": "style", "you_choose": True})
+        job = route(self.app, "POST", "/api/guide/approve", {}, {"plan": plan["id"], "reference": ref})
+        draws = [s for s in self.app.jobs.get(job["job"])["steps"] if s["block"] == "image.draw"]
+        self.assertTrue(draws and all(s["params"]["style_ref"] == ref for s in draws))
+
+    def test_open_file_only_inside_vyru(self):
+        from app.server import ApiError, route
+        with self.assertRaises(ApiError):
+            route(self.app, "POST", "/api/open-file", {}, {"path": "/etc/hostname"})
+        page = self.app.paths.root / "made-up-reader.html"
+        page.write_text("<p>made up</p>", encoding="utf-8")
+        self.assertEqual(route(self.app, "POST", "/api/open-file", {}, {"path": str(page)})["ok"], False)

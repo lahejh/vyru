@@ -208,6 +208,13 @@ def _image_draw(ctx, params):
     from .checks.marks import family
     chars = [] if sheet else ch.resolve_characters(ctx.app, params.get("characters"))
     kit = ch.resolve_style_kit(ctx.app, params.get("style_kit"))
+    if not kit and params.get("style_ref"):   # "Use as reference": one of your pictures as the style to draw in
+        try:
+            from .media import resolve_image
+            kit = {"id": None, "name": "reference", "samples": [str(resolve_image(ctx.app, params["style_ref"]))],
+                   "words": "", "family": None}
+        except PlainError:
+            kit = None
     faces = {}
     if chars and family(style) == "realistic":   # realistic people: their face up close beside the sheet
         for c in chars:

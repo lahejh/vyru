@@ -58,7 +58,9 @@ function clock(s) { s = Math.max(0, Math.round(s)); const hh = Math.floor(s / 36
 function liveTime(started, progress) { const t = Date.now() / 1000 - started; const p = Number(progress) || 0;
   return `running ${clock(t)}` + (p > 0.05 && p < 1 && t > 20 ? ` · about ${minutes(t * (1 - p) / p)} left` : ""); }
 setInterval(() => document.querySelectorAll(".live-timer").forEach((el) => {
-  el.textContent = (el.textContent.startsWith(" · ") ? " · " : "") + liveTime(Number(el.dataset.started), el.dataset.progress); }), 1000);
+  const lead = el.textContent.startsWith(" · ") ? " · " : "";
+  el.textContent = lead + (el.classList.contains("clockonly") ? clock(Date.now() / 1000 - Number(el.dataset.started))
+    : liveTime(Number(el.dataset.started), el.dataset.progress)); }), 1000);
 function plural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }
 function shortValue(v, n = 80) { const s = String(v); return s.length > n ? s.slice(0, n) + "…" : s; }
 function gb(bytes) { return bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.round(bytes / 1e6) + " MB"; }
@@ -119,15 +121,18 @@ function dialog(el, first) {
 }
 
 // ------------------------------------------------------------------ screens
-const TITLES = { home: "Home", project: "Project", library: "Library", templates: "Templates", timeline: "Timeline",
+const TITLES = { home: "Make", project: "Projects", library: "Library", templates: "Templates", timeline: "Timeline",
   design3d: "3D design", queue: "Queue", system: "System", help: "Help" };
+const MORE_SCREENS = ["queue", "templates", "system", "help"];   // under More in the rail (nothing removed)
 
 function show(screen) {
   state.screen = screen;
-  document.querySelectorAll(".ri").forEach((b) => {
+  document.querySelectorAll(".ri[data-screen]").forEach((b) => {
     const on = b.dataset.screen === screen;
     b.classList.toggle("on", on); on ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
   });
+  document.querySelector(".ri[data-more]")?.classList.toggle("on", MORE_SCREENS.includes(screen));
+  const more = $("rail-more"); if (more) more.open = false;
   $("screen-title").textContent = TITLES[screen];
   $("announce").textContent = TITLES[screen];
   document.querySelector(".projpick")?.classList.toggle("hidden", screen === "project");   // the Project screen has its own
@@ -146,25 +151,57 @@ const HOME_CHIPS = [["scene_from_description", "A picture"], ["character_sheet",
 function commandCard(where, title, placeholder, hint) {
   const input = h("input", { "aria-label": title, id: "cmd",
     placeholder: state.templateHint && where === "home" ? `Describe your ${state.templateHint.name.toLowerCase()}…` : placeholder });
+  const home = where === "home";
+  // Make: the options sit beside the bar (they only add words Gemma reads; nothing is guessed silently)
+  const opt = state.makeOpts || (state.makeOpts = { look: "", shape: "", character: "" });
+  const sel = (label, key, choices) => { const el = h("select", { "aria-label": label, class: "optsel" }, choices.map(([v, l]) => h("option", { value: v, selected: opt[key] === v }, l)));
+    el.addEventListener("change", () => { opt[key] = el.value; }); return el; };
+  const kind = h("select", { "aria-label": "What to make", class: "optsel" }, h("option", { value: "" }, "Anything"),
+    HOME_CHIPS.map(([id, label]) => h("option", { value: id, selected: state.templateHint && state.templateHint.id === id }, label)));
+  kind.addEventListener("change", () => { state.templateHint = state.templates.find((t) => t.id === kind.value) || null; show("home"); });
+  const chars = sel("Characters", "character", [["", "Characters"]]);
+  if (home) api("library?kind=character").then((cs) => cs.filter((x) => (x.data || {}).state === "ready").forEach((x) => chars.append(h("option", { value: x.name, selected: opt.character === x.name }, x.name)))).catch(() => {});
+  const words = () => {
+    const extra = [opt.character ? `with ${opt.character}` : "", opt.look ? `in ${opt.look} style` : "", opt.shape ? `${opt.shape} picture` : ""].filter(Boolean);
+    return input.value.trim() + (extra.length ? ` (${extra.join(", ")})` : "");
+  };
   const go = async () => {
     const text = input.value.trim(); if (!text) return input.focus();
-    const res = await api("guide/plan", { text, template: state.templateHint && state.templateHint.id });
+    const res = await api("guide/plan", { text: home ? words() : text, template: state.templateHint && state.templateHint.id });
     if (res.pick_template) { state.plans[where] = null; renderPick(where, res.pick_template); return; }
     state.plans[where] = res; state.templateHint = null; renderPlan(where);
   };
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
-  if (state.prefill && where === "home") { input.value = state.prefill; state.prefill = null; }
+  if (state.prefill && home) { input.value = state.prefill; state.prefill = null; }
+  const plus = home ? startFromMenu() : null;
   return h("section", { class: "card" },
-    where === "home" ? h("h2", { class: "big" }, title) : h("h3", {}, title),
-    h("label", { class: "cmdbox", id: `cmdbox-${where}` }, input, h("button", { class: "btn primary", onclick: go }, "Plan it")),
-    state.templateHint && where !== "home" ? h("div", { class: "row small" }, h("span", { class: "chip on" }, "Template: " + state.templateHint.name),
+    home ? h("h2", { class: "big" }, title) : h("h3", {}, title),
+    h("label", { class: "cmdbox", id: `cmdbox-${where}` }, plus, input, h("button", { class: "btn primary", onclick: go }, home ? "Make it" : "Plan it")),
+    home ? h("div", { class: "row optrow" }, kind,
+      sel("Style", "look", [["", "Style"], ["manhwa", "Manhwa"], ["anime", "Anime"], ["realistic", "Realistic"], ["cartoon", "Cartoon"], ["painted", "Painted"]]),
+      sel("Shape", "shape", [["", "Shape"], ["square", "Square"], ["tall", "Tall"], ["wide", "Wide"]]), chars,
+      state.reference ? h("span", { class: "chip on" }, h("img", { class: "mini", src: `/api/library/${state.reference.id}/image`, alt: "" }), `Style like: ${shortValue(state.reference.name, 30)}`,
+        h("button", { class: "linkbtn", "aria-label": "Stop using it as the style", onclick: () => { state.reference = null; show("home"); } }, " ×")) : null,
+      h("button", { class: "chip", onclick: () => show("templates") }, "More…")) : null,
+    state.templateHint && !home ? h("div", { class: "row small" }, h("span", { class: "chip on" }, "Template: " + state.templateHint.name),
       h("button", { class: "btn ghost", onclick: () => { state.templateHint = null; show(state.screen); } }, "Any template")) : null,
-    where === "home" ? h("div", { class: "row", id: "chips" }, h("span", { class: "muted small" }, "Or start from:"),
-      HOME_CHIPS.map(([id, label]) => { const t = state.templates.find((x) => x.id === id); return t ? h("button", { class: "chip" + (state.templateHint && state.templateHint.id === id ? " on" : ""),
-        onclick: () => { state.templateHint = t; show("home"); } }, label) : null; }),
-      h("button", { class: "chip", onclick: () => show("templates") }, "All templates…")) : null,
     h("p", { class: "muted small" }, hint),
     h("div", { id: `plan-${where}` }));
+}
+
+// the + in the prompt bar: start from a template, each with an example picture made on this PC
+function startFromMenu() {
+  const body = h("div", { class: "startbody card" });
+  const menu = h("details", { class: "startfrom" }, h("summary", { class: "btn", "aria-label": "Start from a template" }, "+"), body);
+  menu.addEventListener("toggle", () => {
+    if (!menu.open) return;
+    const pick = (t) => h("button", { class: "tcard small", onclick: () => { menu.open = false; state.templateHint = t; t.group === "3D design" ? show("design3d") : show("home"); } },
+      h("img", { class: "tpic-ex", src: `/api/templates/${t.id}/example`, alt: "", loading: "lazy", onerror: (e) => e.target.remove() }), h("strong", {}, t.name));
+    const firsts = HOME_CHIPS.map(([id]) => state.templates.find((x) => x.id === id)).filter(Boolean);
+    body.replaceChildren(h("div", { class: "row between" }, h("strong", {}, "Start from…"), h("button", { class: "btn ghost", onclick: () => { menu.open = false; show("templates"); } }, `All ${state.templates.length}`)),
+      h("div", { class: "grid" }, firsts.map(pick)));
+  });
+  return menu;
 }
 
 function homeScreen(c) {
@@ -200,9 +237,29 @@ async function homeLists() {
         h("button", { class: "btn ghost", onclick: async () => { await api(`review/${i.id}/accept`, {}); toast("Kept."); homeLists(); } }, "Keep it anyway"))))];
   cards.push(h("section", { class: "card" }, h("h3", {}, "Waiting for you"),
     rows.length ? h("ul", { class: "list jobs" }, rows) : h("p", { class: "muted" }, "Nothing is waiting. Pictures that fail their checks after the automatic redraws, and jobs that need a yes, appear here.")));
-  if (made.length) cards.push(h("section", { class: "card" }, h("h3", {}, "Just made"),
-    h("div", { class: "lgrid" }, made.flatMap((j) => j.items.slice(-2).map((id) => itemTile({ id, name: j.title, kind: "result" }, null, true))))));
+  const recent = await api("library?kind=result").catch(() => []);
+  const feed = recent.sort((a, b) => b.updated - a.updated).slice(0, 12);
+  if (feed.length || made.length) cards.push(h("section", { class: "card" }, h("div", { class: "row between" }, h("h3", {}, "Just made"),
+      h("button", { class: "btn ghost", onclick: () => show("library") }, "All in the Library")),
+    h("div", { class: "lgrid feed" }, feed.map(feedTile))));
+  if (!$("home-lists")) return;
   box.replaceChildren(...cards);
+}
+
+// a result with its actions on it (shown on hover or focus): the common ones first, the rest on its own page
+function feedTile(i) {
+  const pic = (i.files.image || []).length && !(i.files.video || []).length;
+  const act = (verb, body = {}) => async (e) => { e.stopPropagation(); const r = await api(`library/${i.id}/${verb}`, { ...body, project: state.project }); if (r.job) started(r); };
+  const tile = itemTile(i, [typeName(i), dateText(i.updated)].join(" · "), true);
+  tile.classList.add("hasacts");
+  const bar = h("div", { class: "tileacts", role: "group", "aria-label": `Actions for ${i.name}` },
+    h("button", { class: "btn small", onclick: act("again") }, "Again"),
+    pic ? h("button", { class: "btn small", onclick: (e) => { e.stopPropagation(); state.autoFix = i.id; openItem(i.id); } }, "Fix a spot") : null,
+    pic ? h("button", { class: "btn small", onclick: act("extend", { direction: "wider", amount: "0.5" }) }, "Extend") : null,
+    pic ? h("button", { class: "btn small", onclick: act("animate", { motion: "" }) }, "Animate") : null,
+    pic ? h("button", { class: "btn small", onclick: (e) => { e.stopPropagation(); state.reference = { id: i.id, name: i.name }; show("home"); toast("Your next picture is drawn in the style of this one."); } }, "Use as reference") : null,
+    h("button", { class: "btn small ghost", onclick: (e) => { e.stopPropagation(); openItem(i.id); } }, "More"));
+  return h("div", { class: "feedwrap" }, tile, bar);
 }
 
 function renderPick(where, ids) {
@@ -222,7 +279,8 @@ function renderPlan(where) {
   const said = Object.entries(p.values).filter(([, v]) => v.confirmed);
   const proj = state.projects.find((x) => x.id === state.project);
   const doStart = async (overnight) => {
-    const res = await api("guide/approve", { plan: p.id, start_now: !overnight, overnight, project: state.project });
+    const res = await api("guide/approve", { plan: p.id, start_now: !overnight, overnight, project: state.project,
+      reference: where === "home" && state.reference ? state.reference.id : null });
     state.plans[where] = null; box.replaceChildren(); started({ ...res, tonight: overnight });
   };
   const n = p.questions.length;
@@ -243,6 +301,7 @@ function renderPlan(where) {
       !p.ready ? h("span", { class: "muted small" }, `Answer ${n === 1 ? "the question" : `the ${n} questions`} above to start.`) : null,
       h("button", { class: "btn ghost", onclick: () => { state.plans[where] = null; box.replaceChildren(); $("cmd").focus(); } }, "Change my words")));
   box.replaceChildren(card);
+  if (p.ready) card.querySelector(".btn.primary")?.focus();   // Enter, then Enter again starts it
 }
 
 function needLabel(tpl, key) { const n = tpl && tpl.needs.find((x) => x.key === key); return n ? n.label : key; }
@@ -472,11 +531,28 @@ function reader(c, title, text) {
 async function webtoonView(c, P, n) {
   const w = await api(`${P}/chapters/${n}/webtoon`);
   c.querySelector(".reader")?.remove();
-  const box = h("section", { class: "card accent reader" }, h("div", { class: "row between" }, h("h3", {}, `Chapter ${n}: webtoon`),
-      h("div", { class: "row" }, w.slices_folder ? h("button", { class: "btn", onclick: () => openFolder(w.slices_folder) }, `Open the ${w.slices} slices`) : null,
+  const openFile = (path) => api("open-file", { path }).then((r) => { if (r.ok === false) toast("The file is: " + r.file); }).catch(() => {});
+  const sheets = async () => { const r = await api(`${P}/chapters/${n}/sheets`); if (r.sheets.length) openFile(r.sheets[0]); else toast("Draw some panels first."); };
+  const pick = async (k, v) => { await api(`${P}/chapters/${n}/pick`, { panel: k, version: v }); webtoonView(c, P, n); };
+  const another = async (k) => started(await api(`${P}/chapters/${n}/redraw`, { panel: k, start_now: true }), "Drawing another version");
+  const picked = w.review.filter((r) => r.versions.length).length;
+  // each panel with its versions side by side: click one to keep it, or draw another
+  const row = (r) => h("div", { class: "prow" + (r.versions.some((v) => !v.ok) ? " flag" : "") },
+    h("div", { class: "pnum" }, h("strong", {}, `Panel ${r.index + 1}`), h("span", { class: "muted small" }, r.versions.length ? (r.picked ? "your pick" : "Vyru's pick") : "not drawn")),
+    h("div", { class: "pvers" }, r.versions.map((v, k) => h("button", { class: "pver" + (k === r.chosen ? " on" : ""), "aria-pressed": String(k === r.chosen),
+        "aria-label": `Panel ${r.index + 1}, version ${k + 1}${k === r.chosen ? " (kept)" : ""}${v.ok ? "" : ", to look at"}`, onclick: () => k === r.chosen ? openItem(v.item) : pick(r.index, k) },
+      v.item ? h("img", { src: `/api/library/${v.item}/image`, alt: "", loading: "lazy" }) : null,
+      h("span", { class: "small" }, `${k + 1}${k === r.chosen ? " ✓" : ""}${v.ok ? "" : " · look"}`)))),
+    h("div", { class: "acts" }, h("button", { class: "btn ghost", onclick: () => another(r.index) }, r.versions.length ? "Draw another" : "Draw it")));
+  const box = h("section", { class: "card accent reader" }, h("div", { class: "row between" }, h("h3", {}, `Chapter ${n}: pick the panels`),
+      h("div", { class: "row" },
+        h("button", { class: "btn primary", disabled: !picked, onclick: async () => started(await api(`${P}/chapters/${n}/letter`, { start_now: true }), "Lettering the chapter") }, "Letter the chapter"),
+        h("button", { class: "btn", onclick: sheets }, "Contact sheets"),
+        w.reader_page ? h("button", { class: "btn", onclick: () => openFile(w.reader_page) }, "Read it like a reader") : null,
+        w.slices_folder ? h("button", { class: "btn ghost", onclick: () => openFolder(w.slices_folder) }, `Open the ${w.slices} slices`) : null,
         h("button", { class: "btn ghost", onclick: () => box.remove() }, "Close"))),
-    h("p", { class: "muted small" }, `${w.panels.length} of ${w.planned} panels drawn. Click a panel to open it, fix it or draw it again.`),
-    h("div", { class: "lgrid" }, w.panels.filter((p) => p.item).map((p) => itemTile({ id: p.item, name: `Panel ${p.index + 1}${p.flagged ? " · to look at" : ""}`, kind: "result" }, null, true))));
+    h("p", { class: "muted small" }, `${w.panels.length} of ${w.planned} panels drawn. Click a version to keep it (click the kept one to open, fix or redo it). When you're happy, letter the chapter.`),
+    h("div", { class: "previews" }, w.review.map(row)));
   c.prepend(box); box.scrollIntoView(); box.querySelector("button").focus();
 }
 
@@ -693,7 +769,7 @@ async function itemPage(c, id) {
   const card = (it.data || {}).card || {};
   // Edit: rename it, and for a picture or video go straight to its change tools
   const newName = h("input", { class: "grow", value: it.name, "aria-label": "Name" });
-  const jump = (sel) => { const el = document.querySelector(sel); if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); el.focus?.(); } };
+  const jump = (sel) => { const d = $("more-ways"); if (d) d.open = true; const el = document.querySelector(sel); if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); el.focus?.(); } };
   const editPanel = h("div", { class: "card" + (state.editOpen ? "" : " hidden"), id: "edit-panel" },
     h("div", { class: "row" }, h("label", { class: "cmdbox grow" }, newName), h("button", { class: "btn", onclick: () => newName.value.trim() ? act("rename", { name: newName.value.trim() }) : newName.focus() }, "Save the name")),
     it.kind === "result" && fc.image && !fc.video ? h("div", { class: "row" }, h("span", { class: "muted small" }, "Change the picture:"),
@@ -809,6 +885,25 @@ async function itemPage(c, id) {
     parts.push(h("section", { class: "card" }, h("div", { class: "row" }, h("button", { class: "btn", onclick: toTimeline }, "Add to the timeline"))));
   }
   if (it.kind === "result" && fc.image && !fc.video) {
+    // main actions first; everything else (and every option) under More
+    const openMore = () => { const d = $("more-ways"); if (d) { d.open = true; d.scrollIntoView({ behavior: "smooth", block: "start" }); } };
+    const recipe = it.recipe || {};
+    parts.splice(1, 0, h("section", { class: "card" },
+      h("div", { class: "row mainacts" },
+        h("button", { class: "btn primary", onclick: () => $("fix-spot")?.click() }, "Fix a spot"),
+        h("button", { class: "btn", onclick: () => act("extend", { direction: "wider", amount: "0.5" }) }, "Extend"),
+        h("button", { class: "btn", onclick: () => act("animate", { motion: "" }) }, "Animate"),
+        h("button", { class: "btn", onclick: () => act("upscale") }, "Upscale"),
+        h("button", { class: "btn", onclick: () => { state.reference = { id, name: it.name }; show("home"); toast("Your next picture is drawn in the style of this one."); } }, "Use as reference"),
+        h("details", { class: "menu" }, h("summary", { class: "btn ghost" }, "More ▾"),
+          h("div", { class: "menubody card" },
+            h("button", { class: "btn ghost", onclick: openMore }, "Restyle"),
+            h("button", { class: "btn ghost", onclick: openMore }, "Outfit swap"),
+            h("button", { class: "btn ghost", onclick: () => act("cutout") }, "Remove background"),
+            h("button", { class: "btn ghost", onclick: () => act("variations", { count: 3 }) }, "Variations"),
+            h("button", { class: "btn ghost", onclick: toTimeline }, "Add to timeline"),
+            h("button", { class: "btn ghost", onclick: () => act("export") }, "Export")))),
+      recipe.model ? h("p", { class: "muted small" }, `Drawn by ${recipe.model}`, recipe.model_why ? ` — ${recipe.model_why}` : "") : null));
     const styleSel = h("select", { "aria-label": "Restyle as" }, STYLES.map((v) => h("option", { value: v }, cap(v))));
     const dirSel = h("select", { "aria-label": "Extend which way" }, [["wider", "Wider"], ["taller", "Taller"], ["left", "To the left"], ["right", "To the right"], ["top", "Upwards"], ["bottom", "Downwards"]].map(([v, l]) => h("option", { value: v }, l)));
     const outfit = h("input", { "aria-label": "New outfit", placeholder: "New outfit, for example a green raincoat" });
@@ -831,6 +926,15 @@ async function itemPage(c, id) {
         fc.video ? null : h("button", { class: "btn", onclick: () => act("variations", { count: 3 }) }, "Make 3 variations"),
         fc.image && !fc.video && !it.tags.includes("review") ? h("button", { class: "btn ghost", title: "Not right after all: it waits on Home with the pictures to look at",
           onclick: async () => { await api(`library/${id}/reject`, {}); toast("It waits on Home with the pictures to look at."); itemPage(c, id); } }, "Not right after all") : null)));
+  }
+  if (it.kind === "result" && fc.image && !fc.video) {
+    const detailed = parts.filter((x) => ["change-card"].includes(x.id) || ["Animate", "More like this"].includes(x.querySelector?.("h3")?.textContent));
+    if (detailed.length) {
+      const more = h("details", { class: "card moreways", id: "more-ways" }, h("summary", {}, h("strong", {}, "More ways to change it, animate it or make more like it")), ...detailed);
+      const at = parts.indexOf(detailed[0]);
+      for (const d of detailed) parts.splice(parts.indexOf(d), 1);
+      parts.splice(at, 0, more);
+    }
   }
   c.replaceChildren(...parts);
   if (state.editOpen) { state.editOpen = false; newName.focus(); }
@@ -1205,6 +1309,8 @@ function renderTimeline(box, t) {
       volume,
       h("button", { class: "btn", onclick: () => op("split", { clip: cl.id, at: playhead.value }) }, "Split at the playhead"),
       tr.kind === "voice" ? h("button", { class: "btn", onclick: () => op("transcribe", { clip: cl.id }) }, "Subtitles from this voice") : null,
+      tr.kind === "video" && cl.kind !== "text" ? h("button", { class: "btn", title: "Uses the voice that plays under this clip; the talking clip takes its place",
+        onclick: () => op("lipsync", { clip: cl.id }) }, "Make the mouth follow the voice") : null,
       h("button", { class: "btn ghost", onclick: () => { state.clip = null; op("remove", { clip: cl.id }); } }, "Remove"));
   }
   // adding
@@ -1382,8 +1488,29 @@ function fillProjectPicker() {
 
 async function refreshJobs() {
   state.jobs = await api("jobs");
+  updateQueuePill();
   if (state.screen === "queue") updateQueue();
   else if (state.screen === "home") homeLists();
+}
+
+// the Queue as a pill in the top bar: how many jobs run, a clock that ticks every second, and the jobs themselves
+function updateQueuePill() {
+  const pill = $("queue-pill"); if (!pill) return;
+  const active = state.jobs.filter((j) => ["running", "queued"].includes(j.state));
+  const run = active.find((j) => j.state === "running");
+  pill.classList.toggle("hidden", !active.length);
+  if (!active.length) { pill.open = false; return; }
+  $("queue-pill-text").replaceChildren(`${plural(active.length, "job", "jobs")}`,
+    run && run.started ? h("span", { class: "live-timer clockonly", "data-started": run.started, "data-progress": 0 }, " · " + clock(Date.now() / 1000 - run.started)) : null);
+  const act = (j, verb) => async () => { await api(`jobs/${j.id}/${verb}`, {}); refreshJobs(); };
+  $("queue-pill-body").replaceChildren(h("ul", { class: "plainlist" }, active.map((j) => h("li", {},
+      h("div", { class: "row between" }, h("strong", {}, j.title), j.state === "running"
+        ? (j.started ? h("span", { class: "live-timer clockonly", "data-started": j.started, "data-progress": 0 }, clock(Date.now() / 1000 - j.started)) : h("span", { class: "muted small" }, "running")) : h("span", { class: "muted small" }, "up next")),
+      h("div", { class: "muted small" }, j.note || (j.state === "running" ? (j.steps_total > 1 ? `step ${Math.min(j.current_step + 1, j.steps_total)} of ${j.steps_total}${j.step_name ? ": " + j.step_name : ""}` : (j.step_name && j.step_name !== j.title ? j.step_name : "working"))
+        : "waiting for the card")),
+      h("div", { class: "row" }, j.weight === "heavy" && j.state === "running" ? h("button", { class: "btn ghost", onclick: act(j, "tonight") }, "Move to tonight") : null,
+        h("button", { class: "btn ghost", onclick: act(j, "stop") }, "Cancel"))))),
+    h("button", { class: "btn", onclick: () => { pill.open = false; show("queue"); } }, "Open the Queue"));
 }
 
 function listen() {
@@ -1413,7 +1540,10 @@ function listen() {
 }
 
 document.addEventListener("DOMContentLoaded", async () => {
-  document.querySelectorAll(".ri").forEach((b) => b.addEventListener("click", () => { state.itemId = null; show(b.dataset.screen); }));
+  document.querySelectorAll(".ri[data-screen]").forEach((b) => b.addEventListener("click", () => { state.itemId = null; show(b.dataset.screen); }));
+  document.addEventListener("click", (e) => {   // a click elsewhere closes the More menu and the Queue pill
+    for (const d of document.querySelectorAll("#rail-more[open], #queue-pill[open], details.startfrom[open], details.menu[open]")) if (!d.contains(e.target)) d.open = false; });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") for (const d of document.querySelectorAll("#rail-more[open], #queue-pill[open], details.startfrom[open], details.menu[open]")) { d.open = false; d.querySelector("summary")?.focus(); } });
   $("theme").addEventListener("click", () => api("action", { action: "set_theme", params: { value: document.documentElement.classList.contains("light") ? "dark" : "light" } }).then(refreshStatus));
   $("mode-simple").addEventListener("click", () => api("action", { action: "set_mode", params: { value: "simple" } }).then(refreshStatus));
   $("mode-advanced").addEventListener("click", () => api("action", { action: "set_mode", params: { value: "advanced" } }).then(refreshStatus));
