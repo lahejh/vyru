@@ -927,8 +927,11 @@ if __name__ == "__main__":
     except ValueError:
         _peek = {}
     if isinstance(_peek, dict) and _peek.get("mode") in ("games", "comfy-templates", "sketchup", "marks", "node-install",
-                                                        "node-install-direct", "node-details"):  # fine while Vyru is open
+                                                        "node-install-direct", "node-details", "aitoolkit"):  # fine while Vyru is open
         _note.unlink()
+        if _peek["mode"] == "aitoolkit":   # read-only: where AI Toolkit is on this PC
+            from .aitoolkit_find import main as find_aitoolkit
+            raise SystemExit(find_aitoolkit())
         if _peek["mode"] in ("node-install", "node-install-direct", "node-details"):
             from .clients.comfy import ComfyClient
             from .config import Settings
