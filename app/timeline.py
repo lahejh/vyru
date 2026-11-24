@@ -3,7 +3,11 @@ sound effects, subtitles and titles. Trim, split, move, fades, titles; music dip
 under voices by itself; subtitles from the script or from the voice track.
 
 A timeline is one JSON file (data\\timelines\\<id>.json, or in its project's
-folder). Every change keeps the previous state for Undo. The quick preview and
+folder). Every change keeps the previous state for Undo. Saving writes a new file and swaps it in (a save cut off
+by a crash or power cut leaves the old file whole), and each timeline has a lock and a revision number: a job and
+the Videos page change it one at a time on the latest version (Timeline.change), and a save from a copy that is
+out of date is refused instead of wiping out what was saved in between (a real risk found in the code review of
+24 Nov 2026: a carry-on finishing while you edit). The quick preview and
 the final render are both made with ffmpeg; titles and burned-in subtitles are
 drawn as pictures with Pillow (no font set-up needed in ffmpeg).
 """
@@ -11,8 +15,12 @@ from __future__ import annotations
 
 import copy
 import json
+import os
+import re
 import secrets
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -30,9 +38,55 @@ def _id() -> str:
     return secrets.token_hex(4)
 
 
+_LOCKS: dict[str, threading.RLock] = {}
+_GUARD = threading.Lock()
+
+
+def _lock_for(path: Path) -> threading.RLock:
+    """One lock per timeline file (the same thread may take it again)."""
+    key = os.path.normcase(os.path.abspath(str(path)))
+    with _GUARD:
+        return _LOCKS.setdefault(key, threading.RLock())
+
+
+def _rev_on_disk(path: Path) -> int | None:
+    """The revision of the saved file (it's written first in the file); None when there's no file yet."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(64)
+    except OSError:
+        return None
+    m = re.search(rb'"rev":\s*(\d+)', head)
+    return int(m.group(1)) if m else 0
+
+
+def write_safely(path: Path, text: str) -> None:
+    """Write a new file beside the old one and swap it in: a save cut off halfway never leaves a broken file.
+    Windows refuses the swap for a moment while something else has the file open (a reader, a virus scanner),
+    so it's tried again a few times."""
+    tmp = path.with_name(f"{path.stem}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        for attempt in range(20):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if attempt == 19:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+
+
 class Timeline:
     def __init__(self, app, data: dict, path: Path):
         self.app, self.data, self.path = app, data, path
+        self._rev = int(data.get("rev") or 0)
 
     # ------------------------------------------------------------ storage
     @staticmethod
@@ -53,11 +107,25 @@ class Timeline:
         return t
 
     @classmethod
+    def path_of(cls, app, tid: str) -> Path:
+        return cls.folder(app) / f"{''.join(c for c in str(tid) if c.isalnum())}.json"
+
+    @classmethod
     def load(cls, app, tid: str) -> "Timeline":
-        p = cls.folder(app) / f"{''.join(c for c in str(tid) if c.isalnum())}.json"
-        if not p.is_file():
-            raise PlainError("That timeline isn't there any more.", "no_timeline")
-        return cls(app, json.loads(p.read_text(encoding="utf-8")), p)
+        p = cls.path_of(app, tid)
+        with _lock_for(p):   # never half-way through someone else's save
+            if not p.is_file():
+                raise PlainError("That timeline isn't there any more.", "no_timeline")
+            return cls(app, json.loads(p.read_text(encoding="utf-8")), p)
+
+    @classmethod
+    @contextmanager
+    def change(cls, app, tid: str):
+        """Load the latest version, change it and save it with nobody else in between (a job putting its clip in,
+        or you editing on the Videos page, waits the few milliseconds this takes). Keep slow work, like asking
+        Gemma, outside."""
+        with _lock_for(cls.path_of(app, tid)):
+            yield cls.load(app, tid)
 
     @classmethod
     def all(cls, app, project: str | None = None, with_deleted_projects: bool = False) -> list[dict]:
@@ -88,10 +156,19 @@ class Timeline:
         return t
 
     def save(self) -> None:
-        self.path.write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding="utf-8")
+        with _lock_for(self.path):
+            on_disk = _rev_on_disk(self.path)
+            if on_disk is not None and on_disk != self._rev:
+                raise PlainError("This video was changed while this was being done (a job finished, or it was "
+                                 "edited in another window). That change is kept; try this again.", "timeline_changed")
+            rev = self._rev + 1
+            body = {k: v for k, v in self.data.items() if k != "rev"}
+            write_safely(self.path, json.dumps({"rev": rev, **body}, ensure_ascii=False, indent=1))
+            self._rev = rev
+            self.data["rev"] = rev
 
     def _state(self) -> dict:
-        return {k: copy.deepcopy(v) for k, v in self.data.items() if k not in ("undo", "redo")}
+        return {k: copy.deepcopy(v) for k, v in self.data.items() if k not in ("undo", "redo", "rev")}
 
     def _snapshot(self) -> None:
         if getattr(self, "_grouped", False):   # inside one request: one undo step for all of it

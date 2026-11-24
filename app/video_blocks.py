@@ -945,8 +945,9 @@ def _video_lipsync(ctx, params):
     if params.get("timeline") and params.get("clip"):   # from the timeline: the talking clip goes where the picture was
         from .timeline import Timeline
         try:
-            Timeline.load(ctx.app, params["timeline"]).put_over(params["clip"], got["files"][0], float(params.get("at") or 0),
-                                                                item=(got.get("items") or [None])[0])
+            with Timeline.change(ctx.app, params["timeline"]) as t:   # the latest version: you may have edited meanwhile
+                t.put_over(params["clip"], got["files"][0], float(params.get("at") or 0),
+                           item=(got.get("items") or [None])[0])
             got["timeline"] = params["timeline"]
         except PlainError as e:
             ctx.app.log.write("lipsync_not_placed", why=str(e))

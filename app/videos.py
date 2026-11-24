@@ -46,86 +46,90 @@ def route(app, method, parts, q, body, raw=None):
         if len(parts) == 1:
             return create(app, body)
         tid, op = parts[1], parts[2] if len(parts) > 2 else ""
-        t = Timeline.load(app, tid)
-        if op == "delete":
-            from .bin import delete_video
-            delete_video(app, tid)
-            return {"ok": True}
-        if op == "discard":   # leaving a new video you never put anything in: it isn't kept (like an empty draft)
-            if not any(tr["clips"] for tr in t.data["tracks"]) and not t.data.get("undo") and not pending(app, tid):
-                from .bin import _forget_video, delete_video
-                delete_video(app, tid)
-                _forget_video(app, tid)
-                return {"discarded": True}
-            return {"discarded": False}
-        if op == "redo":
-            if not t.redo():
-                raise Refused(409, "Nothing to redo.")
-            return view(app, t)
-        if op == "tie":
-            t.doing = "group"
-            t.tie([str(x) for x in body.get("clips") or []])
-            return view(app, t)
-        if op == "untie":
-            t.doing = "ungroup"
-            t.untie(str(body.get("clip")))
-            return view(app, t)
-        if op == "fade":
-            kind = str(body.get("kind") or "short")
-            if kind not in FADES:
-                raise Refused(400, "Pick none, short or long.")
-            targets = [c["id"] for tr in t.data["tracks"] for c in tr["clips"] if c["kind"] != "text"] if body.get("clip") == "all" else [str(body.get("clip"))]
-            t.doing = "fade"
-            with t.one_step():
-                for cid in targets:
-                    t.fade(cid, kind)
-            return view(app, t)
-        if op == "camera":
-            t.doing = "camera move"
-            t.camera(str(body.get("clip")), str(body.get("move") or "in"))
-            return view(app, t)
-        if op == "crop":
-            t.data["crop_x"] = min(max(float(body.get("x", 0.5)), 0.0), 1.0)
-            t.data["fit"] = "fill"
-            t.save()
-            return view(app, t)
-        if op == "model":   # the chip in the bar: which video model makes this video's new parts
-            from .modelcards import VIDEO_MODELS, installed
-            want = str(body.get("model") or "")
-            if want not in VIDEO_MODELS or not installed(app, want):
-                raise Refused(409, "That video model isn't on this PC.")
-            t.data["video_model"] = want
-            t.save()
-            return view(app, t)
-        if op == "shorter":   # "Make a shorter version": its own video in progress, linked to this one
-            return shorter_version(app, t, float(body.get("seconds") or 0))
-        if op == "save":
-            return save_video(app, t, body)
-        if op == "ask":
-            return ask(app, t, str(body.get("text") or ""))
-        if op == "do":
-            return do(app, t, list(body.get("steps") or []), body)
-        if op == "script":
-            return script(app, t, body)
-        if op == "add-many":   # use my clips / a slideshow from photos: at the end, each with a short fade
-            ids = [str(x) for x in body.get("items") or []][:200]
-            first = app.library.get(ids[0]) if ids else None
-            t.doing = f"add {len(ids)} clips" if len(ids) > 1 else f"add {first['name'][:30]}" if first else "add"
-            with t.one_step():
-                for iid in ids:
-                    _add_item(app, t, iid, fade=body.get("fade", "short"))
-            first = app.library.get(ids[0]) if ids else None
-            if first:
-                from .server import _name_after_first
-                _name_after_first(app, t, first["name"])
-            return view(app, t)
-        from .server import _timeline_post   # add, text, move, trim, split, remove, set, shape, rename, undo …
-        res = _timeline_post(app, tid, op, body)
-        return res if isinstance(res, dict) and "job" in res else view(app, Timeline.load(app, tid))
+        if op in ("ask", "script"):   # Gemma reads first (seconds): the video isn't held meanwhile
+            t = Timeline.load(app, tid)
+            return ask(app, t, str(body.get("text") or "")) if op == "ask" else script(app, t, body)
+        with Timeline.change(app, tid) as t:   # a job putting its clip in waits until this change is saved
+            return _post(app, t, tid, op, body)
     except Refused:
         raise
     except PlainError as e:
         raise Refused(409, e.plain if hasattr(e, "plain") else str(e)) from None
+
+
+def _post(app, t, tid: str, op: str, body: dict):
+    from .timeline import Timeline
+    if op == "delete":
+        from .bin import delete_video
+        delete_video(app, tid)
+        return {"ok": True}
+    if op == "discard":   # leaving a new video you never put anything in: it isn't kept (like an empty draft)
+        if not any(tr["clips"] for tr in t.data["tracks"]) and not t.data.get("undo") and not pending(app, tid):
+            from .bin import _forget_video, delete_video
+            delete_video(app, tid)
+            _forget_video(app, tid)
+            return {"discarded": True}
+        return {"discarded": False}
+    if op == "redo":
+        if not t.redo():
+            raise Refused(409, "Nothing to redo.")
+        return view(app, t)
+    if op == "tie":
+        t.doing = "group"
+        t.tie([str(x) for x in body.get("clips") or []])
+        return view(app, t)
+    if op == "untie":
+        t.doing = "ungroup"
+        t.untie(str(body.get("clip")))
+        return view(app, t)
+    if op == "fade":
+        kind = str(body.get("kind") or "short")
+        if kind not in FADES:
+            raise Refused(400, "Pick none, short or long.")
+        targets = [c["id"] for tr in t.data["tracks"] for c in tr["clips"] if c["kind"] != "text"] if body.get("clip") == "all" else [str(body.get("clip"))]
+        t.doing = "fade"
+        with t.one_step():
+            for cid in targets:
+                t.fade(cid, kind)
+        return view(app, t)
+    if op == "camera":
+        t.doing = "camera move"
+        t.camera(str(body.get("clip")), str(body.get("move") or "in"))
+        return view(app, t)
+    if op == "crop":
+        t.data["crop_x"] = min(max(float(body.get("x", 0.5)), 0.0), 1.0)
+        t.data["fit"] = "fill"
+        t.save()
+        return view(app, t)
+    if op == "model":   # the chip in the bar: which video model makes this video's new parts
+        from .modelcards import VIDEO_MODELS, installed
+        want = str(body.get("model") or "")
+        if want not in VIDEO_MODELS or not installed(app, want):
+            raise Refused(409, "That video model isn't on this PC.")
+        t.data["video_model"] = want
+        t.save()
+        return view(app, t)
+    if op == "shorter":   # "Make a shorter version": its own video in progress, linked to this one
+        return shorter_version(app, t, float(body.get("seconds") or 0))
+    if op == "save":
+        return save_video(app, t, body)
+    if op == "do":
+        return do(app, t, list(body.get("steps") or []), body)
+    if op == "add-many":   # use my clips / a slideshow from photos: at the end, each with a short fade
+        ids = [str(x) for x in body.get("items") or []][:200]
+        first = app.library.get(ids[0]) if ids else None
+        t.doing = f"add {len(ids)} clips" if len(ids) > 1 else f"add {first['name'][:30]}" if first else "add"
+        with t.one_step():
+            for iid in ids:
+                _add_item(app, t, iid, fade=body.get("fade", "short"))
+        first = app.library.get(ids[0]) if ids else None
+        if first:
+            from .server import _name_after_first
+            _name_after_first(app, t, first["name"])
+        return view(app, t)
+    from .server import _timeline_post   # add, text, move, trim, split, remove, set, shape, rename, undo …
+    res = _timeline_post(app, tid, op, body)
+    return res if isinstance(res, dict) and "job" in res else view(app, Timeline.load(app, tid))
 
 
 def listing(app, project: str | None, everywhere: bool = False) -> dict:
@@ -439,7 +443,9 @@ def ask(app, t, text: str) -> dict:
                 plan["where"] = "at the end" if is_last else f"right after {plan['from']}"
                 plan["sound"] = app.settings.get("carry_on_sound") or "original"
         return {"plan": plan, "steps": steps, "reply": data.get("reply", ""), "title": text[:80]}
-    return do(app, t, steps, {}, reply=data.get("reply", ""))
+    from .timeline import Timeline
+    with Timeline.change(app, t.data["id"]) as fresh:   # the latest version: a job may have finished while Gemma read
+        return do(app, fresh, steps, {}, reply=data.get("reply", ""))
 
 
 def _carry_source(app, t, step: dict):
@@ -700,8 +706,14 @@ def script(app, t, body: dict) -> dict:
           "Puts what the step before made into the video in progress: at the end, at a set time, or in place of a "
           "still it brought to life; each is one undo step.", accepts=("video", "audio"), produces=("timeline",))
 def _place(ctx, params):
+    """Put on the latest version of the video, with nobody else in between (you may have edited it while the job
+    ran: those edits stay)."""
     from .timeline import Timeline
-    t = Timeline.load(ctx.app, params.get("timeline"))
+    with Timeline.change(ctx.app, params.get("timeline")) as t:
+        return _place_in(ctx, params, t)
+
+
+def _place_in(ctx, params, t):
     files = ctx.earlier_files()
     if params.get("from_step") is not None:   # one request, several parts: only what this part made
         job = ctx.runner.store.get(ctx.job["id"])

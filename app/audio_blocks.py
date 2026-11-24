@@ -155,7 +155,8 @@ def _audio_transcribe(ctx, params):
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(srt, encoding="utf-8")
     if params.get("timeline"):
-        Timeline.load(ctx.app, params["timeline"]).subtitles_from_segments(segments, float(params.get("offset", 0)))
+        with Timeline.change(ctx.app, params["timeline"]) as t:
+            t.subtitles_from_segments(segments, float(params.get("offset", 0)))
     return {"files": [str(out)], "segments": len(segments), "language": res.get("language")}
 
 
@@ -208,9 +209,9 @@ def _timeline_render(ctx, params):
     still = media.poster(ctx.app, out, out.with_suffix(".jpg"), at=min(1.0, t.duration() / 2))
     iid = ctx.app.library.add("result", name, recipe={"timeline": t.data["id"], "preset": preset},
                               files={"video": [str(out)], "image": [str(still)]}, tags=["made", "video", "timeline"])
-    t = Timeline.load(ctx.app, params.get("timeline"))
-    t.data.setdefault("exports", {})[preset] = iid   # saving this shape again asks: replace it, or keep both
-    t.save()
+    with Timeline.change(ctx.app, params.get("timeline")) as t:   # the latest version: you may have edited meanwhile
+        t.data.setdefault("exports", {})[preset] = iid   # saving this shape again asks: replace it, or keep both
+        t.save()
     ctx.progress(1.0)
     return {"files": files, "items": [iid]}
 

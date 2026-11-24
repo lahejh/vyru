@@ -717,8 +717,14 @@ def _name_after_first(app, t, name: str) -> None:
 
 
 def _timeline_post(app, tid, op, body):
+    """A change to a timeline, made on its latest version with nobody else in between (see Timeline.change)."""
     from .timeline import Timeline
-    t = Timeline.load(app, tid)
+    with Timeline.change(app, tid) as t:
+        return _timeline_change(app, t, op, body)
+
+
+def _timeline_change(app, t, op, body):
+    tid = t.data["id"]
     num = lambda k, d=None: float(body[k]) if body.get(k) not in (None, "") else d  # noqa: E731
     t.doing = {"add": "add", "text": "add text", "move": "move", "trim": "trim", "split": "split", "remove": "remove",
                "set": "change", "shape": "change the shape", "fit": "change the fit"}.get(op, "")
