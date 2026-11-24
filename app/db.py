@@ -127,17 +127,34 @@ class Database:
 
 
 class _Tx:
+    """One transaction. A transaction opened inside another (the same thread holds the lock) becomes a savepoint
+    of the outer one instead of failing with "cannot start a transaction within a transaction" (code review,
+    24 Nov 2026: nothing nests today, this keeps a future change from breaking it)."""
+
     def __init__(self, db: Database):
         self.db = db
+        self.name = ""
 
     def __enter__(self):
         self.db._lock.acquire()
-        self.db._conn.execute("BEGIN")
+        depth = getattr(self.db, "_tx_depth", 0)
+        if depth:
+            self.name = f"vyru_sp{depth}"
+            self.db._conn.execute(f"SAVEPOINT {self.name}")
+        else:
+            self.db._conn.execute("BEGIN")
+        self.db._tx_depth = depth + 1
         return self.db
 
     def __exit__(self, exc_type, exc, tb):
         try:
-            self.db._conn.execute("ROLLBACK" if exc_type else "COMMIT")
+            self.db._tx_depth -= 1
+            if self.name:
+                if exc_type:
+                    self.db._conn.execute(f"ROLLBACK TO {self.name}")
+                self.db._conn.execute(f"RELEASE {self.name}")
+            else:
+                self.db._conn.execute("ROLLBACK" if exc_type else "COMMIT")
         finally:
             self.db._lock.release()
         return False

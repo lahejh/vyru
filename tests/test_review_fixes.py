@@ -398,3 +398,18 @@ class Templates(unittest.TestCase):
         for tid in ("landscape_video", "vertical_social_video"):
             need = next(n for n in t[tid].needs if n.kind == "item")
             self.assertEqual((need.item_kind, need.item_type), ("result", "Video"))
+
+
+class Transactions(AppTestCase):
+    def test_a_transaction_inside_another_is_a_savepoint(self):
+        db = self.app.db
+        db.execute("CREATE TABLE made_up (v TEXT)")
+        with db.transaction() as outer:
+            outer.execute("INSERT INTO made_up VALUES ('outer')")
+            with self.assertRaises(RuntimeError):
+                with db.transaction() as inner:
+                    inner.execute("INSERT INTO made_up VALUES ('inner, undone')")
+                    raise RuntimeError("made-up")
+            with db.transaction() as inner:
+                inner.execute("INSERT INTO made_up VALUES ('inner, kept')")
+        self.assertEqual([r["v"] for r in db.query("SELECT v FROM made_up ORDER BY v")], ["inner, kept", "outer"])
