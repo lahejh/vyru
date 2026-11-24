@@ -61,6 +61,10 @@ From the user's screen report (35 screenshots + notes). Scope: pictures and vide
 - 473 automatic tests passed on Windows (run 133), 477 after the picture fix (run 139); real checks in test copies (runs 134–137): carry-on same people, own sound (made-up hum 99 % of the new part); real Gemma one job per request; clicked through the real page on port 8795.
 - Cleaned in the user's Vyru through its own delete: Claude's test clip and talking-test video, the 3 "image" copies from dragging (Recently deleted, 3 days), 4 empty untitled videos (nothing in them) and 1 emptied one; 135 "Real check" jobs dismissed from Jobs. Vyru restarted by Claude on 24 Nov (last at ~12:07) with the new code. One older edit (an unblur) is still its own tile; it can be stacked under its original if the user wants.
 
+## Ideas kept for later (user's choice, 24 Nov 2026)
+- SeedVR2 (ByteDance, Apache-2.0, 3B/7B, GGUF for 12 GB): HD on Save video (carry-ons are ~480p), Sharper and bigger for pictures, Clean up for old or compressed clips. Not downloaded.
+- Unblurring a deliberately blurred face needs a clear photo of the same person (reference-based fix: MOSS now, or PuLID-Flux / HonestFace later). Other options looked at: PhotoDeblur (camera shake only), CodeFormer, HYPIR, InstantIR, LucidFlux (FLUX.1-dev licence, heavy), SUPIR.
+
 ## Waiting for the user
 - Try pictures and videos in the restarted Vyru (24 Nov): carry-on with its own sound, the new Videos page, crop, delete.
 - Restart SketchUp once so it loads add-on 1.3.
