@@ -27,7 +27,7 @@ Technical facts and decisions only. No story content. A new chat can carry on fr
 - `127.0.0.1:11434`, Gemma (huihui gemma-4 12B abliterated q4_0, can see pictures), keep-alive 0 s; Open WebUI 0.13.4 at `localhost:3000`, private.
 
 ## Vyru
-- Code `C:\Vyru`, Git `main` (the PC's repo counts; head after Wan 2.2 and the card turns on 24 Nov, see `git log -1`). Started with `C:\Vyru\Vyru.bat` (its console window: "Close this window to stop Vyru"). Backup bundle `backups\pre-vyru-build-20261121.bundle`, tag `pre-vyru-build`.
+- Code `C:\Vyru`, Git `main` (the PC's repo counts; head after the carry-on fixes on 25 Nov, see `git log -1`). Started with `C:\Vyru\Vyru.bat` (its console window: "Close this window to stop Vyru"). Backup bundle `backups\pre-vyru-build-20261121.bundle`, tag `pre-vyru-build`.
 - GitHub (24 Nov 2026): private repo `lahejh/vyru` (https://github.com/lahejh/vyru), code only; `.gitignore` also blocks pictures, videos, sound, databases, models, 3D/design files, exports and archives in any folder. Remote `github` on the PC; the PC's `main` still counts.
 - Spec: https://claude.ai/artifact/2iJdvT7JA4TVzctVg2R7MV · Reviews (decisions at the top of each): [3D](https://claude.ai/artifact/JchQbJWScpYgao2hCGJEsP) · [Projects and Library](https://claude.ai/artifact/KKJiSy4YDvR1YHrfKWUSeH) · [Home](https://claude.ai/artifact/BtiLsTdB8YMugzfzfL3R1q) · [Videos](https://claude.ai/artifact/2esD3fgKXuYvtGoqQKe5dS) · [Books](https://claude.ai/artifact/2ptPwWy4oWiJn3j4V1whfd) · [More screens](https://claude.ai/artifact/CuASAA33J6F33FYGnQKDVe).
 - Reports: `docs\build\test-reports.md` (all test runs in one file), decisions `docs\build\notes.md`, user docs `docs\*.md`, this note also at `docs\build\vyru-status.md`.
