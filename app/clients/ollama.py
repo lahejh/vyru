@@ -1,7 +1,11 @@
-"""Ollama (Gemma). Keep Alive is always 0 so Gemma frees the GPU after each reply."""
+"""Ollama (Gemma). Keep Alive is 0 so Gemma frees the GPU after each reply, except inside `held()`: the calls of
+one request share one load and Gemma is let go at its end (code review, 24 Nov 2026: Home, edits and Books' Suggest
+loaded Gemma twice for one request)."""
 from __future__ import annotations
 
+import threading
 import time
+from contextlib import contextmanager
 
 from .http import JsonClient, ServiceError
 
@@ -18,6 +22,32 @@ class OllamaClient(JsonClient):
         # asked when Gemma can't load (Ollama answers 500, usually because ComfyUI's models still fill the card);
         # returns True when it made room, and the call is tried once more (a real check, 24 Nov 2026)
         self.make_room = None
+        self._held = threading.local()   # per thread: a job and a page request never keep each other's Gemma
+
+    @contextmanager
+    def held(self):
+        """The calls inside (this thread only) keep the model loaded between them; it's let go at the end, also
+        after an error. Handing the card to ComfyUI or Blender lets Gemma go anyway (engine.gpu)."""
+        depth = getattr(self._held, "depth", 0)
+        if not depth:
+            self._held.models = set()
+        self._held.depth = depth + 1
+        try:
+            yield self
+        finally:
+            self._held.depth = depth
+            if not depth:
+                for name in self._held.models:
+                    try:
+                        self.unload(name)
+                    except Exception:  # noqa: BLE001 - Ollama gone: nothing is loaded anyway
+                        pass
+
+    def _keep_alive(self, model: str):
+        if getattr(self._held, "depth", 0):
+            self._held.models.add(model)
+            return "10m"
+        return 0
 
     def _post_model(self, path: str, body: dict, timeout: float):
         body.setdefault("options", {}).setdefault("num_ctx", self.num_ctx)
@@ -46,7 +76,7 @@ class OllamaClient(JsonClient):
     def generate(self, model: str, prompt: str, system: str | None = None, json_format=False,
                  images: list[str] | None = None, options: dict | None = None, timeout: float = 600) -> str:
         """json_format: True for any JSON, or a JSON schema (dict) the answer must follow."""
-        body = {"model": model, "prompt": prompt, "stream": False, "keep_alive": 0}
+        body = {"model": model, "prompt": prompt, "stream": False, "keep_alive": self._keep_alive(model)}
         if system:
             body["system"] = system
         if json_format:
@@ -61,7 +91,7 @@ class OllamaClient(JsonClient):
     def chat(self, model: str, messages: list[dict], json_format=False, timeout: float = 600,
              options: dict | None = None) -> str:
         """messages may carry "images" (base64) on a user message, for a model that can see pictures."""
-        body = {"model": model, "messages": messages, "stream": False, "keep_alive": 0}
+        body = {"model": model, "messages": messages, "stream": False, "keep_alive": self._keep_alive(model)}
         if json_format:
             body["format"] = json_format if isinstance(json_format, dict) else "json"
         if options:

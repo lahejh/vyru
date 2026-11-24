@@ -251,3 +251,39 @@ class CutOffs(unittest.TestCase):
         look = "a made-up woman with " + ", ".join(f"made-up detail {k}" for k in range(20)) + ", and a red scarf at the end"
         msgs = check_messages({"setting": "a made-up street", "shot": "wide", "dialogue": []}, [("Mira", look, "left")])
         self.assertIn("a red scarf at the end", json.dumps(msgs))
+
+
+class GemmaOnce(AppTestCase):
+    """Home, edits and Books' Suggest loaded Gemma again for each question of one request."""
+
+    @staticmethod
+    def ollama_responder(body):
+        return json.dumps({"template": "scene_from_description", "filled": {}, "idea": "made-up"})
+
+    def asks(self):
+        return [r for r in self.ollama.requests if r.get("prompt") or r.get("messages")]
+
+    def test_one_requests_questions_share_one_load_and_it_is_let_go_after(self):
+        model = self.app.guide_model()
+        with self.app.ollama.held():
+            self.app.ollama.generate(model, "made-up question one")
+            self.app.ollama.generate(model, "made-up question two")
+            self.assertEqual(self.ollama.still_loaded(), [model])
+        self.assertEqual([r["keep_alive"] for r in self.asks()], ["10m", "10m"])
+        self.assertEqual(self.ollama.still_loaded(), [])
+        self.app.ollama.generate(model, "made-up question outside")
+        self.assertEqual(self.asks()[-1]["keep_alive"], 0)
+
+    def test_let_go_after_an_error_too(self):
+        model = self.app.guide_model()
+        with self.assertRaises(RuntimeError):
+            with self.app.ollama.held():
+                self.app.ollama.generate(model, "made-up question")
+                raise RuntimeError("made-up")
+        self.assertEqual(self.ollama.still_loaded(), [])
+
+    def test_homes_plan_holds_gemma_for_the_whole_request(self):
+        self.app.guide.plan("a made-up lighthouse at dusk")
+        self.assertTrue(self.asks())
+        self.assertTrue(all(r["keep_alive"] == "10m" for r in self.asks()))
+        self.assertEqual(self.ollama.still_loaded(), [])

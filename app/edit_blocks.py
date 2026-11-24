@@ -246,7 +246,7 @@ def _describe(ctx, src: Path) -> str:
     return str(raw.get("description") or "").strip()
 
 
-def _region_redraw(ctx, params, src: Path, style: str, who: str, guard, nobody: bool):
+def _region_redraw(ctx, params, src: Path, style: str, who: str, guard, nobody: bool, described: str | None = None):
     """A second way to restyle, used when the edit moved the scene (a real check: drawn as realistic, a figure
     running through rain came back as a close-up portrait in a field four times): the picture is drawn again
     from its words, guided by a map of its regions, so the layout stays while the style changes."""
@@ -262,10 +262,13 @@ def _region_redraw(ctx, params, src: Path, style: str, who: str, guard, nobody: 
             # out: a figure in front of a plain rainy sky came back in a busy street)
             item = ctx.app.library.get(str(params.get("image") or params.get("picture") or ""))
             words = str((((item or {}).get("recipe") or {}).get("asked") or {}).get("prompt") or "").strip()
-            try:
-                state["words"] = _describe(ctx, src) or words
-            except PlainError:
-                state["words"] = words
+            if described is not None:   # asked before MOSS loaded (no card swap in the middle of the edit)
+                state["words"] = described or words
+            else:
+                try:
+                    state["words"] = _describe(ctx, src) or words
+                except PlainError:
+                    state["words"] = words
         words = (prompts.LIGHT_AND_CAMERA_WORDS.sub("", prompts.object_style_words(style)).strip(" ,") if nobody
                  else prompts.restyle_words(style)) or style
         text = (f"{state['words'].rstrip('.')}." + (f" {who}" if who and not nobody else "")
@@ -403,7 +406,13 @@ def _restyle(ctx, params):
     # likeness can't be measured between a photo-like and a drawn picture (different measuring models)
     across = before and (family(before) == "realistic") != (family(style) == "realistic")
     checks = ("blur", "layout_kept") if across else ("blur", "character_match", "layout_kept")
-    instead = ("layout_kept", _region_redraw(ctx, params, src, style, who, guard, nobody))
+    described = None
+    if ctx.app.model_index.has(MOSS_CONTROL_LORA) and params.get("checks") != []:
+        try:   # Gemma's description for the second way, asked now, before MOSS loads (code review, 24 Nov 2026)
+            described = _describe(ctx, src)
+        except Exception:  # noqa: BLE001 - asked later if it's needed
+            described = None
+    instead = ("layout_kept", _region_redraw(ctx, params, src, style, who, guard, nobody, described))
     edited, recipe, report = _run_edit(ctx, {**params, "style": style}, src, instruction,
                                        checks=checks + (("count",) if nobody or people else ()),
                                        characters=[] if nobody else _likeness(ctx, params, src), negative=guard,
@@ -452,12 +461,19 @@ def _change(ctx, params):
     if not text:
         raise PlainError("Say what to change.", "no_change")
     tool = {"tool": "change"}
-    try:
-        ctx.acquire_gpu("gemma")
-        raw = ctx.app.ollama.generate(ctx.app.guide_model(), text, system=CHANGE_SYSTEM, json_format=True)
-        tool = parse_json(raw) or tool
-    except Exception:  # noqa: BLE001 — no guide: a careful edit of just that
-        tool = {"tool": "change"}
+    with ctx.app.ollama.held():   # Gemma's look at the request (and a restyle's description) share one load, all
+        try:                      # before MOSS loads; handing the card to ComfyUI lets Gemma go
+            ctx.acquire_gpu("gemma")
+            raw = ctx.app.ollama.generate(ctx.app.guide_model(), text, system=CHANGE_SYSTEM, json_format=True)
+            tool = parse_json(raw) or tool
+        except Exception:  # noqa: BLE001 — no guide: a careful edit of just that
+            tool = {"tool": "change"}
+        return _changed_by(ctx, params, tool)
+
+
+def _changed_by(ctx, params, tool: dict):
+    from .blocks import REGISTRY
+    text = str(params.get("change") or "").strip()
     pick = str(tool.get("tool") or "change")
     base = {k: v for k, v in params.items() if k not in ("change",)}
     if pick == "restyle" and tool.get("style"):

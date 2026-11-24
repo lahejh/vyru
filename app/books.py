@@ -471,12 +471,13 @@ def suggest_parts(app, store, body: dict) -> dict:
     ask = {"name": str(body.get("name") or ""), "story": world, "already_set": have, "fill": want,
            "avoid": [str(x) for x in body.get("avoid") or []][:20]}
     model = app.guide_model()
-    raw = app.ollama.generate(model, json.dumps(ask, ensure_ascii=False), system=SUGGEST_SYSTEM, json_format=True,
-                              options={"temperature": 0.9})
-    got = {k: str(v).strip()[:200] for k, v in (parse_json(raw) or {}).items() if k in want and str(v).strip()}
-    # checked before you see it: does it fit what's set and the world?
-    checked = parse_json(app.ollama.generate(model, json.dumps({"story": world, "parts": {**have, **got}}, ensure_ascii=False),
-                                             system=CHECK_SYSTEM, json_format=True)) or {}
+    with app.ollama.held():   # the idea and its check share one load of Gemma
+        raw = app.ollama.generate(model, json.dumps(ask, ensure_ascii=False), system=SUGGEST_SYSTEM, json_format=True,
+                                  options={"temperature": 0.9})
+        got = {k: str(v).strip()[:200] for k, v in (parse_json(raw) or {}).items() if k in want and str(v).strip()}
+        # checked before you see it: does it fit what's set and the world?
+        checked = parse_json(app.ollama.generate(model, json.dumps({"story": world, "parts": {**have, **got}}, ensure_ascii=False),
+                                                 system=CHECK_SYSTEM, json_format=True)) or {}
     for k in list(got):
         if isinstance(checked.get(k), str) and checked[k].strip():
             got[k] = checked[k].strip()[:200]

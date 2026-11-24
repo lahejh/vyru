@@ -65,6 +65,15 @@ class Guide:
 
     def plan(self, user_text: str, template_hint: str | None = None, type_hint: str | None = None,
              chosen: list[str] | None = None) -> Plan | dict:
+        """One request's questions to Gemma share one load of it (see OllamaClient.held)."""
+        held = getattr(self.ollama, "held", None)
+        if not callable(held):
+            return self._plan(user_text, template_hint, type_hint, chosen)
+        with held():
+            return self._plan(user_text, template_hint, type_hint, chosen)
+
+    def _plan(self, user_text: str, template_hint: str | None = None, type_hint: str | None = None,
+              chosen: list[str] | None = None) -> Plan | dict:
         from .planner import type_of
         catalog = [{"id": t.id, "name": t.name, "type": type_of(t.group), "about": t.description}
                    for t in self.templates.values()]
