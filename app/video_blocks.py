@@ -383,7 +383,7 @@ def _beats(ctx, what: str, details: dict, n: int, piece: float, new_people: bool
             {"role": "user", "content": json.dumps({"what happens": what, "details": details, "pieces": n,
                                                     "someone new": bool(new_people)}, ensure_ascii=False)}],
             BEATS_SCHEMA, temperature=0.4, num_predict=1500)
-        beats = [str(b).strip()[:300] for b in raw.get("beats") or [] if str(b).strip()][:n]
+        beats = [str(b).strip()[:1000] for b in raw.get("beats") or [] if str(b).strip()][:n]
     except Exception as e:  # noqa: BLE001 - no split: every piece carries on with the same words
         ctx.app.log.write("carry_on_beats_failed", error=type(e).__name__)
         beats = []

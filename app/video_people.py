@@ -987,7 +987,7 @@ def read_request(app, text: str, duration: float) -> dict:
         out["what"] = ""
         return out
     try:
-        raw = app.ollama.generate(app.guide_model(), json.dumps({"typed": text.strip()[:600]}, ensure_ascii=False),
+        raw = app.ollama.generate(app.guide_model(), json.dumps({"typed": text.strip()[:2000]}, ensure_ascii=False),
                                   system=READ_SYSTEM.replace("{length}", clock(duration)), json_format=True,
                                   options={"temperature": 0})
         data = parse_json(raw) or {}
@@ -1001,7 +1001,7 @@ def read_request(app, text: str, duration: float) -> dict:
     if secs:
         out["seconds"] = max(2.0, min(secs, MAX_CARRY))
     if "what" in data:
-        out["what"] = str(data.get("what") or "").strip()[:300]
+        out["what"] = str(data.get("what") or "").strip()[:1500]
     out["new_people"] = data.get("new_people") is True
     out["show_everyone"] = data.get("show_everyone") is True
     camera = str(data.get("camera") or "").strip().lower().replace(" ", "_").replace("-", "_")

@@ -63,7 +63,9 @@ def scene_prompt(subject: str, style: str | None = None, people: int | None = No
                      + "; other people only as smaller background figures, never a copy of the main "
                      + ("person." if people == 1 else "people."))
     elif people == 1:
-        parts.append("Only one person in the picture, no duplicates.")   # (no "grown adult" push: the user's decision)
+        # positive words only (code review, 24 Nov 2026): on models without a negative side "no duplicates" can bring
+        # the duplicate in; "duplicated person, clone" stay in the negative words (no "grown adult" push either)
+        parts.append("Only one person in the picture, shown once.")
     elif people and people > 1:
         parts.append(f"Exactly {'two' if people == 2 else people} people in the picture, each appearing only once"
                      + ".")

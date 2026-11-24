@@ -423,7 +423,7 @@ def ask(app, t, text: str) -> dict:
     if clip and any(x["op"] == "build" for x in steps) and not any(x["op"] == "carry_on" for x in steps) and not _says_new(text):
         from .server import _clip_name
         name = _clip_name(app, clip)
-        scenes = [{"what": str(x.get("description") or "")[:300], "place": "", "seconds": float(x.get("seconds") or 5)}
+        scenes = [{"what": str(x.get("description") or "")[:1500], "place": "", "seconds": float(x.get("seconds") or 5)}
                   for x in steps if x["op"] == "build"]
         keep = [x for x in steps if x["op"] != "build"]
         return {"question": {"text": f"Carry on from {name} with the same people, or make a separate new video?",
@@ -585,7 +585,7 @@ def do(app, t, steps: list[dict], body: dict, reply: str = "") -> dict:
                     notes.append("Bringing to life works on a still picture.")
                     continue
                 group([{"name": "Bring it to life", "block": "video.animate", "params": {
-                    "image": c.get("item") or _src(t, c), "motion": str(s.get("motion") or "")[:300], "seconds": max(3.0, c["out"] - c["in"])}}],
+                    "image": c.get("item") or _src(t, c), "motion": str(s.get("motion") or "")[:1500], "seconds": max(3.0, c["out"] - c["in"])}}],
                     {"name": "Put it in the video", "block": "timeline.place", "params": {"timeline": t.data["id"], "replace": c["id"]}})
                 weight = "heavy"
         if builds:
@@ -644,7 +644,7 @@ def _scenes(step: dict) -> list[dict]:
             x = {"what": x}
         if not isinstance(x, dict):
             continue
-        what = str(x.get("what") or x.get("text") or "").strip()[:300]
+        what = str(x.get("what") or x.get("text") or "").strip()[:1500]
         place = str(x.get("place") or "").strip()[:200]
         try:
             secs = float(x.get("seconds") or PIECE)

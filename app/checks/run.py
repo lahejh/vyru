@@ -631,10 +631,11 @@ FIXES = {
 
 
 def fixes_for(report: dict, req: Request, earlier: dict | None = None) -> dict:
-    """What the next try changes, on top of a new seed: words added for each failed check.
+    """What the next try changes, on top of a new seed: words for each check that failed in this try. They replace
+    the words of the try before instead of piling up (code review, 24 Nov 2026: three redraws carried every fix
+    sentence so far, and the picture's own words got drowned out); `reasons` keeps every check that ever failed.
     (References get stronger here too once reference workflows are built.)"""
-    out = {"prompt": list((earlier or {}).get("prompt", [])), "negative": list((earlier or {}).get("negative", [])),
-           "reasons": list((earlier or {}).get("reasons", []))}
+    out = {"prompt": [], "negative": [], "reasons": list((earlier or {}).get("reasons", []))}
     for r in report["results"]:
         if r["ok"] is not False:
             continue

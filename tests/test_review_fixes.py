@@ -188,3 +188,66 @@ class VideosPage(AppTestCase):
         self.assertEqual([c["text"] for c in Timeline.load(self.app, tid).track("titles")["clips"]], ["made-up title 2"])
         route(self.app, "POST", ["videos", tid, "undo"], lambda k: None, {})
         self.assertEqual(len(Timeline.load(self.app, tid).track("titles")["clips"]), 3)
+
+
+class Voices(AppTestCase):
+    def setUp(self):
+        super().setUp()
+        import sys
+        from pathlib import Path
+        self.app.audio_command = [sys.executable, str(Path(__file__).resolve().parents[1] / "app" / "standins" / "audio_worker.py")]
+
+    def test_every_line_is_spoken_in_one_go(self):
+        """It stopped silently after 50 lines, and started the voice model again for every line."""
+        from tests.test_video_audio import Base
+        calls = []
+        import app.audio_blocks as ab
+        real = ab.run_worker
+
+        def counted(ctx, job, timeout=3600):
+            calls.append(job["task"])
+            return real(ctx, job, timeout)
+        lines = "\n".join(f"Made-up line number {k}." for k in range(60))
+        with mock.patch.object(ab, "run_worker", counted):
+            res = Base.run_job(self, "audio.voice", {"text": lines})
+        self.assertEqual(len(res["files"]), 60)
+        self.assertEqual(calls, ["voice_lines"])
+
+    def test_the_real_helper_loads_the_voice_model_once_for_all_lines(self):
+        """audio_worker.voice_lines with a made-up model (no torch needed): loaded once, one file per line."""
+        import sys
+        import types
+        import numpy as np
+        from app import audio_worker as aw
+
+        class T:
+            def __init__(self, a):
+                self.a = np.asarray(a, dtype=np.float32)
+            shape = property(lambda self: self.a.shape)
+            def detach(self): return self
+            def cpu(self): return self
+            def dim(self): return self.a.ndim
+            def unsqueeze(self, k): return T(np.expand_dims(self.a, k))
+            def __getitem__(self, i): return T(self.a[i])
+        saved = []
+        torch = types.SimpleNamespace(zeros=lambda *s: T(np.zeros(s)), cat=lambda xs, dim=0: T(np.concatenate([x.a for x in xs], axis=dim)),
+                                      cuda=types.SimpleNamespace(is_available=lambda: False))
+        torchaudio = types.SimpleNamespace(save=lambda path, audio, sr: saved.append((path, audio.shape)))
+        model = types.SimpleNamespace(sr=100, generate=lambda s, **kw: T(np.ones(150)))
+        loads = []
+        with mock.patch.dict(sys.modules, {"torch": torch, "torchaudio": torchaudio}), \
+                mock.patch.object(aw, "load_multilingual", side_effect=lambda d, dev: loads.append(d) or model), \
+                mock.patch.object(aw, "_load_whisper", return_value=None):
+            res = aw.voice_lines({"model_dir": "made-up", "language": "en",
+                                  "lines": [{"text": "Made-up one.", "out": "a.wav"}, {"text": "Made-up two. And three.", "out": "b.wav"}]})
+        self.assertEqual(loads, ["made-up"])
+        self.assertEqual([r["file"] for r in res["results"]], ["a.wav", "b.wav"])
+        self.assertEqual(saved[1][1], (1, 150 + 25 + 150))   # two sentences with a quarter-second gap
+
+
+class CutOffs(unittest.TestCase):
+    def test_a_characters_look_reaches_gemmas_panel_check_whole(self):
+        from app.story.prompts import check_messages
+        look = "a made-up woman with " + ", ".join(f"made-up detail {k}" for k in range(20)) + ", and a red scarf at the end"
+        msgs = check_messages({"setting": "a made-up street", "shot": "wide", "dialogue": []}, [("Mira", look, "left")])
+        self.assertIn("a red scarf at the end", json.dumps(msgs))

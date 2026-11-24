@@ -16,6 +16,17 @@ def main(path):
         with wave.open(job["audio"], "rb") as w:
             secs = w.getnframes() / float(w.getframerate())
         result = {"ok": True, "spans": [[0.0, round(secs / 2, 3)]], "seconds": round(secs, 3)}
+    elif job["task"] == "voice_lines":
+        results = []
+        for ln in job["lines"]:
+            Path(ln["out"]).write_bytes(sample_wav(1.0 + len(ln["text"]) / 40, 24000))
+            results.append({"ok": True, "file": ln["out"], "seconds": 1.0, "device": "standin",
+                            "checks": [{"sentence": ln["text"][:120], "match": 1.0, "heard": ln["text"][:160],
+                                        "cut_s": 0.0, "tries": 1}]})
+        result = {"ok": True, "results": results, "device": "standin", "listened": bool(job.get("check_model_dir")),
+                  "workers": 1}
+        if any(ln["text"] == "FAIL" for ln in job["lines"]):
+            result = {"ok": False, "error": "RuntimeError: made-up failure"}
     elif job["task"] == "voice":
         Path(job["out"]).write_bytes(sample_wav(1.0 + len(job["text"]) / 40, 24000))
         result = {"ok": True, "file": job["out"], "seconds": 1.0, "device": "standin", "sample": job.get("sample", ""),

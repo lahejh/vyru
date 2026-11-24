@@ -93,12 +93,17 @@ def _audio_voice(ctx, params):
     folder = ctx.app.output_folder(ctx.job)
     folder.mkdir(parents=True, exist_ok=True)
     files, items, checks = [], [], []
-    for k, line in enumerate(lines[:50]):
-        out = folder / f"voice_{int(time.time())}_{k + 1:02d}.wav"
-        res = run_worker(ctx, {"task": "voice", "text": line, "language": language, "sample": sample,
-                               "model_dir": str(model_dir), "out": str(out),
-                               "exaggeration": params.get("exaggeration", 0.5),
-                               "check_model_dir": str(ctx.app.paths.models / "speech" / "whisper-large-v3-turbo")})
+    # every line in one go, the voice model loaded once, and every line spoken (it stopped silently after 50 and
+    # loaded the model again for each line: code review, 24 Nov 2026); the helper still closes afterwards, so the
+    # card is free again
+    stamp = int(time.time())
+    outs = [str(folder / f"voice_{stamp}_{k + 1:03d}.wav") for k in range(len(lines))]
+    batch = run_worker(ctx, {"task": "voice_lines", "lines": [{"text": ln, "out": o} for ln, o in zip(lines, outs)],
+                             "language": language, "sample": sample, "model_dir": str(model_dir),
+                             "exaggeration": params.get("exaggeration", 0.5),
+                             "check_model_dir": str(ctx.app.paths.models / "speech" / "whisper-large-v3-turbo")},
+                       timeout=600 + 120 * len(lines))
+    for k, (line, res) in enumerate(zip(lines, batch["results"])):
         files.append(res["file"])
         heard = res.get("checks") or []
         poor = [h for h in heard if h.get("match", 1) < 0.85]

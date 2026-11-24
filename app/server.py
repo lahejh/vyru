@@ -974,7 +974,7 @@ def carry_on(app, item: dict, body: dict, job) -> dict:
     duration = media.probe(app, video)["duration"] or 0.0
     chosen = body.get("seconds")
     if body.get("what") is not None:      # an answer to the question: nothing left to read
-        plan = {"what": str(body["what"]).strip()[:300], "start_at": body.get("at"), "seconds": None}
+        plan = {"what": str(body["what"]).strip()[:1500], "start_at": body.get("at"), "seconds": None}
     else:
         plan = vp.read_request(app, str(body.get("motion") or ""), duration)
     seconds = max(2.0, min(float(plan.get("seconds") or chosen or vp.PIECE), vp.MAX_CARRY))
@@ -1265,7 +1265,7 @@ def _library_action(app, iid, action, body):
     if action == "animate":
         if not item["files"].get("image"):
             raise ApiError(409, "There's no picture to animate.")
-        return job("Animate", "video.animate", {"image": iid, "motion": str(body.get("motion", "")).strip()[:300],
+        return job("Animate", "video.animate", {"image": iid, "motion": str(body.get("motion", "")).strip()[:1500],
                                                 "seconds": float(body.get("seconds") or 5)}, "heavy")
     if action in ("carry_on", "smooth"):
         if not item["files"].get("video"):
@@ -1363,7 +1363,7 @@ def _project_post(app, pid, rest, body):
             raise ApiError(400, "No such panel.")
         return _project_job(app, pid, f"Chapter {n}: another panel {k + 1}", [
             {"name": "Draw another version", "block": "comic.draw_panels", "params": {
-                "chapter": n, "only": [k], "change": str(body.get("change") or "").strip()[:300]}}], "standard", body)
+                "chapter": n, "only": [k], "change": str(body.get("change") or "").strip()[:1500]}}], "standard", body)
     if len(rest) == 3 and rest[0] == "chapters" and rest[2] == "pick":
         from .story.engine import pick
         try:

@@ -81,7 +81,7 @@ def panel_prompt(style, panel, cast, change=""):
             n = len(cast)
             humans = all(age is not None for _, _, _, age, _ in cast)
             if n == 1:
-                line = "Only one person in the picture, no duplicates"
+                line = "Only one person in the picture, shown once"   # positive words only (see prompts.scene_prompt)
             else:
                 word = "people" if humans else "figures"
                 line = f"Exactly {'two' if n == 2 else n} {word} in the picture, each appearing only once"

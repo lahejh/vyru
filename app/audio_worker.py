@@ -5,6 +5,8 @@ started by Vyru for one job and closed afterwards, so the card is free again.
 
 The job file says what to do; the result is written to job["result_file"]:
   {"task": "voice", "text": ..., "language": "en", "sample": <wav or "">, "model_dir": ..., "out": <wav>}
+  {"task": "voice_lines", "lines": [{"text": ..., "out": <wav>}, ...], the rest as for "voice"} — every line of one
+      request with the voice model loaded once (it was loaded again for each line, code review of 24 Nov 2026)
   {"task": "transcribe", "audio": <file>, "model_dir": ..., "language": "" (auto)}
 Only this PC's files are read and written; nothing goes online (models load from their folders).
 """
@@ -132,14 +134,29 @@ def voice(job: dict) -> dict:
     """Each sentence is spoken, then listened to with faster-whisper: babble after the sentence is cut off,
     and a sentence that wasn't said right is spoken again (up to twice; the best take is kept)."""
     import torch
-    import torchaudio
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = load_multilingual(job["model_dir"], device)
     whisper = _load_whisper(job.get("check_model_dir"))
+    return _speak(model, whisper, job["text"], job["out"], job, device)
+
+
+def voice_lines(job: dict) -> dict:
+    """Every line of one request, the models loaded once; one wav per line."""
+    import torch
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = load_multilingual(job["model_dir"], device)
+    whisper = _load_whisper(job.get("check_model_dir"))
+    results = [_speak(model, whisper, ln["text"], ln["out"], job, device) for ln in job["lines"]]
+    return {"ok": True, "results": results, "device": device, "listened": bool(whisper)}
+
+
+def _speak(model, whisper, text: str, out: str, job: dict, device: str) -> dict:
+    import torch
+    import torchaudio
     lang = job.get("language") or "en"
     pieces, checks = [], []
     gap = torch.zeros(1, int(model.sr * 0.25))
-    for k, s in enumerate(sentences(job["text"])):
+    for k, s in enumerate(sentences(text)):
         kw = {"language_id": lang, "exaggeration": float(job.get("exaggeration", 0.5)),
               "cfg_weight": float(job.get("cfg_weight", 0.5))}
         if job.get("sample"):
@@ -169,8 +186,8 @@ def voice(job: dict) -> dict:
                        "tries": attempt + 1})
         pieces += ([gap] if k else []) + [wav]
     audio = torch.cat(pieces, dim=1)
-    torchaudio.save(job["out"], audio, model.sr)
-    return {"ok": True, "file": job["out"], "seconds": round(audio.shape[1] / model.sr, 2), "device": device,
+    torchaudio.save(out, audio, model.sr)
+    return {"ok": True, "file": out, "seconds": round(audio.shape[1] / model.sr, 2), "device": device,
             "checks": checks, "listened": bool(whisper)}
 
 
@@ -234,7 +251,7 @@ def speech_spans(job: dict) -> dict:
             "seconds": round(len(audio) / 16000, 3)}
 
 
-TASKS = {"voice": voice, "transcribe": transcribe, "speech_spans": speech_spans}
+TASKS = {"voice": voice, "voice_lines": voice_lines, "transcribe": transcribe, "speech_spans": speech_spans}
 
 
 def serve_speech(model_dir: str) -> int:

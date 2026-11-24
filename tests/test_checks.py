@@ -276,12 +276,16 @@ class CheckRuleTests(unittest.TestCase):
         self.assertEqual((r.people, r.checks), (2, ["count"]))
 
     def test_redraw_words_aim_at_what_failed(self):
-        """Each redraw adds words aimed at what failed (no repeats); a too-few count asks for everyone to show"""
+        """Each redraw's words aim at what failed in the try before (no repeats); a too-few count asks for everyone
+        to show"""
         req = Request(people=2)
         f1 = fixes_for(report("stray_text"), req)
         f2 = fixes_for(report("stray_text", "blur"), req, f1)
         self.assertEqual(f2["reasons"], ["stray_text", "blur"])
         self.assertEqual(len(f2["negative"]), 2)
+        f3 = fixes_for(report("blur"), req, f2)   # the writing is gone now: its words go too, they don't pile up
+        self.assertEqual(f3["reasons"], ["stray_text", "blur"])
+        self.assertEqual(f3["negative"], fixes_for(report("blur"), req)["negative"])
         few = {"ok": False, "failed": ["count"], "results": [{"check": "count", "ok": False, "score": {"people": 1}}]}
         self.assertIn("All 2 people", fixes_for(few, req)["prompt"][0])
 

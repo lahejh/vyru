@@ -377,7 +377,7 @@ PACING
 
 
 def check_messages(panel, cast):
-    people = ", ".join(f"{n} ({place + ', ' if place else ''}{look[:120]})" for n, look, place, *_ in cast) or "no specific people"
+    people = ", ".join(f"{n} ({place + ', ' if place else ''}{look})" for n, look, place, *_ in cast) or "no specific people"
     first = next((d.get("speaker") for d in panel.get("dialogue", []) if d.get("type") in ("speech", "shout", "thought")
                   and d.get("speaker")), "")
     user = f"""This webtoon panel should show:
