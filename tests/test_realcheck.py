@@ -80,7 +80,7 @@ class ServeRehearsal(AppTestCase):
         import threading
         import urllib.request
         self.app.settings.set("port", 18790)
-        t = threading.Thread(target=realcheck.serve_for, kwargs={"minutes": 1, "app": self.app, "say": lambda *_: None})
+        t = threading.Thread(target=realcheck.serve_for, kwargs={"minutes": 1, "app": self.app, "say": lambda *_: None, "port": 18790})
         t.start()
         page = b""
         for _ in range(50):

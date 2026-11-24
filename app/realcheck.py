@@ -827,7 +827,8 @@ def _seed_made_up(app, say=print) -> None:
     say(f"Made-up project ready: a picture{' and the made-up cafe clip' if clips else ''}.")
 
 
-def serve_for(minutes: float = 20, app: VyruApp | None = None, say=print, sandbox: bool = True, seed: bool = False) -> int:
+def serve_for(minutes: float = 20, app: VyruApp | None = None, say=print, sandbox: bool = True, seed: bool = False,
+              port: int | None = None) -> int:
     """Vyru's real page on this PC for a while (no window), so Claude can click through it; stops early
     when inbox\\stop-serve exists. Unless told otherwise it runs on a made-up sandbox."""
     from .server import serve
@@ -835,7 +836,7 @@ def serve_for(minutes: float = 20, app: VyruApp | None = None, say=print, sandbo
     if sandbox and seed:
         _seed_made_up(app, say)
     try:
-        httpd = serve(app, port=8795) if sandbox else serve(app)   # a sandbox never takes your Vyru's port
+        httpd = serve(app, port=port or (8795 if sandbox else None))   # a sandbox never takes your Vyru's port
     except OSError:
         httpd = serve(app, port=8796)
     app.runner.start()
