@@ -736,6 +736,45 @@ def small_tests(say=print, parts=("home", "books", "videos", "mic", "person")) -
         pass
     except Exception as e:  # noqa: BLE001
         report(False, f"People: {type(e).__name__}: {str(e)[:300]}")
+    # 8. Everyday videos with real Gemma (24 Nov 2026): more scenes after a clip asks or carries on (never new people
+    #    unasked); a long carry-on request is ONE job; deleting the project takes its video and stops the job
+    try:
+        if "everyday" not in parts:
+            raise LookupError
+        made = sorted((app.paths.root / "logs").glob("small-tests-*/carry_upload.mp4"))
+        if not made:
+            raise RuntimeError("no made-up upload from an earlier carry-on test")
+        ep = api("POST", "projects", {"name": "Made-up everyday test"})["id"]
+        up = app.library.add("result", "Made-up cafe pair", files={"video": [str(made[-1])]}, recipe={"uploaded": made[-1].name},
+                             tags=["uploaded", "video"], project_id=ep)
+        v = api("POST", "videos", {"name": "Made-up cafe", "project": ep, "add": [up]})
+        t0 = time.time()
+        r = api("POST", f"videos/{v['id']}/ask", {"text": "add more scenes where they finish their drinks and leave"})
+        kinds = [x.get("op") for x in r.get("steps") or []]
+        asked = [c.get("label") if isinstance(c, dict) else c for c in ((r.get("question") or {}).get("choices") or [])]
+        report(bool(asked and asked[0].startswith("Carry on from")) or (kinds and all(k == "carry_on" for k in kinds)),
+               f"Everyday: more scenes after a clip in {time.time() - t0:.0f} s — asked {asked or 'nothing'}, steps {kinds}")
+        t0 = time.time()
+        r = api("POST", f"videos/{v['id']}/ask", {"text": "carry on with them walking out of the cafe into the street for 30 seconds"})
+        plan = r.get("plan") or {}
+        say(f"INFO  Everyday: carry-on plan in {time.time() - t0:.0f} s — {plan.get('scenes')}; from {plan.get('from')}, "
+            f"goes {plan.get('where')}, sound {plan.get('sound')}; question {r.get('question')}")
+        steps = r.get("steps") or (((r.get("question") or {}).get("choices") or [{}])[0].get("steps") if r.get("question") else [])
+        before = len(app.jobs.list())
+        d = api("POST", f"videos/{v['id']}/do", {"steps": steps, "title": "carry on 30 s"})
+        jobs = d.get("jobs") or []
+        blocks = [s0["block"] for s0 in app.jobs.get(jobs[0])["steps"]] if jobs else []
+        report(len(jobs) == 1 and len(app.jobs.list()) == before + 1 and bool(d.get("pending")),
+               f"Everyday: one request, {len(jobs)} job ({blocks}); shown on the video: {[x['title'] for x in d.get('pending') or []]}")
+        api("POST", f"projects/{ep}/delete", {"name": "Made-up everyday test"})
+        listed = [x["id"] for x in route(app, "GET", "/api/videos", {"all": ["1"]}, {})["in_progress"]]
+        report(v["id"] not in listed and (not jobs or app.jobs.get(jobs[0])["state"] == "stopped"),
+               f"Everyday: project deleted — its video {'gone' if v['id'] not in listed else 'STILL LISTED'}, its job "
+               f"{app.jobs.get(jobs[0])['state'] if jobs else 'none'}")
+    except LookupError:
+        pass
+    except Exception as e:  # noqa: BLE001
+        report(False, f"Everyday: {type(e).__name__}: {str(e)[:300]}")
     say(f"Files: {out}")
     return 1 if bad else 0
 
