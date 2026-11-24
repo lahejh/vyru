@@ -153,7 +153,7 @@ SCREENS.item = async (c, id) => {
   // characters, voices, designs: their own parts
   if (it.kind === "character") parts.push(...characterParts(it, id, act, card));
   if (it.kind === "voice") parts.push(voiceParts(it, id, act));
-  if (it.kind === "place") parts.push(h("section", { class: "card" }, h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => show("design3d", { design: id }) }, "Open in 3D"))));
+  if (it.kind === "place") parts.push(h("section", { class: "card" }, h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => { intoOwnProject(); show("design3d", { id }); } }, "Open in 3D"))));
 
   // keeping and sharing it
   parts.push(h("section", { class: "card" }, h("div", { class: "row" },

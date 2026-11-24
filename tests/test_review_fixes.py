@@ -176,3 +176,15 @@ class Smoothing(AppTestCase):
         graph = list(self.comfy.prompts.values())[-1]
         create = next(n for n in graph.values() if n["class_type"] == "CreateVideo")
         self.assertAlmostEqual(create["inputs"]["fps"], 60.0, places=1)
+
+
+class VideosPage(AppTestCase):
+    def test_removing_several_clips_is_one_undo(self):
+        from app.videos import route
+        t = Timeline.new(self.app, "Made-up video")
+        ids = [t.add_text("titles", f"made-up title {k}", k * 2, k * 2 + 1)["id"] for k in range(3)]
+        tid = t.data["id"]
+        route(self.app, "POST", ["videos", tid, "remove-many"], lambda k: None, {"clips": ids[:2]})
+        self.assertEqual([c["text"] for c in Timeline.load(self.app, tid).track("titles")["clips"]], ["made-up title 2"])
+        route(self.app, "POST", ["videos", tid, "undo"], lambda k: None, {})
+        self.assertEqual(len(Timeline.load(self.app, tid).track("titles")["clips"]), 3)

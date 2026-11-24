@@ -115,6 +115,16 @@ def _post(app, t, tid: str, op: str, body: dict):
         return save_video(app, t, body)
     if op == "do":
         return do(app, t, list(body.get("steps") or []), body)
+    if op == "remove-many":   # several chosen clips out at once: one Undo brings them all back, like any editor
+        ids = [str(x) for x in body.get("clips") or []][:500]
+        t.doing = f"remove {len(ids)} clips" if len(ids) > 1 else "remove"
+        with t.one_step():
+            for cid in ids:
+                try:
+                    t.remove(cid)
+                except PlainError:
+                    continue   # already gone
+        return view(app, t)
     if op == "add-many":   # use my clips / a slideshow from photos: at the end, each with a short fade
         ids = [str(x) for x in body.get("items") or []][:200]
         first = app.library.get(ids[0]) if ids else None

@@ -431,9 +431,9 @@ async function videoEditor(c, vid) {
     if (!ids.length) return;
     state.sel.clear();
     if (ids.length === 1) await op("remove", { clip: ids[0] });
-    else { for (const id of ids) await api(`${V}/remove`, { clip: id }).catch(() => {}); draw(await api(V)); }
+    else await op("remove-many", { clips: ids });   // one Undo step for all of them
     toast(ids.length === 1 ? "Removed from the video. It's still in your clips." : `Removed ${ids.length} clips from the video. They're still in your clips.`,
-      { action: { label: "Undo", run: async () => { for (let k = 0; k < (ids.length === 1 ? 1 : ids.length); k++) await api(`${V}/undo`, {}).catch(() => {}); draw(await api(V)); } } });
+      { action: { label: "Undo", run: async () => { await api(`${V}/undo`, {}).catch(() => {}); draw(await api(V)); } } });
   }
 
   // ---------------------------------------------------------- one clip's settings, under the timeline
