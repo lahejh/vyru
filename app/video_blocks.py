@@ -264,6 +264,21 @@ def _source_item(ctx, video: Path, given=None) -> dict | None:
     return ctx.app.library.get(iid) if iid else None
 
 
+def _say(ctx, note: str) -> None:
+    """A short note on what the job is doing now (part 2 of 6), shown where you are; empty clears it."""
+    runner, job = getattr(ctx, "runner", None), getattr(ctx, "job", None)
+    if not runner or not job or not hasattr(runner, "notes"):
+        return
+    if note:
+        runner.notes[job["id"]] = note
+    else:
+        runner.notes.pop(job["id"], None)
+    try:
+        runner.publish_job(job["id"])
+    except Exception:  # noqa: BLE001 - only a note
+        pass
+
+
 def carried_name(source: str, seconds: float) -> str:
     """'Beach walk + 30 s'; carrying on again adds up ('Beach walk + 45 s') instead of growing a chain."""
     m = re.match(r"^(.*) \+ (\d+) s$", source or "")
@@ -439,6 +454,7 @@ def _video_extend(ctx, params):
     clips, lengths, reports, recipe = [], [], [], {}
     for k in range(n):
         ctx.safe_point()
+        _say(ctx, f"making part {k + 1} of {n}" if n > 1 else "")   # shown on the video and in Jobs
         if k or not real_start:
             if people and people["people"]:
                 frame = _bring_back(ctx, frame, people, style, start_count, params.get("poll"))
@@ -457,6 +473,7 @@ def _video_extend(ctx, params):
                                                  (people or {}).get("typical"), clip_dur)
             lengths[-1] = t_end if t_end < clip_dur - 0.05 else None
         ctx.progress((k + 1) / (n + 2))
+    _say(ctx, "putting it together" if n > 1 else "")
     if len(clips) == 1:
         new = clips[0]
     else:
@@ -491,6 +508,7 @@ def _video_extend(ctx, params):
         label = f"Carried on from {vp.clock(t0)}: " if t0 < dur - 0.05 else "Carried on: "
         iid = _keep_clip(ctx, new, recipe, report, label + str(params.get("motion") or "")[:50], params,
                          more_tags=["carried"])
+    _say(ctx, "")
     ctx.progress(1.0)
     return {"files": files, "items": [iid], "checks": [report] if report else [], "started_at": t0}
 
