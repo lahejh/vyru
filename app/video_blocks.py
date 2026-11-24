@@ -435,6 +435,7 @@ def _video_extend(ctx, params):
     work = ctx.app.paths.cache / "video" / f"{int(time.time() * 1000)}"
     work.mkdir(parents=True, exist_ok=True)
     made = _made_recipe(ctx, prev)
+    began = time.monotonic()
     if not params.get("video_model") and made.get("video_model"):   # a clip carries on with the model that made it
         params = {**params, "video_model": made["video_model"]}
     style = _style_of(ctx, params)
@@ -462,6 +463,7 @@ def _video_extend(ctx, params):
     what = str(params.get("motion") or "").strip() or "The scene carries on naturally"
     beats = _beats(ctx, what, details, n, piece)
     check = _people_check(ctx, people, start_count, style, work) if people and people["people"] else None
+    ctx.app.log.write("carry_ready", job=ctx.job["id"], secs=round(time.monotonic() - began, 1), pieces=n)
     # a frame of your own video is the truth; a frame Vyru made may have drifted
     if made.get("made_from") is not None:   # a joined video: yours up to made_from, Vyru's after it
         real_start = t0 <= float(made["made_from"]) + 0.05
@@ -545,6 +547,7 @@ def _video_new_place(ctx, params):
     work = ctx.app.paths.cache / "video" / f"place_{int(time.time() * 1000)}"
     work.mkdir(parents=True, exist_ok=True)
     made = _made_recipe(ctx, prev)
+    began = time.monotonic()
     if not params.get("video_model") and made.get("video_model"):   # a clip carries on with the model that made it
         params = {**params, "video_model": made["video_model"]}
     style = _style_of(ctx, params)

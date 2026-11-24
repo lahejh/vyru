@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..db import Database, dumps, loads
+from .cardclaim import CardClaim, held_by_test
 from .watchdog import PlainError, Problem, Watchdog, explain
 
 WAIT_FOR_SERVICE_S = 600    # ComfyUI or Ollama starting or restarting: wait this long before giving up
@@ -173,6 +174,8 @@ class Runner:
         self.wait_service_s, self.wait_card_s = WAIT_FOR_SERVICE_S, WAIT_FOR_CARD_S
         self.overnight_report: list[dict] = []
         self.started_at = time.time()
+        # a test copy (a real check beside your open Vyru) holds the card only while it runs jobs
+        self.claim = CardClaim(app.paths, log) if getattr(app, "paths", None) is not None else None
         self.store.recover()
 
     # ------------------------------------------------------------ monitoring
@@ -205,6 +208,13 @@ class Runner:
             if self.settings.get("game_resume") == "ask" and self.settings.get("game_pause") != "off":
                 self.pause_reasons.add("game_closed")  # waits for Resume
             self.log.write("game_closed")
+        held = getattr(self.app, "paths", None) is not None and held_by_test(self.app.paths)
+        if held and "test" not in self.pause_reasons:   # a real check is using the card: nothing new starts
+            self.pause_reasons.add("test")
+            self.log.write("paused_test")
+        elif not held and "test" in self.pause_reasons:
+            self.pause_reasons.discard("test")
+            self.log.write("resumed_test")
         self.events.publish("gpu", {"temp_c": reading.temp_c, "used_mb": reading.used_mb,
                                     "total_mb": reading.total_mb, "holder": self.gpu.holder,
                                     "paused": sorted(self.pause_reasons), "games": self.game_names})
@@ -281,7 +291,8 @@ class Runner:
         released = False
         while self.pause_reasons and not self._halt.is_set():
             if not released:
-                self.gpu.release_all()  # frees the card for the game, or lets it cool
+                if self.pause_reasons - {"test"}:   # a real check's models in ComfyUI are left alone
+                    self.gpu.release_all()  # frees the card for the game, or lets it cool
                 released = True
                 self.events.publish("paused", {"reasons": sorted(self.pause_reasons)})
             if jid in self._stop_requests:
@@ -327,7 +338,11 @@ class Runner:
         if not job:
             if self.gpu.holder:
                 self.gpu.release_all()  # queue empty: the PC is free
+            if self.claim:
+                self.claim.let_go()   # a test copy: your Vyru's queued jobs get their turn
             return None
+        if self.claim and not self.claim.take():
+            return None   # a test copy waits while your Vyru runs a job
         self.run_job(job)
         return job["id"]
 

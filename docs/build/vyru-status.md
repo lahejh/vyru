@@ -7,7 +7,7 @@ Technical facts and decisions only. No story content. A new chat can carry on fr
 - Test only with made-up characters and stories. Never open story text, story memory or panels of the user's own; never open `Documents\Manhwa Library` or ComfyUI input files of the user's (e.g. `dsr_*.png`). Never look at the user's own uploaded videos or pictures; job records (block, state, timings) are fine.
 - Propose first and wait for a go-ahead. Short replies. Save only real decisions; anything removed is removed everywhere.
 - Never run destructive code in the user's live Blender; tests never touch the user's open SketchUp model.
-- Real checks run in a test copy of Vyru that is wiped afterwards (`realcheck.sandbox_app`), never in the user's lists.
+- Real checks run in a test copy of Vyru that is wiped afterwards (`realcheck.sandbox_app`), never in the user's lists. A test copy takes the card only when the user's Vyru isn't running a job; no GPU tests while he's using Vyru.
 
 ## PCs
 - **PC one** (`xhbl`, `C:\Users\USER`): RTX 4070 Ti 12 GB, ~32 GB RAM, ~938 GB free on C:. Git for Windows, Tailscale.
@@ -20,7 +20,7 @@ Technical facts and decisions only. No story content. A new chat can carry on fr
 ## ComfyUI (Comfy Desktop, PC one)
 - Code `C:\Users\USER\AppData\Local\Comfy-Desktop\ComfyUI-Installs\ComfyUI\ComfyUI` (venv `.venv`), models `...\Comfy-Desktop\ComfyUI-Shared\models`, port 8188, `--enable-manager` (Manager 4.2.2; its registry and git fetch don't work on this PC).
 - Custom nodes added: ComfyUI-GGUF (23 Nov, approved; put in place by Vyru from GitHub, packages gguf and protobuf into ComfyUI's venv).
-- Model sets: MOSS (+ edit LoRA, colour/depth control LoRA), Anima Turbo v1.1, NovaAnime XL v19 + IP-Adapter + OpenPose ControlNet, MiniMax H3 (video), Stable Audio 3 small (effects), Z-Image Turbo, FLUX.2 klein 4B, LTX-2.3 distilled GGUF + Gemma 3 12B GGUF (lip sync), FILM smoothing. The user's S3 character LoRAs are not part of this project.
+- Model sets: MOSS (+ edit LoRA, colour/depth control LoRA), Anima Turbo v1.1, NovaAnime XL v19 + IP-Adapter + OpenPose ControlNet, MiniMax H3 (video), Wan 2.2 TI2V 5B (video, 24 Nov), Stable Audio 3 small (effects), Z-Image Turbo, FLUX.2 klein 4B, LTX-2.3 distilled GGUF + Gemma 3 12B GGUF (lip sync), FILM smoothing. The user's S3 character LoRAs are not part of this project.
 - MiniMax H3 and MOSS don't fit together: switching between them without `/free` filled the 12 GB card and left 4 GB of memory (a MOSS edit ran 15+ min). Carry-on frees ComfyUI before and after its MOSS edit.
 
 ## Ollama
@@ -61,12 +61,20 @@ From the user's screen report (35 screenshots + notes). Scope: pictures and vide
 - 473 automatic tests passed on Windows (run 133), 477 after the picture fix (run 139); real checks in test copies (runs 134–137): carry-on same people, own sound (made-up hum 99 % of the new part); real Gemma one job per request; clicked through the real page on port 8795.
 - Cleaned in the user's Vyru through its own delete: Claude's test clip and talking-test video, the 3 "image" copies from dragging (Recently deleted, 3 days), 4 empty untitled videos (nothing in them) and 1 emptied one; 135 "Real check" jobs dismissed from Jobs. Vyru restarted by Claude on 24 Nov (last at ~12:07) with the new code. One older edit (an unblur) is still its own tile; it can be stacked under its original if the user wants.
 
+## Wan 2.2 beside MiniMax H3 (24 Nov 2026, runs 140–143)
+The user's choice: a second video model, picked by a chip in a video's bar and beside Carry on, Settings → Usual video model (H3 by default), kept per video; a clip carries on with the model that made it.
+- Wan 2.2 TI2V 5B (Apache 2.0) downloaded with approval on 24 Nov: model fp16, VAE, umT5 XXL fp8 text reader, 16.9 GB. ComfyUI's example settings (20 steps, cfg 5, shift 8, uni_pc / simple, 24 fps). The card is freed when the model changes.
+- Real check with a made-up cafe still (768×512): H3 5 s in 1.8 min, 768×512, with sound; Wan 5 s in 6.0 min, 1152×768, no sound. Both kept the faces first try; same sharpness at one screen size (the still was small); Wan turned tumblers into wine glasses (H3 kept them). A Wan carry-on kept the people and the tumblers.
+- 483 automatic tests passed on Windows (run 142).
+- The Wan carry-on test ran at the same time as the user's own carry-on and his job failed (Gemma waited ~20 min). Fixed: a test copy and the open Vyru take turns with the card (`app\engine\cardclaim.py`); the open Vyru shows "Waiting: a Vyru check is using the graphics card".
+
 ## Ideas kept for later (user's choice, 24 Nov 2026)
 - SeedVR2 (ByteDance, Apache-2.0, 3B/7B, GGUF for 12 GB): HD on Save video (carry-ons are ~480p), Sharper and bigger for pictures, Clean up for old or compressed clips. Not downloaded.
 - Unblurring a deliberately blurred face needs a clear photo of the same person (reference-based fix: MOSS now, or PuLID-Flux / HonestFace later). Other options looked at: PhotoDeblur (camera shake only), CodeFormer, HYPIR, InstantIR, LucidFlux (FLUX.1-dev licence, heavy), SUPIR.
 
 ## Waiting for the user
 - Try pictures and videos in the restarted Vyru (24 Nov): carry-on with its own sound, the new Videos page, crop, delete.
+- Try Wan 2.2 from the chip (needs Vyru restarted with the new code). A clean carry-on time for Wan (the test's 27.8 min overlapped his own job) can be measured when he isn't using Vyru.
 - Restart SketchUp once so it loads add-on 1.3.
 - A real game during a job.
 
@@ -82,7 +90,7 @@ From the user's screen report (35 screenshots + notes). Scope: pictures and vide
 
 ## How to work on the PC
 - The chat's device shell is a Linux VM that sees only `C:\Vyru` (after the user adds the folder). Ask for delete permission on `C:\Vyru` at the start of a session (Git needs it). The safety check refused access to ComfyUI's own log folder — don't ask again. ComfyUI's queue can be read in the built-in browser at `http://127.0.0.1:8188/queue`.
-- Windows work goes through the build helper (`BuildHelper.bat`, user starts it): `inbox\NN-name.request` with `{"run": "selfcheck"|"realcheck"|"check-installed"|"setup"}`; output `logs\helper-NN-name.txt`, exit code in `inbox\NN-name.done`. A real check that finds Vyru open waits and retries every minute. Modes via `inbox\realcheck-mode.json` (consumed per run): parts (`{"mode": "parts", "parts": [...]}`), writing, guides, serve, heat, quality, node-info, node-details (`names`), node-install / node-install-direct (approved nodes only), games, comfy-templates (`want`), sketchup, marks (calibration set `C:\Vyru\calibration`), aitoolkit (read-only), aitoolkit-test (the 12 GB training test), design-files (3D exports, no card), design-look (3D designs, pictures to `logs\design-look-<time>`), small-tests (`parts`: home, books, videos, mic, person, carry, people, everyday; runs while Vyru is open; pictures to `logs\small-tests-<time>`), serve-sandbox (`minutes`; a seeded made-up test copy at `http://127.0.0.1:8795/` beside the open Vyru; `inbox\stop-serve` ends it), find-programs (read-only: where ComfyUI and Ollama start from), mpfb-info (read-only), tidy-tests. Last request number: 139.
+- Windows work goes through the build helper (`BuildHelper.bat`, user starts it): `inbox\NN-name.request` with `{"run": "selfcheck"|"realcheck"|"check-installed"|"setup"}`; output `logs\helper-NN-name.txt`, exit code in `inbox\NN-name.done`. A real check that finds Vyru open waits and retries every minute. Modes via `inbox\realcheck-mode.json` (consumed per run): parts (`{"mode": "parts", "parts": [...]}`), writing, guides, serve, heat, quality, node-info, node-details (`names`), node-install / node-install-direct (approved nodes only), games, comfy-templates (`want`), sketchup, marks (calibration set `C:\Vyru\calibration`), aitoolkit (read-only), aitoolkit-test (the 12 GB training test), design-files (3D exports, no card), design-look (3D designs, pictures to `logs\design-look-<time>`), small-tests (`parts`: home, books, videos, mic, person, carry, people, everyday; runs while Vyru is open; pictures to `logs\small-tests-<time>`), serve-sandbox (`minutes`; a seeded made-up test copy at `http://127.0.0.1:8795/` beside the open Vyru; `inbox\stop-serve` ends it), find-programs (read-only: where ComfyUI and Ollama start from), mpfb-info (read-only), tidy-tests. Last request number: 143.
 - Computer use on PC one works through the desktop app (File Explorer, Command Prompt and Terminal at click level: Claude can start BuildHelper.bat / Vyru.bat by double-click and close Vyru's window to restart it). Vyru's page can be driven in the built-in browser at `http://127.0.0.1:8790/`.
 - Moving code: workspace clone (bundle from the PC); `git bundle create <base>..main` with a unique file name; device_commit_files to `backups\sync-in.bundle`; compare sha256; fetch `+main:refs/remotes/sync/main`; fast-forward; delete the bundle (its own command). Don't sync while a helper run is going.
 - The PC's database is in WAL mode: copy `vyru.db` and `vyru.db-wal` to /tmp before reading.

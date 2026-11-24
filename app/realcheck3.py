@@ -1017,6 +1017,16 @@ def _wan_test(app, api, run, files_of, items_of, report, say, out) -> None:
                f"people check ok {checks.get('ok')}, tries {checks.get('tries')}, model {item['recipe'].get('video_model')}")
     else:
         report(False, f"Wan 2.2 carry-on didn't finish ({job['state']}: {job.get('error_plain')})")
+    # where the time went (the test copy is wiped afterwards): Gemma's answers, freeing the card, each piece
+    kept = ("job_start", "job_done", "gemma_call", "room_for_gemma", "carry_ready", "video_check", "video_people",
+            "video_details", "reanchored", "reanchor_skipped", "comfy_free_failed")
+    events = [e for e in app.log.recent if e.get("event") in kept]
+    (out / "wan_events.json").write_text(json.dumps(events, indent=1), encoding="utf-8")
+    calls = [e for e in events if e["event"] == "gemma_call"]
+    if calls:
+        slow = [e for e in calls if (e.get("words_per_s") or 99) < 15]
+        say(f"INFO  Gemma: {len(calls)} answers, {sum(e['secs'] for e in calls) / 60:.1f} min in all, "
+            f"{len(slow)} slow (under 15 words a second); room made {len(app.log.find('room_for_gemma'))} times")
     if w:   # its quick test on this PC: Vyru offers it once it passed
         modelcards.record_test(app, "wan22", bool(w["ok"]) and ok, round(w["secs"]), "made-up still and carry-on")
         real = modelcards._tests_file(app)

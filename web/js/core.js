@@ -451,6 +451,7 @@ function pauseText(st) {
   if (reasons.includes("game")) return names ? `Paused: ${names} is running (a game)` : "Paused while your game runs";
   if (reasons.includes("heat")) return "Paused: your computer is hot — Vyru carries on when it cools";
   if (reasons.includes("game_closed")) return "Your game closed — press Resume to carry on";
+  if (reasons.includes("test")) return "Waiting: a Vyru check is using the graphics card — your jobs carry on after it";
   if (reasons.includes("user")) return "Paused by you";
   return "";
 }

@@ -2,6 +2,26 @@
 
 Every full and wider test of Vyru, newest first, in one file (folded together on 23 Nov 2026). Made-up material only.
 
+## Wan 2.2 beside MiniMax H3 — 24 Nov 2026 (runs 140–143)
+
+The user chose Wan 2.2 TI2V 5B as a second video model (chip, setting, kept per video) and approved the download.
+
+- Download (run 141): Wan 2.2 TI2V 5B fp16, its VAE and the umT5 XXL text reader (fp8), 16.9 GB, ~11 MB/s.
+- Automatic tests: 483 passed, 0 failed, 3 skipped on PC one (run 142; the browser click-throughs ran on the build
+  machine, including the model chip).
+- Real check in a test copy, made-up people only (run 143), the same made-up cafe still (768×512, two people at a
+  table) made into 5 s by each model:
+  - MiniMax H3: 1.8 min, 768×512, with sound, faces kept (first try).
+  - Wan 2.2: 6.0 min, 1152×768, no sound, faces kept (first try). The same two people throughout (looked at). It
+    turned their tumblers into wine glasses within half a second (H3 kept them); "raise their glasses" was all it was
+    told.
+  - Sharpness at one screen size (1280 wide): the same (blur effect 0.461 vs 0.463). The still was only 768×512, so
+    Wan's bigger frames had no more detail to keep; it should only look sharper from a bigger picture.
+  - A Wan carry-on of the made-up clip from 0:04 for 5 s: the same two people, the tumblers kept (the carry-on tells
+    it the scene), passed first try, own sound. It took 27.8 min because it ran at the same time as the user's own
+    carry-on in his open Vyru: both jobs used the card, and **his job waited about 20 min for Gemma and failed**. Fixed: a
+    test copy and the open Vyru now take turns with the card (see notes). His later carry-ons ran normally.
+
 ## Everyday pictures and videos — 24 Nov 2026 (runs 133–137)
 
 From the user's screen report (35 screenshots and notes): pictures and videos made easy for a normal person, one go.

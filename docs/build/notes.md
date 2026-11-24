@@ -74,3 +74,19 @@ Decisions made while building, each small and reversible. The spec stays the rul
 - A change that comes back almost the same (under 0.3 % of pixels changed after a slight blur, measured on real unchanged and changed edits) is tried once more, then kept for a look with a plain reason instead of being reported done.
 - Page tests in a real browser (tests/test_ui_everyday.py, headless Chrome on the build machine) click through pictures and videos as a person would; they're skipped on the PC, which has no browser driver.
 - Picture edits (change, fix a spot, extend, restyle, outfit, sharper, cut out, crop) stack under the picture they came from as versions, like a phone's photo app; they were one more thumbnail each ("it keeps creating more and more").
+
+## Wan 2.2 beside MiniMax H3 (24 Nov 2026, the user's choice)
+- Wan 2.2 TI2V 5B (Apache 2.0, 16.9 GB with its VAE and the umT5 text reader in fp8) is a second video model beside
+  MiniMax H3, with ComfyUI's own example settings (20 steps, cfg 5, shift 8, uni_pc / simple, 24 fps, 121 frames for
+  5 s). Chosen by a chip in a video's bar and beside Carry on, Settings → Usual video model (H3 by default), and kept
+  per video; a clip carries on with the model that made it. The card is freed when the model changes (they don't fit
+  together). Wan has no sound of its own: carry-ons use the video's own sound anyway.
+- Wan clips over 5 s are a 5 s shot and carry-ons (its pieces stay at 5 s).
+- A test copy and your open Vyru share the card in turns (`app\engine\cardclaim.py`): a real check beside your open
+  Vyru ran at the same time as the user's carry-on, which waited about 20 min for Gemma and failed (run 143). A test copy now
+  starts a job only when your Vyru isn't running one and holds a claim on the card (a locked file in `data\`, let go
+  when its queue is empty or it ends, even after a crash); your Vyru starts nothing new meanwhile and says "Waiting: a
+  Vyru check is using the graphics card". A running job of yours that hits the claim waits at its next safe point and
+  ComfyUI's models are left alone.
+- A carry-on logs how long it took to get ready (`carry_ready`: people, Gemma's look, the plan); the Wan real check
+  saves the test copy's timings (`wan_events.json`) before the copy is wiped.
