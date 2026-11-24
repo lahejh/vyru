@@ -73,3 +73,4 @@ Decisions made while building, each small and reversible. The spec stays the rul
 - Drags that start inside the page never upload (Chrome on Windows puts the dragged thumbnail in the drop as a file). A picture attached on Home and not used goes to Recently deleted.
 - A change that comes back almost the same (under 0.3 % of pixels changed after a slight blur, measured on real unchanged and changed edits) is tried once more, then kept for a look with a plain reason instead of being reported done.
 - Page tests in a real browser (tests/test_ui_everyday.py, headless Chrome on the build machine) click through pictures and videos as a person would; they're skipped on the PC, which has no browser driver.
+- Picture edits (change, fix a spot, extend, restyle, outfit, sharper, cut out, crop) stack under the picture they came from as versions, like a phone's photo app; they were one more thumbnail each ("it keeps creating more and more").

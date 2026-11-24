@@ -17,5 +17,5 @@ Open any picture in the Library:
 - Swap outfit: the same person in new clothes.
 - Crop: drag the frame over the part to keep (its corners change its size); Free, Square, 16:9, 9:16 or 4:5.
 - Say what to change: if the picture comes back almost the same, Vyru tries once more asking for a clearly visible change; if it still didn't change, it says so (and suggests Fix a spot) instead of reporting it done.
-Every edit is a new result next to the old one, so nothing is lost. Make again and Make 3 variations use the picture's recipe.
+Every edit is a new version stacked under the picture it came from (one tile, "2 versions"); the original is kept, so nothing is lost. Make again and Make 3 variations use the picture's recipe.
 On Home, the 📎 attaches a picture to start from. Take it off with ✕ Remove, or leave Home without using it, and it goes to Recently deleted (Undo brings it back); a picture you used is kept. Dragging pictures around inside Vyru never makes copies.

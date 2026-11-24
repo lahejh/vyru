@@ -1160,7 +1160,9 @@ def _library_action(app, iid, action, body):
             raise ApiError(400, "Say what to change.")
         if not item["files"].get("image") or item["files"].get("video"):
             raise ApiError(409, "Changes like this are for pictures. For a video, use Carry on or the Videos page.")
-        return job(("Change: " + text)[:80], "edit.change", {"image": iid, "change": text,
+        # an edit is another version of the same picture, stacked under its tile with the original kept (like a
+        # phone's photo app), not one more thumbnail (a real report, 24 Nov 2026: "it keeps creating more and more")
+        return job(("Change: " + text)[:80], "edit.change", {"image": iid, "change": text, "stack_of": iid,
                                                            "style": (item["recipe"].get("asked") or {}).get("style")})
     if action == "not_right":   # a plain redraw with your reason (Home review decision, 23 Nov 2026)
         asked = dict(item["recipe"].get("asked") or {})
@@ -1211,11 +1213,12 @@ def _library_action(app, iid, action, body):
         return {"id": crop_picture(app, item, body.get("box"))}
     if action in ("upscale", "cutout"):
         block, title = ("edit.upscale", "Upscale") if action == "upscale" else ("edit.remove_background", "Remove the background")
-        return job(f"{title}: {name}"[:80], block, {"images": [iid], "style": (item["recipe"].get("asked") or {}).get("style")})
+        return job(f"{title}: {name}"[:80], block, {"images": [iid], "stack_of": iid,
+                                                     "style": (item["recipe"].get("asked") or {}).get("style")})
     if action in ("fix", "extend", "restyle", "outfit"):
         block = {"fix": "edit.fix_spot", "extend": "edit.extend", "restyle": "edit.restyle", "outfit": "edit.outfit_swap"}[action]
-        params = {"image": iid, **{k: body[k] for k in ("box", "change", "direction", "amount", "style", "outfit", "who")
-                                   if body.get(k) not in (None, "")}}
+        params = {"image": iid, "stack_of": iid, **{k: body[k] for k in ("box", "change", "direction", "amount", "style", "outfit", "who")
+                                                    if body.get(k) not in (None, "")}}
         return job({"fix": "Fix a spot", "extend": "Extend", "restyle": "Restyle", "outfit": "Swap outfit"}[action],
                    block, params)
     if action == "card":

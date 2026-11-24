@@ -154,6 +154,26 @@ class Videos(Base):
                 self.app.ollama.generate(self.app.guide_model(), "hello")
         self.assertEqual(freed.call_count, 0)
 
+    def test_picture_edits_stack_under_the_picture(self):
+        """A real report, 24 Nov 2026: each change of a picture was one more thumbnail; an edit is now another
+        version of the same picture (the original stays, one tile with "2 versions")"""
+        pic = self.root / "made-up-face.png"
+        Image.new("RGB", (64, 48), (200, 160, 140)).save(pic)
+        iid = self.app.library.add("result", "made-up face", files={"image": [str(pic)]})
+        for action, body in (("change", {"change": "make it sharper"}), ("fix", {"box": [0.1, 0.1, 0.5, 0.5], "change": "a hat"}),
+                             ("upscale", {}), ("restyle", {"style": "anime"})):
+            r = post(self.app, f"library/{iid}/{action}", body)
+            step = self.app.jobs.get(r["job"])["steps"][0]
+            self.assertEqual(step["params"].get("stack_of"), iid, action)
+            if action == "change":   # made for real with the stand-ins: it lands in the picture's stack
+                self.app.runner.run_next()
+                job = self.app.jobs.get(r["job"])
+                made = [i for s0 in job["steps"] for i in ((s0.get("result") or {}).get("items") or [])]
+                self.assertTrue(made, job.get("error_plain"))
+                self.assertEqual(self.app.library.get(made[-1])["stack"], iid)
+                for j in self.app.jobs.list():   # the rest are only looked at, not made
+                    self.app.runner.stop_job(j["id"])
+
     def test_an_untouched_new_video_is_not_listed_and_is_discarded_when_left(self):
         v = self.new()
         self.assertNotIn(v["id"], [x["id"] for x in get(self.app, "videos", all=1)["in_progress"]])
