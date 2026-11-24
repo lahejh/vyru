@@ -93,7 +93,7 @@ class EveryTemplateTests(AppTestCase):
             return str(self.picture)
         if kind == "item":
             return {"character": self.character, "voice": self.voice, "place": self.design,
-                    "material": ""}.get(need.item_kind, self.video)
+                    "material": ""}.get(need.item_kind.split("|")[0], self.video)   # several kinds: the first
         if kind == "file":
             return str(self.novel)
         if kind == "size":

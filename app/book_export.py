@@ -75,13 +75,20 @@ def write_docx(out: Path, title: str, chapters) -> Path:
 
 # ------------------------------------------------------------------ a small PDF writer with an embedded TrueType font
 
+def _is_file(p: Path) -> bool:
+    try:
+        return p.is_file()
+    except OSError:   # a folder this program may not look into: not there for it
+        return False
+
+
 def find_font() -> Path:
     win = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
     for name in FONTS_WINDOWS:
-        if (win / name).is_file() and name.endswith(".ttf"):
+        if _is_file(win / name) and name.endswith(".ttf"):
             return win / name
     for p in FONTS_OTHER:
-        if Path(p).is_file():
+        if _is_file(Path(p)):
             return Path(p)
     here = Path(__file__).resolve().parent.parent / "fonts"
     for p in sorted(here.glob("*.ttf")):

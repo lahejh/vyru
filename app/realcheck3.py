@@ -280,6 +280,7 @@ def check_timeline_more(c: Check) -> None:
         c.record("Subtitles written from the narration (faster-whisper)", "paper boat" in heard.lower() or (STANDIN and "-->" in heard), f"{secs} s; {heard.count('-->')} lines")
         t.subtitles_from_text("A paper boat set out on a rainy morning. Nobody saw it go. By noon it had found the sea.", 0.5)
     for preset, fit in (("landscape", "bars"), ("vertical", "fill")):
+        t = Timeline.load(c.app, t.data["id"])   # the render before saved its export into it: the latest version
         t.set_fit(fit)
         job, res, secs = c.job(f"Real check: final video ({preset})", "timeline.render", {"timeline": t.data["id"], "preset": preset}, "heavy")
         out = (res.get("files") or [None])[0]
