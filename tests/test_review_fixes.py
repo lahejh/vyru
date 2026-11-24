@@ -339,3 +339,21 @@ class BigFiles(AppTestCase):
             name = self.app.comfy.upload_file(f, "vyru_made_up_big.mp4")
         self.assertEqual(name, "vyru_made_up_big.mp4")
         self.assertIn(f.read_bytes()[:4096], self.comfy.uploads[name])
+
+
+class RecentlyDeleted(AppTestCase):
+    def test_emptying_counts_what_was_really_deleted(self):
+        from app import bin as recycle
+        from PIL import Image
+        ids = []
+        for k in range(3):
+            f = self.root / "made" / f"made_up_{k}.png"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            Image.new("RGB", (8, 8)).save(f)
+            ids.append(self.app.library.add("result", f"made-up {k}", files={"image": [str(f)]}))
+        for iid in ids[:2]:
+            self.app.library.remove(iid)
+        rows = [{"type": "item", "id": i} for i in ids]   # the third was never deleted
+        self.assertEqual(recycle.forget(self.app, rows), 2)
+        self.assertIsNotNone(self.app.library.get(ids[2]))
+        self.assertEqual(recycle.forget(self.app, rows[:2]), 0)   # already gone

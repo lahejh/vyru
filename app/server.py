@@ -451,15 +451,13 @@ def route(app, method: str, path: str, query: dict, body: dict, raw: bytes | Non
     if parts == ["cleanup", "working"]:
         from .models_admin import clean_working_files
         return clean_working_files(app, dry_run=body.get("dry_run", True) is not False)
-    if len(parts) == 3 and parts[0] == "projects" and parts[2] in ("archive", "delete"):
-        from .models_admin import archive_project, delete_project
+    if len(parts) == 3 and parts[0] == "projects" and parts[2] == "archive":
+        # (deleting a project, an item or bringing it back is answered in one place only: api2, which moves it to
+        # Recently deleted; the second set of routes here was never reached — code review, 24 Nov 2026)
+        from .models_admin import archive_project
         if not app.project_folder(parts[1]):
             raise ApiError(404, "That project isn't there any more.")
-        if parts[2] == "archive":
-            return {"path": str(archive_project(app, parts[1]))}
-        if body.get("confirm") != "delete":
-            raise ApiError(400, "Deleting a project needs its dry run and your yes first.")
-        return delete_project(app, parts[1], list(body.get("items") or []))
+        return {"path": str(archive_project(app, parts[1]))}
     if parts == ["backups", "run"]:
         jid = app.jobs.create("Backup", [{"name": "backup", "block": "backup.run", "params": {}}], "light")
         return {"job": jid}
@@ -498,23 +496,6 @@ def route(app, method: str, path: str, query: dict, body: dict, raw: bytes | Non
         return t.to_dict()
     if len(parts) == 3 and parts[0] == "timelines":
         return _timeline_post(app, parts[1], parts[2], body)
-    if parts == ["library", "delete"]:   # one or many (Select all); Undo restores them for a week
-        ids = [str(i) for i in (body.get("ids") or [])][:5000]
-        deleted, locked = [], 0
-        for iid in ids:
-            item = app.library.get(iid)
-            if not item:
-                continue
-            if item["locked"]:
-                locked += 1
-                continue
-            app.library.remove(iid)
-            deleted.append(iid)
-        app.log.write("library_deleted", items=len(deleted), locked=locked)
-        return {"deleted": deleted, "locked": locked}
-    if parts == ["library", "restore"]:
-        back = [str(i) for i in (body.get("ids") or []) if app.library.restore(str(i))]
-        return {"restored": back}
     if parts == ["library", "voice"]:
         from .media import resolve_file
         resolve_file(app, body.get("sample"), ("audio", "file"))

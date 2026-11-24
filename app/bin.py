@@ -165,23 +165,28 @@ def restore(app, rows: list[dict]) -> int:
 
 
 def forget(app, rows: list[dict]) -> int:
-    """Delete for good, now."""
+    """Delete for good, now. Returns how many of the rows were really deleted: one each, whatever they held (it
+    counted every item row whether it was still there or not, and a book row once per chapter: code review,
+    24 Nov 2026)."""
     from .story.store import StoryStore
     n = 0
     for r in rows:
         kind, rid = r.get("type"), str(r.get("id") or "")
         if kind == "item":
-            n += 1 if app.library.delete_for_good([rid], app.paths.root) is not None else 0
+            if app.library.get(rid) is None and app.library.get(rid, deleted=True) is not None:
+                app.library.delete_for_good([rid], app.paths.root)
+                n += 1
         elif kind == "project":
-            projects.forget(app, rid)
-            n += 1
+            if app.db.one("SELECT 1 FROM projects WHERE id=? AND deleted_at>0", (rid,)):
+                projects.forget(app, rid)
+                n += 1
         elif kind == "video":
-            n += bool(_forget_video(app, rid))
+            n += 1 if _forget_video(app, rid) else 0
         elif kind == "chapters" and ":" in rid:
             pid, batch = rid.split(":", 1)
             folder = app.project_folder(pid)
             if folder:
-                n += StoryStore(folder / "story").forget_removed(batch)
+                n += 1 if StoryStore(folder / "story").forget_removed(batch) else 0
     return n
 
 
