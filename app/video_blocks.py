@@ -897,7 +897,8 @@ def _video_smooth(ctx, params):
         raise PlainError("Smoother video needs a frame-interpolation model that isn't installed yet. "
                          "Models and updates can fetch one after you approve it.", "model_missing",
                          fix="models:frame_interpolation")
-    graph = frame_smoothing(model, int(params.get("multiplier", 2)))
+    own_fps = media.probe(ctx.app, clip).get("fps") or None
+    graph = frame_smoothing(model, int(params.get("multiplier", 2)), own_fps)
     name = ctx.app.comfy.upload_image(clip.read_bytes(), f"vyru_{clip.name}")
     graph["1"]["inputs"]["file"] = name
     got, recipe = run_comfy(ctx, graph, poll=params.get("poll", 2.0))

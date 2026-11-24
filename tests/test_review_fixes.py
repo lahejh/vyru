@@ -160,3 +160,19 @@ puts "line=#{{Vyru::SketchUpAddon.read_line(s2, 2.0).inspect}}"
         out = subprocess.run(["ruby", "-e", script], capture_output=True, text=True, timeout=30)
         self.assertIn("silent=nil waited=0.4", out.stdout, out.stderr)
         self.assertIn('line="{\\"cmd\\":\\"hello\\"}\\n"', out.stdout, out.stderr)
+
+
+class Smoothing(AppTestCase):
+    @unittest.skipUnless(__import__("shutil").which("ffmpeg"), "needs ffmpeg")
+    def test_a_30_fps_video_stays_at_its_own_speed(self):
+        """Smoothing was fixed at 48 fps (twice H3's 24): a 30 fps video played slower and its sound drifted."""
+        import subprocess
+        from tests.test_video_audio import Base
+        clip = self.root / "made_up_30fps.mp4"
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                        "testsrc2=size=160x120:rate=30:duration=1", "-pix_fmt", "yuv420p", str(clip)], check=True)
+        self.app.settings.set("smoothing_model", "film_net_fp16.safetensors")
+        Base.run_job(self, "video.smooth", {"video": str(clip)}, "heavy")
+        graph = list(self.comfy.prompts.values())[-1]
+        create = next(n for n in graph.values() if n["class_type"] == "CreateVideo")
+        self.assertAlmostEqual(create["inputs"]["fps"], 60.0, places=1)

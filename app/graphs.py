@@ -228,14 +228,16 @@ def sound_effect(seconds: float = 4.0, steps: int = 8) -> dict:
     return g
 
 
-def frame_smoothing(model_name: str, multiplier: int = 2) -> dict:
-    """Frame interpolation for smoother video (needs an interpolation model; offered as a download)."""
+def frame_smoothing(model_name: str, multiplier: int = 2, fps: float | None = None) -> dict:
+    """Frame interpolation for smoother video (needs an interpolation model; offered as a download). fps: the
+    video's own frame rate, so the smoother copy plays at the same speed and its sound stays in time (it was
+    fixed at H3's 24: a 30 fps video played slower and its sound drifted, code review of 24 Nov 2026)."""
     return {
         "1": _n("LoadVideo", "Video", file="vyru_video.mp4"),
         "2": _n("GetVideoComponents", video=["1", 0]),
         "3": _n("FrameInterpolationModelLoader", model_name=model_name),
         "4": _n("FrameInterpolate", interp_model=["3", 0], images=["2", 0], multiplier=multiplier),
-        "5": _n("CreateVideo", images=["4", 0], audio=["2", 1], fps=float(H3_FPS * multiplier)),
+        "5": _n("CreateVideo", images=["4", 0], audio=["2", 1], fps=float((fps or H3_FPS) * multiplier)),
         "6": _n("SaveVideo", video=["5", 0], filename_prefix="video/vyru_smooth", **SAVE_VIDEO),
     }
 
