@@ -125,7 +125,8 @@ function filePicker(label, accept, onPick, multiple = false) {
 // a text box that grows with what you type (Enter sends, Shift+Enter starts a new line)
 function growBox(attrs, onEnter) {
   const box = h("textarea", { rows: 1, class: "growbox", ...attrs });
-  const fit = () => { box.style.height = "auto"; box.style.height = Math.min(box.scrollHeight, 220) + "px"; };
+  const fit = () => { box.style.height = "auto"; const want = box.value ? box.scrollHeight : 44;
+    box.style.height = Math.min(Math.max(want, 44), 220) + "px"; box.style.overflowY = box.scrollHeight > 220 ? "auto" : "hidden"; };
   box.addEventListener("input", fit);
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); onEnter(); } });
   box.fit = fit;
@@ -252,7 +253,7 @@ function progressToast(label) {
 function pictureSrc(i) { return `/api/library/${i.id}/image`; }
 function tile(i, opts = {}) {
   const pic = h("span", { class: "tpic" }, h("span", { class: "ticon", "aria-hidden": "true" }, TYPE_ICON[i.type] || "▣"));
-  if (i.picture !== false) { const img = h("img", { src: pictureSrc(i), alt: "", loading: "lazy", draggable: "false", onerror: () => img.remove() }); pic.prepend(img); }
+  if (i.picture !== false || i.video) { const img = h("img", { src: pictureSrc(i), alt: "", loading: "lazy", draggable: "false", onerror: () => img.remove() }); pic.prepend(img); }
   const badges = [i.versions > 1 ? `${i.versions} versions` : "", i.review ? "to look at" : "", i.locked ? "protected" : "", i.builtin ? "comes with Vyru" : ""].filter(Boolean);
   const meta = opts.meta !== undefined ? opts.meta : [i.type, dateText(i.taken || i.created)].filter(Boolean).join(" · ");
   const sel = state.select;

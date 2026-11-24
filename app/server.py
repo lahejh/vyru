@@ -327,7 +327,7 @@ def route(app, method: str, path: str, query: dict, body: dict, raw: bytes | Non
             return FileReply(f)
         if len(parts) == 3 and parts[0] == "library" and parts[2] == "image":
             item = app.library.get(parts[1], deleted=q("deleted") == "1")
-            picture = _item_picture(item)
+            picture = _item_picture(item) or _video_poster(app, item)
             if not picture:
                 raise ApiError(404, "That picture isn't in the library.")
             return FileReply(Path(picture))
@@ -882,6 +882,25 @@ def _item_picture(item) -> str | None:
             if Path(f).suffix.lower() in PICTURE_EXT and Path(f).is_file():
                 return f
     return None
+
+
+def _video_poster(app, item) -> str | None:
+    """A clip's own picture: a frame from a second in (once, cached), so uploaded clips aren't a grey play sign."""
+    vids = [f for f in ((item or {}).get("files") or {}).get("video") or [] if Path(f).is_file()]
+    if not vids:
+        return None
+    from . import media
+    src = Path(vids[0])
+    out = app.paths.cache / "posters" / f"{item['id']}-{int(src.stat().st_mtime)}.jpg"
+    if out.is_file():
+        return str(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        length = media.probe(app, src).get("duration") or 0
+        media.poster(app, src, out, at=min(1.0, length / 3))
+    except Exception:  # noqa: BLE001 - not readable: no picture
+        return None
+    return str(out) if out.is_file() else None
 
 
 def crop_picture(app, item: dict, box) -> str:

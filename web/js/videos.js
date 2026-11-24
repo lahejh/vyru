@@ -110,7 +110,7 @@ async function videoEditor(c, vid) {
   const title = h("input", { class: "titleedit", value: t.name, "aria-label": "Video name" });
   title.addEventListener("change", () => title.value.trim() && op("rename", { name: title.value.trim() }));
   const reply = h("div", { id: "v-reply" });
-  const bar = growBox({ "aria-label": "Tell Vyru what to do with the video", placeholder: "Say what to do: carry on with them walking to the beach for 20 seconds, 15 seconds shorter, add a title…" }, () => send());
+  const bar = growBox({ "aria-label": "Tell Vyru what to do with the video", placeholder: "Say what to do, e.g. carry on for 20 seconds, make it shorter, add a title" }, () => send());
   const head = h("section", { class: "card" },
     h("div", { class: "row between" }, h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: () => show("videos") }, "← Your videos"),
         h("button", { class: "chip", title: "Open the project this video is in", onclick: () => { setProject(pid === "mystuff" ? null : pid); show("project", pid); } }, `In: ${t.project_name}`)),
