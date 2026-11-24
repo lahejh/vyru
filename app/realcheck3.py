@@ -765,7 +765,15 @@ def _carry_test(app, api, run, files_of, items_of, report, say, out, pid) -> Non
     black = work / "black.mp4"
     media.run_ffmpeg(app, ["-f", "lavfi", "-i", f"color=black:size={info['width']}x{info['height']}:rate=24:duration=1",
                            "-pix_fmt", "yuv420p", str(black)])
-    upload = media.join_clips(app, [_P(clip), black], work / "made_up_upload.mp4", work / "join")
+    joined0 = media.join_clips(app, [_P(clip), black], work / "made_up_joined.mp4", work / "join")
+    # its own made-up background sound: a 523 Hz hum over soft noise, so the new part's sound can be told apart from
+    # anything the video model makes up (24 Nov 2026: carried-on parts use the video's own background sound)
+    length = media.probe(app, joined0)["duration"]
+    hum = work / "made_up_hum.wav"
+    media.run_ffmpeg(app, ["-f", "lavfi", "-i", f"sine=frequency=523:duration={length:.2f}:sample_rate=48000",
+                           "-f", "lavfi", "-i", f"anoisesrc=color=pink:amplitude=0.02:duration={length:.2f}:sample_rate=48000",
+                           "-filter_complex", "[0:a]volume=0.3[a];[a][1:a]amix=inputs=2:normalize=0", "-ac", "2", str(hum)])
+    upload = media.replace_audio(app, joined0, hum, work / "made_up_upload.mp4")
     iid = app.library.add("result", "Made-up upload", files={"video": [str(upload)]}, recipe={"uploaded": "made_up_upload.mp4"},
                           tags=["uploaded", "video"], project_id=pid)
     shutil.copyfile(upload, out / "carry_upload.mp4")
@@ -815,6 +823,28 @@ def _carry_test(app, api, run, files_of, items_of, report, say, out, pid) -> Non
            f"why {checks.get('why')}")
     frames = media.sample_frames(app, joined, work / "joined_frames", n=8)
     vp.contact_sheet(frames, out / "carry_joined_frames.jpg", width=384, columns=4)
+    hum_new, hum_old = _hum_share(app, new, work / "new_sound.wav"), _hum_share(app, upload, work / "old_sound.wav")
+    report(hum_new > 0.5 * hum_old and hum_new > 0.05, f"Carry on: the new part has the video's own background sound — the "
+           f"made-up 523 Hz hum is {hum_new:.0%} of its sound ({hum_old:.0%} in the upload); sound setting "
+           f"{app.settings.get('carry_on_sound')}")
+
+
+def _hum_share(app, video, wav) -> float:
+    """How much of a clip's sound is the made-up 523 Hz hum (0 to 1): the share of the spectrum's energy near 523 Hz."""
+    import wave
+    import numpy as np
+    from . import media
+    if not media.has_audio(app, video):
+        return 0.0
+    media.run_ffmpeg(app, ["-i", str(video), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)])
+    with wave.open(str(wav), "rb") as w:
+        x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32)
+    if x.size < 1600:
+        return 0.0
+    spec = np.abs(np.fft.rfft(x * np.hanning(x.size))) ** 2
+    freqs = np.fft.rfftfreq(x.size, 1 / 16000)
+    total = spec[(freqs > 40) & (freqs < 8000)].sum()
+    return float(spec[(freqs > 513) & (freqs < 533)].sum() / total) if total > 0 else 0.0
 
 
 MPFB_INFO = r'''

@@ -25,7 +25,7 @@ Compares each character with their reference sheet: faces for realistic pictures
 Vyru draws it again with a new seed and words aimed at what failed (for stray text: every sign blank; for blur: sharp focus; for extra people: no bystanders). It tries up to the number set in System → Settings → Automatic redraws (3 by default). The reason for every redraw is written to the technical log as check names only, never your words. Failed tries are drafts and are deleted.
 
 ## The review tray
-If every try fails, the best one is kept and waits in the review tray on Make with the reasons. Accept keeps it as it is; Redo draws it again from the same request. You can still reject any picture you accepted earlier: Reject in the Library sends it back to the review tray.
+If every try fails, the best one is kept and waits with the reasons in plain words: Home says how many pictures and how many videos are waiting ("1 video to look at"). Open them: videos play right there. Keep it keeps it as it is; Draw it again (Make it again for a video) makes it again from the same request, with your words on what's not right. You can still reject any picture you accepted earlier: Reject in the Library sends it back to the review tray.
 
 ## Pass marks
 Realistic and drawn pictures measure differently, so each check has its own pass mark per style family. Vyru's own styles are known by name; a style of your own ("cinematic film still", "gouache") is placed by what its words mean. The marks were set from made-up test pictures during the build and are rechecked on a labelled set of made-up pictures after a model update. Tuned marks live in data\check_marks.json and replace the built-in ones without a code change.
