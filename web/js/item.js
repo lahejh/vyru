@@ -131,7 +131,7 @@ SCREENS.item = async (c, id) => {
   if (it.kind === "result" && fc.video) {
     const motion = h("input", { class: "grow", "aria-label": "What happens next", placeholder: "What happens next, for example from 3:15 they sit down and order" });
     const length = carryLength();
-    const go = () => carryOn(id, { motion: motion.value.trim(), seconds: length.value() });
+    const go = () => carryOn(id, { motion: motion.value.trim(), seconds: length.value() }).then((ok) => { if (ok) motion.value = ""; });
     motion.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
     mainActs.push(h("div", { class: "row grow" }, motion, length.el, h("button", { class: "btn primary", onclick: go }, "Carry on")),
       h("button", { class: "btn", onclick: () => act("smooth") }, "Smoother"),
@@ -299,7 +299,7 @@ function carryLength() {
 async function carryOn(id, body) {
   const res = await api(`library/${id}/carry_on`, body).catch(() => null);
   if (!res) return;
-  if (res.job) { started(res, res.note || "Carrying on"); return; }
+  if (res.job) { started(res, res.note || "Carrying on"); return true; }
   if (!res.question) return;
   let close;
   const own = h("input", { class: "grow", "aria-label": "What happens next", placeholder: "Or say what happens next" });

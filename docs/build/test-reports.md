@@ -2,6 +2,37 @@
 
 Every full and wider test of Vyru, newest first, in one file (folded together on 23 Nov 2026). Made-up material only.
 
+## Everyday pictures and videos — 24 Nov 2026 (runs 133–137)
+
+From the user's screen report (35 screenshots and notes): pictures and videos made easy for a normal person, one go.
+Built: ComfyUI started by Vyru; one job per request; one card per carry-on; carried-on parts with the video's own
+background sound; asking instead of making new people; deleting everywhere (projects take their videos, unfinished
+jobs stop); the Videos page rebuilt (list with pictures, names and projects; New video with name and project; select,
+Remove, Split, Group, trim, undo labels, keys; seek bar; what's being made shown on the video); crop; a change that
+came back unchanged is noticed; no copies from dragging; unused Home attachments not kept; plain words; Jobs by
+project; a picture's page shows what's being made from it.
+
+- Automatic tests: 473 passed on PC one (run 133; the two browser click-throughs need Chrome and Playwright and ran
+  on the build machine: pictures and videos, 18 steps each).
+- Real check in a test copy, made-up people only (run 134): a made-up cafe clip of two people with a made-up
+  background hum (523 Hz) and a black last second; carried on from 0:04 for 10 s in 2 pieces, 7 min; the same two
+  people throughout (looked at), glasses clinked and laughing; **the new part's sound is the video's own: the hum is
+  99 % of it (99 % in the upload)**. A background guest was found as a third person (not in the scene, so not used);
+  the check now counts the people in the scene.
+- Run 134 also found: right after the carry-on, the Videos bar's call to Gemma failed ("Ollama returned 500";
+  ComfyUI's models still filled the card). Fixed: when Gemma can't load and no job is running, ComfyUI's models
+  are freed and Gemma is asked again.
+- Real Gemma in the Videos bar (run 135): "add more scenes where they finish their drinks and leave" after the clip
+  became a carry-on (same people), never new people; "carry on … for 30 seconds" is one job (a new place, then put in
+  the video), shown on the video; deleting the project took its video and stopped the job.
+- Clicked through the real page in the built-in browser on PC one (runs 136–137, a made-up test copy beside the
+  open Vyru on port 8795): Videos → Use my clips → name and project → the clip → "carry on with them clinking their
+  glasses and laughing, for 10 seconds" → the plan (from which clip, same people, its own sound, where it goes) →
+  Start now → "Being made for this video" → the new part landed after the clip. Found and fixed on the way: the name
+  box in dialogs was 320 px tall; the bar's hint spilled onto a second line; clips showed a grey play sign instead
+  of a frame; the timeline needed a scrollbar; **the clip carried on from kept its black last second before the new
+  part** (it's now cut where the new part starts); the carry-on box kept its text after starting.
+
 ## Carry on fix — 23 Nov 2026 (runs 129–132)
 
 The user's carry-on of an uploaded film made a scene with none of its people. His box text ("cut the video at 3
