@@ -357,3 +357,32 @@ class RecentlyDeleted(AppTestCase):
         self.assertEqual(recycle.forget(self.app, rows), 2)
         self.assertIsNotNone(self.app.library.get(ids[2]))
         self.assertEqual(recycle.forget(self.app, rows[:2]), 0)   # already gone
+
+
+class SetupRunner(unittest.TestCase):
+    """Setup stopped a stuck install only when a new line came; pip's progress bar prints none for minutes."""
+
+    def run_cmd(self, code, **kw):
+        import sys
+        from app.setup_pc import Runner
+        log = []
+        with mock.patch("builtins.print"):
+            rc = Runner(log)([sys.executable, "-c", code], **kw)
+        return rc, log
+
+    def test_a_progress_bar_without_new_lines_is_not_taken_for_stuck(self):
+        code = ("import sys, time\n"
+                "for k in range(8):\n"
+                "    sys.stdout.write('\\rmade-up download %d%%' % (k * 12)); sys.stdout.flush(); time.sleep(0.25)\n"
+                "print('\\ndone')")
+        rc, log = self.run_cmd(code, quiet=1.0)
+        self.assertEqual(rc, 0)
+        self.assertIn("  done", log)
+        self.assertFalse(any("stopped" in x for x in log))
+
+    def test_a_silent_command_is_stopped(self):
+        t0 = time.monotonic()
+        rc, log = self.run_cmd("import time; time.sleep(30)", quiet=0.8)
+        self.assertLess(time.monotonic() - t0, 10)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("  (stopped: nothing printed for 0 s)", log)

@@ -6,8 +6,9 @@
    packages you already have), installs what's missing, and downloads the
    approved models into the right folders, each checked against its checksum.
 
-ComfyUI's own Python and program files are never changed. Everything is
-written to a plain log in logs\\setup-*.txt.
+ComfyUI's own program files are never changed, and its Python only gets the
+packages of a custom node you approved (ComfyUI-GGUF: gguf, sentencepiece,
+protobuf). Everything is written to a plain log in logs\\setup-*.txt.
 """
 from __future__ import annotations
 
@@ -75,23 +76,58 @@ class Runner:
     def __init__(self, log: list[str]):
         self.log = log
 
-    def __call__(self, cmd: list[str], timeout: float = 3600) -> int:
-        """Runs a command and shows its output live, so long installs don't look stuck."""
+    QUIET = 900.0   # stopped when it has printed nothing at all for this long (it's stuck)
+
+    def __call__(self, cmd: list[str], timeout: float = 3600, quiet: float | None = None) -> int:
+        """Runs a command and shows its output live, so long installs don't look stuck. It's stopped when it has
+        printed nothing at all for `quiet` seconds, or after `timeout` in all (code review, 24 Nov 2026: the old
+        check only ran when a whole new line came, so a stuck install waited forever). Any output counts, also
+        pip's progress bar, which redraws one line without starting a new one, so a big healthy download isn't
+        taken for stuck."""
+        import threading
+        quiet = self.QUIET if quiet is None else quiet
         self.log.append("$ " + " ".join(cmd))
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
-                             creationflags=NO_WINDOW)
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0, creationflags=NO_WINDOW)
         tail: list[str] = []
-        start = time.monotonic()
-        for line in p.stdout:
-            line = line.rstrip()
+        last = [time.monotonic()]
+
+        def show(raw: bytes):
+            line = raw.decode("utf-8", "replace").rstrip()
             if line:
                 print("     " + line[:150], flush=True)
-                tail = (tail + [line])[-40:]
-            if time.monotonic() - start > timeout:
+                tail.append(line)
+                del tail[:-40]
+
+        def read():
+            pending = b""
+            while True:
+                chunk = p.stdout.read(4096)
+                if not chunk:
+                    break
+                last[0] = time.monotonic()
+                pending += chunk
+                *lines, pending = pending.split(b"\n")
+                for ln in lines:
+                    show(ln.split(b"\r")[-1])   # a progress bar's redraws: only its last state
+            if pending:
+                show(pending.split(b"\r")[-1])
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        start = time.monotonic()
+        stopped = ""
+        while p.poll() is None:
+            now = time.monotonic()
+            if now - last[0] > quiet:
+                stopped = f"stopped: nothing printed for {int(quiet)} s"
+            elif now - start > timeout:
+                stopped = f"stopped: still running after {int(timeout)} s"
+            if stopped:
                 p.kill()
                 break
+            time.sleep(0.2)
         code = p.wait()
-        self.log += ["  " + line for line in tail]
+        reader.join(5)
+        self.log += ["  " + line for line in tail] + ([f"  ({stopped})"] if stopped else [])
         return code
 
 
@@ -215,8 +251,8 @@ def main(argv: list[str] | None = None, ask=input, say=print, opener=downloads._
     say(text)
     log.append(text)
     if report.chosen is None:
-        say("No Python 3.12 or newer was found (ComfyUI's own isn't used). Vyru's private Python (item 1) is needed;"
-            " tell Claude and it will fetch it.")
+        say("No Python 3.12 or newer was found (ComfyUI's own isn't used). Vyru needs its own private Python: "
+            "install Python 3.12 or newer from python.org, then run Setup again.")
         _write_log(paths, log)
         return 2
     settings = Settings(paths.settings_file)

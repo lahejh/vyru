@@ -142,7 +142,22 @@ def node_details(comfy, names: list[str]) -> dict:
     return {k: v for k, v in info.items() if any(n.lower() in k.lower() for n in names)}
 
 
-ZIPS = {"comfyui-gguf": ("https://github.com/city96/ComfyUI-GGUF/archive/refs/heads/main.zip", "ComfyUI-GGUF")}
+# pinned to one exact version and checked file by file before it's put in place (code review, 24 Nov 2026: it took
+# whatever "main" was that day). The checksum covers the files' paths and contents, not the zip around them, so it
+# holds however GitHub packs the zip. Moving to a newer version is a choice: a new commit and checksum here.
+ZIPS = {"comfyui-gguf": ("https://github.com/city96/ComfyUI-GGUF/archive/6ea2651e7df66d7585f6ffee804b20e92fb38b8a.zip",
+                         "ComfyUI-GGUF", "253524784d571b44f93cfa4401fc29b132399172f4b83f32aaba03bc04ab094b")}
+
+
+def files_checksum(root) -> str:
+    """One checksum for a folder's files: each path and the SHA-256 of its contents, in order."""
+    import hashlib
+    from pathlib import Path
+    root = Path(root)
+    h = hashlib.sha256()
+    for p in sorted(x for x in root.rglob("*") if x.is_file() and ".git" not in x.relative_to(root).parts):
+        h.update(p.relative_to(root).as_posix().encode() + b"\0" + hashlib.sha256(p.read_bytes()).hexdigest().encode() + b"\n")
+    return h.hexdigest()
 
 
 def comfy_places(comfy) -> dict:
@@ -212,7 +227,7 @@ def install_direct(comfy, node_id: str = "comfyui-gguf", say=print, opener=None,
     if not places["custom_nodes"] or not places["python"]:
         say("Couldn't find ComfyUI's custom_nodes folder or its Python; nothing installed.")
         return 1
-    url, folder = ZIPS[node_id]
+    url, folder, checksum = ZIPS[node_id]
     target = Path(places["custom_nodes"]) / folder
     if not target.exists():
         from .downloads import _open
@@ -225,6 +240,12 @@ def install_direct(comfy, node_id: str = "comfyui-gguf", say=print, opener=None,
             tmp = Path(places["custom_nodes"]) / f".vyru-{folder}"
             shutil.rmtree(tmp, ignore_errors=True)
             z.extractall(tmp)
+            got = files_checksum(tmp / top)
+            if got != checksum:
+                shutil.rmtree(tmp, ignore_errors=True)
+                say(f"  The download isn't the approved version (checksum {got[:12]}…, expected {checksum[:12]}…); "
+                    "nothing installed.")
+                return 1
             (tmp / top).rename(target)
             shutil.rmtree(tmp, ignore_errors=True)
         say(f"  put in {target}")

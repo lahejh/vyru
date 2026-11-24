@@ -366,11 +366,25 @@ class DirectNodeInstallTests(unittest.TestCase):
                 self.calls.append(("POST", path))
                 self.nodes |= {"UnetLoaderGGUF", "DualCLIPLoaderGGUF"}
                 return b"{}"
+        # the approved version is checked file by file (code review, 24 Nov 2026): a download that isn't it stays out
+        same = Path(tempfile.mkdtemp())
+        with zipfile.ZipFile(io.BytesIO(buf.getvalue())) as z:
+            z.extractall(same)
+        made_up = nodeinstall.files_checksum(same / "ComfyUI-GGUF-main")
+        url = nodeinstall.ZIPS["comfyui-gguf"][0]
         c = Comfy()
-        with mock.patch.object(nodeinstall.time, "sleep"):
-            code = nodeinstall.install_direct(c, "comfyui-gguf", say=lambda *_: None,
-                                              opener=lambda url, timeout=None: Resp(buf.getvalue()),
-                                              run=lambda cmd: ran.append(cmd) or mock.Mock(returncode=0, stdout="", stderr=""))
+        install = lambda: nodeinstall.install_direct(c, "comfyui-gguf", say=lambda *_: None,  # noqa: E731
+                                                     opener=lambda url, timeout=None: Resp(buf.getvalue()),
+                                                     run=lambda cmd: ran.append(cmd) or mock.Mock(returncode=0, stdout="", stderr=""))
+        with mock.patch.object(nodeinstall.time, "sleep"), \
+                mock.patch.dict(nodeinstall.ZIPS, {"comfyui-gguf": (url, "ComfyUI-GGUF", "0" * 64)}):
+            self.assertEqual(install(), 1)
+        self.assertFalse((base / "custom_nodes" / "ComfyUI-GGUF").exists())
+        self.assertEqual(ran, [])
+        self.assertIn("6ea2651e7df66d7585f6ffee804b20e92fb38b8a", url)   # one exact version, not "main"
+        with mock.patch.object(nodeinstall.time, "sleep"), \
+                mock.patch.dict(nodeinstall.ZIPS, {"comfyui-gguf": (url, "ComfyUI-GGUF", made_up)}):
+            code = install()
         self.assertEqual(code, 0)
         self.assertTrue((base / "custom_nodes" / "ComfyUI-GGUF" / "__init__.py").is_file())
         self.assertEqual(ran[0][-1], "gguf>=0.13.0")
