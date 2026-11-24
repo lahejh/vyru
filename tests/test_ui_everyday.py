@@ -414,5 +414,26 @@ class EverydayClicks(Base):
         self.assertEqual(self.errors, [])
 
 
+    # ------------------------------------------------------------------ the video model chip (Wan 2.2 beside H3)
+    def test_the_video_model_chip(self):
+        from unittest import mock
+        from app import modelcards as mc
+        both = {f.lower() for f in mc.card("h3").files + mc.card("wan22").files}
+        with mock.patch.object(self.app.model_index, "has", side_effect=lambda f: f.lower() in both), sync_playwright() as pw:
+            browser, page = self.open(pw)
+            vid = page.evaluate(f"api('videos', {{name: 'Made-up chip video', project: '{self.pid}', add: ['{self.clip}']}}).then((v) => v.id)")
+            page.evaluate(f"setProject('{self.pid}'); show('videos', {{id: '{vid}'}})")
+            page.wait_for_selector(".homebar .modelchip")
+            self.assertIn("MiniMax H3", page.inner_text(".homebar .modelchip"))
+            page.select_option(".homebar .modelchip", "wan22")
+            page.wait_for_timeout(500)
+            from app.timeline import Timeline
+            self.assertEqual(Timeline.load(self.app, vid).data["video_model"], "wan22")
+            self.shot(page, "w1-chip")
+            page.evaluate(f"show('item', '{self.clip}')")
+            page.wait_for_selector(".mainacts .modelchip")
+            browser.close()
+        self.assertEqual(self.errors, [])
+
 if __name__ == "__main__":
     unittest.main()
