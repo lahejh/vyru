@@ -1,4 +1,4 @@
-# Vyru — status (one file; replaces setup-and-status, build-handoff and the UI review, 23 Nov 2026)
+# Vyru — status (one file; replaces setup-and-status, build-handoff and the UI review; updated 24 Nov 2026)
 Technical facts and decisions only. No story content. A new chat can carry on from here.
 
 ## Rules
@@ -27,7 +27,7 @@ Technical facts and decisions only. No story content. A new chat can carry on fr
 - `127.0.0.1:11434`, Gemma (huihui gemma-4 12B abliterated q4_0, can see pictures), keep-alive 0 s; Open WebUI 0.13.4 at `localhost:3000`, private.
 
 ## Vyru
-- Code `C:\Vyru`, Git `main` (the PC's repo counts; head after the carry-on fix on 23 Nov, see `git log -1`). Started with `C:\Vyru\Vyru.bat` (its console window: "Close this window to stop Vyru"). Backup bundle `backups\pre-vyru-build-20261121.bundle`, tag `pre-vyru-build`.
+- Code `C:\Vyru`, Git `main` (the PC's repo counts; head after the everyday pictures and videos build on 24 Nov, see `git log -1`). Started with `C:\Vyru\Vyru.bat` (its console window: "Close this window to stop Vyru"). Backup bundle `backups\pre-vyru-build-20261121.bundle`, tag `pre-vyru-build`.
 - Spec: https://claude.ai/artifact/2iJdvT7JA4TVzctVg2R7MV · Reviews (decisions at the top of each): [3D](https://claude.ai/artifact/JchQbJWScpYgao2hCGJEsP) · [Projects and Library](https://claude.ai/artifact/KKJiSy4YDvR1YHrfKWUSeH) · [Home](https://claude.ai/artifact/BtiLsTdB8YMugzfzfL3R1q) · [Videos](https://claude.ai/artifact/2esD3fgKXuYvtGoqQKe5dS) · [Books](https://claude.ai/artifact/2ptPwWy4oWiJn3j4V1whfd) · [More screens](https://claude.ai/artifact/CuASAA33J6F33FYGnQKDVe).
 - Reports: `docs\build\test-reports.md` (all test runs in one file), decisions `docs\build\notes.md`, user docs `docs\*.md`, this note also at `docs\build\vyru-status.md`.
 - Manhwa pipeline reference (exact settings from the user's earlier pipeline): project doc `claude/manhwa-pipeline-reference.md`.
@@ -52,9 +52,17 @@ The user's carry-on of an uploaded film made a scene with none of its people (hi
 - Videos prompt bar: scenes chain; a new place starts from a new picture of the same people (`video.new_place`).
 - 451 automatic tests passed on Windows; real check with two made-up people: 10 s in 2 pieces, both passed first time, same people throughout, 5 min.
 
+## Everyday pictures and videos (24 Nov 2026, runs 133–138)
+From the user's screen report (35 screenshots + notes). Scope: pictures and videos only (Books and 3D left out). All in one go, tested by clicking through as a normal user:
+- ComfyUI started by Vyru when a job needs it (found: `C:\Users\USER\AppData\Local\Programs\Comfy Desktop\Comfy Desktop.exe`; setting ComfyUI program overrides). When Gemma can't load (Ollama 500) and no job runs, ComfyUI's models are freed and Gemma is asked again.
+- One request = one job; one card per carry-on ("Name + 30 s", with Watch only the new part); carried-on parts use the original video's background sound (speech-free stretches, setting Sound of carried-on parts: original / model / none); more scenes after a clip asks or carries on, never new people unasked; a carry-on in a video cuts the source clip where the new part starts; "making part 2 of 6" shown on the video, the picture's page and Jobs.
+- Delete everywhere: projects take their videos (back with them) and stop their unfinished jobs; a deleted video stops its jobs; deleted clips are gaps at once.
+- Videos page rebuilt (list with pictures/names/projects, New video with name and project, empty ones not kept, older untitled videos named after their first clip, select/Remove/Split/Group/trim, keys, undo labels, seek bar, timeline fits); Home and picture bars grow; Crop; unchanged edits noticed; no copies from drags; unused Home attachments not kept; plain look-at banner and video review; Jobs by project with pictures; clips show a frame of themselves.
+- 473 automatic tests passed on Windows (run 133); real checks in test copies (runs 134–137): carry-on same people, own sound (made-up hum 99 % of the new part); real Gemma one job per request; clicked through the real page on port 8795.
+- Cleaned in the user's Vyru through its own delete: Claude's test clip and talking-test video, the 3 "image" copies from dragging (Recently deleted, 3 days), 4 empty untitled videos (nothing in them) and 1 emptied one; 135 "Real check" jobs dismissed from Jobs. Vyru restarted by Claude on 24 Nov ~11:41 with the new code.
+
 ## Waiting for the user
-- Restart Vyru (close its window, start `Vyru.bat`) so the carry-on fix is used, then try carry-on again.
-- Try the new Vyru (running since 23 Nov evening).
+- Try pictures and videos in the restarted Vyru (24 Nov): carry-on with its own sound, the new Videos page, crop, delete.
 - Restart SketchUp once so it loads add-on 1.3.
 - A real game during a job.
 
@@ -70,7 +78,7 @@ The user's carry-on of an uploaded film made a scene with none of its people (hi
 
 ## How to work on the PC
 - The chat's device shell is a Linux VM that sees only `C:\Vyru` (after the user adds the folder). Ask for delete permission on `C:\Vyru` at the start of a session (Git needs it). The safety check refused access to ComfyUI's own log folder — don't ask again. ComfyUI's queue can be read in the built-in browser at `http://127.0.0.1:8188/queue`.
-- Windows work goes through the build helper (`BuildHelper.bat`, user starts it): `inbox\NN-name.request` with `{"run": "selfcheck"|"realcheck"|"check-installed"|"setup"}`; output `logs\helper-NN-name.txt`, exit code in `inbox\NN-name.done`. A real check that finds Vyru open waits and retries every minute. Modes via `inbox\realcheck-mode.json` (consumed per run): parts (`{"mode": "parts", "parts": [...]}`), writing, guides, serve, heat, quality, node-info, node-details (`names`), node-install / node-install-direct (approved nodes only), games, comfy-templates (`want`), sketchup, marks (calibration set `C:\Vyru\calibration`), aitoolkit (read-only), aitoolkit-test (the 12 GB training test), design-files (3D exports, no card), design-look (3D designs, pictures to `logs\design-look-<time>`), small-tests (`parts`: home, books, videos, mic, person, carry, people; runs while Vyru is open; pictures to `logs\small-tests-<time>`), mpfb-info (read-only), tidy-tests. Last request number: 132.
-- Computer use on PC one works through the desktop app; Vyru's page can be driven in the built-in browser at `http://127.0.0.1:8790/`.
+- Windows work goes through the build helper (`BuildHelper.bat`, user starts it): `inbox\NN-name.request` with `{"run": "selfcheck"|"realcheck"|"check-installed"|"setup"}`; output `logs\helper-NN-name.txt`, exit code in `inbox\NN-name.done`. A real check that finds Vyru open waits and retries every minute. Modes via `inbox\realcheck-mode.json` (consumed per run): parts (`{"mode": "parts", "parts": [...]}`), writing, guides, serve, heat, quality, node-info, node-details (`names`), node-install / node-install-direct (approved nodes only), games, comfy-templates (`want`), sketchup, marks (calibration set `C:\Vyru\calibration`), aitoolkit (read-only), aitoolkit-test (the 12 GB training test), design-files (3D exports, no card), design-look (3D designs, pictures to `logs\design-look-<time>`), small-tests (`parts`: home, books, videos, mic, person, carry, people, everyday; runs while Vyru is open; pictures to `logs\small-tests-<time>`), serve-sandbox (`minutes`; a seeded made-up test copy at `http://127.0.0.1:8795/` beside the open Vyru; `inbox\stop-serve` ends it), find-programs (read-only: where ComfyUI and Ollama start from), mpfb-info (read-only), tidy-tests. Last request number: 138.
+- Computer use on PC one works through the desktop app (File Explorer, Command Prompt and Terminal at click level: Claude can start BuildHelper.bat / Vyru.bat by double-click and close Vyru's window to restart it). Vyru's page can be driven in the built-in browser at `http://127.0.0.1:8790/`.
 - Moving code: workspace clone (bundle from the PC); `git bundle create <base>..main` with a unique file name; device_commit_files to `backups\sync-in.bundle`; compare sha256; fetch `+main:refs/remotes/sync/main`; fast-forward; delete the bundle (its own command). Don't sync while a helper run is going.
 - The PC's database is in WAL mode: copy `vyru.db` and `vyru.db-wal` to /tmp before reading.
