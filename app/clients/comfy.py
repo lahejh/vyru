@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import time
 import uuid
+from pathlib import Path
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
@@ -156,6 +157,25 @@ class ComfyClient(JsonClient):
         ).encode()
         resp = self._request("POST", "/upload/image", data=body,
                              headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+        return resp["name"]
+
+    def upload_file(self, path, name: str) -> str:
+        """upload_image straight from a file, a megabyte at a time: a 500 MB video isn't read into memory first
+        (code review, 24 Nov 2026)."""
+        boundary = uuid.uuid4().hex
+        head = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{name}\"\r\n"
+                f"Content-Type: application/octet-stream\r\n\r\n").encode()
+        tail = f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"overwrite\"\r\n\r\ntrue\r\n--{boundary}--\r\n".encode()
+        size = len(head) + Path(path).stat().st_size + len(tail)
+
+        def parts():
+            yield head
+            with open(path, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    yield chunk
+            yield tail
+        resp = self._request("POST", "/upload/image", data=parts(),
+                             headers={"Content-Type": f"multipart/form-data; boundary={boundary}", "Content-Length": str(size)})
         return resp["name"]
 
     def free(self) -> None:

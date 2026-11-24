@@ -899,7 +899,7 @@ def _video_smooth(ctx, params):
                          fix="models:frame_interpolation")
     own_fps = media.probe(ctx.app, clip).get("fps") or None
     graph = frame_smoothing(model, int(params.get("multiplier", 2)), own_fps)
-    name = ctx.app.comfy.upload_image(clip.read_bytes(), f"vyru_{clip.name}")
+    name = ctx.app.comfy.upload_file(clip, f"vyru_{clip.name}")
     graph["1"]["inputs"]["file"] = name
     got, recipe = run_comfy(ctx, graph, poll=params.get("poll", 2.0))
     videos = [Path(f) for f in got if Path(f).suffix.lower() in media.VIDEO_EXT]

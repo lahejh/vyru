@@ -138,19 +138,42 @@ class Store:
         if target.exists():
             return digest, 0
         target.parent.mkdir(parents=True, exist_ok=True)
-        data = f.read_bytes()
+        # a megabyte at a time (a 500 MB video isn't read into memory: code review, 24 Nov 2026)
         packed = f.suffix.lower() in PACKED
-        body = zlib.compress(data, 6) if packed else data
-        if packed and len(body) >= len(data) * 0.9:
-            body, packed = data, False
         tmp = target.with_suffix(".tmp")
-        tmp.write_bytes((b"Z" if packed else b"R") + body)
+        size = f.stat().st_size
+        if packed:
+            z = zlib.compressobj(6)
+            with open(f, "rb") as src, open(tmp, "wb") as out:
+                out.write(b"Z")
+                for chunk in iter(lambda: src.read(1 << 20), b""):
+                    out.write(z.compress(chunk))
+                out.write(z.flush())
+            if tmp.stat().st_size - 1 >= size * 0.9:   # hardly smaller: kept as it is
+                packed = False
+        if not packed:
+            with open(f, "rb") as src, open(tmp, "wb") as out:
+                out.write(b"R")
+                shutil.copyfileobj(src, out, 1 << 20)
+        stored = tmp.stat().st_size
         os.replace(tmp, target)
-        return digest, len(body) + 1
+        return digest, stored
 
     def get(self, digest: str) -> bytes:
         raw = self._object(digest).read_bytes()
         return zlib.decompress(raw[1:]) if raw[:1] == b"Z" else raw[1:]
+
+    def write_to(self, digest: str, dest: Path) -> None:
+        """A stored file written back, a megabyte at a time."""
+        with open(self._object(digest), "rb") as src, open(dest, "wb") as out:
+            kind = src.read(1)
+            if kind == b"Z":
+                z = zlib.decompressobj()
+                for chunk in iter(lambda: src.read(1 << 20), b""):
+                    out.write(z.decompress(chunk))
+                out.write(z.flush())
+            else:
+                shutil.copyfileobj(src, out, 1 << 20)
 
     def list(self) -> list[dict]:
         out = []
@@ -312,6 +335,6 @@ def restore(paths, settings, sid: str, only: str | None = None) -> Path:
             continue
         target = out / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(store.get(e["hash"]))
+        store.write_to(e["hash"], target)
         os.utime(target, (e["mtime"], e["mtime"]))
     return out

@@ -90,11 +90,11 @@ def run_comfy(ctx, graph: dict, *, prompt=None, negative=None, seed=None, width=
     if ctx.lighter and width and height:  # retry after out-of-memory: smaller, upscale later
         width, height = int(width * 0.75) // 8 * 8, int(height * 0.75) // 8 * 8
     comfy = ctx.app.comfy
-    uploaded = [comfy.upload_image(Path(p).read_bytes(), f"vyru_{Path(p).name}") for p in (images or [])]
+    uploaded = [comfy.upload_file(p, f"vyru_{Path(p).name}") for p in (images or [])]
     filled = fill_workflow(graph, info, prompt=prompt, negative=negative, seed=seed, width=width, height=height,
                            images=uploaded or None)
     if audio:   # a voice for the graph's LoadAudio node (lip sync)
-        name = comfy.upload_image(Path(audio).read_bytes(), f"vyru_{Path(audio).name}")
+        name = comfy.upload_file(audio, f"vyru_{Path(audio).name}")
         for node in filled.values():
             if node.get("class_type") == "LoadAudio":
                 node["inputs"]["audio"] = name

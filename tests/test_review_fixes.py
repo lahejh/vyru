@@ -287,3 +287,55 @@ class GemmaOnce(AppTestCase):
         self.assertTrue(self.asks())
         self.assertTrue(all(r["keep_alive"] == "10m" for r in self.asks()))
         self.assertEqual(self.ollama.still_loaded(), [])
+
+
+class BigFiles(AppTestCase):
+    """Uploads go up to 500 MB: files are sent, backed up and handed to ComfyUI a megabyte at a time."""
+
+    def big(self, name="made_up_big.mp4", mb=3):
+        import os
+        f = self.root / "library" / name
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(os.urandom(mb << 20))
+        return f
+
+    def test_a_big_file_is_sent_whole_and_in_parts(self):
+        import http.client
+        from app.server import serve
+        f = self.big()
+        iid = self.app.library.add("result", "made-up big clip", files={"video": [str(f)]})
+        httpd = serve(self.app, port=0)
+        port = httpd.server_address[1]
+        try:
+            def get(headers):
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+                c.request("GET", f"/api/library/{iid}/file/video/0", headers={"Host": f"127.0.0.1:{port}", **headers})
+                r = c.getresponse()
+                out = r.status, r.read()
+                c.close()
+                return out
+            with mock.patch("pathlib.Path.read_bytes", side_effect=AssertionError("read whole")):
+                status, body = get({})
+            data = f.read_bytes()
+            self.assertEqual((status, body), (200, data))
+            status, part = get({"Range": "bytes=1000-2500999"})
+            self.assertEqual((status, part), (206, data[1000:2501000]))
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_a_backup_of_a_big_file_comes_back_the_same(self):
+        from app.backup import Store
+        store = Store(self.root / "made_up_backups")
+        for f in (self.big("made_up_big.mp4"), self.big("made_up_big.wav", 2)):   # kept as is / packed
+            with mock.patch("pathlib.Path.read_bytes", side_effect=AssertionError("read whole")):
+                digest, _ = store.put(f)
+                store.write_to(digest, self.root / f"back_{f.name}")
+            self.assertEqual((self.root / f"back_{f.name}").read_bytes(), f.read_bytes())
+
+    def test_comfyui_gets_a_big_file_without_it_being_read_whole(self):
+        f = self.big()
+        with mock.patch("pathlib.Path.read_bytes", side_effect=AssertionError("read whole")):
+            name = self.app.comfy.upload_file(f, "vyru_made_up_big.mp4")
+        self.assertEqual(name, "vyru_made_up_big.mp4")
+        self.assertIn(f.read_bytes()[:4096], self.comfy.uploads[name])

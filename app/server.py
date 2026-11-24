@@ -172,12 +172,31 @@ def make_handler(app):
                 if start > end or start >= size:
                     self._send(416, b"", ctype, {"Content-Range": f"bytes */{size}"})
                     return
-                with open(path, "rb") as f:
-                    f.seek(start)
-                    body = f.read(end - start + 1)
-                self._send(206, body, ctype, {"Content-Range": f"bytes {start}-{end}/{size}", "Accept-Ranges": "bytes"})
+                self._send_file(206, path, start, end - start + 1, ctype,
+                                {"Content-Range": f"bytes {start}-{end}/{size}", "Accept-Ranges": "bytes"})
                 return
-            self._send(200, path.read_bytes(), ctype, {"Accept-Ranges": "bytes"})
+            self._send_file(200, path, 0, size, ctype, {"Accept-Ranges": "bytes"})
+
+        def _send_file(self, status: int, path: Path, start: int, length: int, ctype: str, extra: dict):
+            """A file (or part of it) sent a megabyte at a time: a 500 MB upload isn't read into memory for each
+            request (code review, 24 Nov 2026)."""
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(length))
+            for k, v in {**SECURITY_HEADERS, **extra}.items():
+                self.send_header(k, v)
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            with open(path, "rb") as f:
+                f.seek(start)
+                left = length
+                while left > 0:
+                    chunk = f.read(min(1 << 20, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
 
         def _events(self):
             q = app.events.subscribe()
