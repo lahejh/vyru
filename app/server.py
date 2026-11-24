@@ -982,6 +982,12 @@ def carry_on(app, item: dict, body: dict, job) -> dict:
                              "picture": vp.picture_data(frame)}, "at": at, "seconds": seconds}
     asked = item["recipe"].get("asked") or {}
     params = {"video": item["id"], "motion": plan["what"], "seconds": seconds, "start_at": at}
+    if plan.get("new_people"):   # you asked for someone new: new faces don't fail the check
+        params["new_people"] = True
+    if plan.get("camera"):       # "zoom out", "pan left"...: a real camera move, not words in the description
+        params["camera"] = plan["camera"]
+    if plan.get("show_everyone"):
+        params["show_everyone"] = True
     for k in ("characters", "style"):
         if asked.get(k):
             params[k] = asked[k]

@@ -41,6 +41,10 @@ def gemma(body):
             return json.dumps({"start_at": "0:02", "seconds": None, "what": ""})
         if "for 12 seconds" in typed:
             return json.dumps({"start_at": None, "seconds": 12, "what": "the made-up kite climbs"})
+        if "waiter" in typed:
+            return json.dumps({"start_at": None, "seconds": None, "what": typed, "new_people": True})
+        if "zoom out" in typed:
+            return json.dumps({"start_at": None, "seconds": None, "what": "", "camera": "zoom out", "show_everyone": True})
         return json.dumps({"start_at": None, "seconds": None, "what": typed})
     if "pieces of about" in text:
         return json.dumps({"beats": ["made-up beat one", "made-up beat two", "made-up beat three"]})
@@ -57,6 +61,37 @@ def one_person(root: Path) -> dict:
     return {"version": vp.VERSION, "style": "realistic", "family": "realistic", "typical": None, "folder": str(root),
             "people": [{"name": "Person 1", "references": [str(pic)], "sheet": str(pic), "vectors": str(vec),
                         "in_scene": True, "seen": 9, "first": 0.0, "last": 2.0}], "group_sheet": None, "frames": []}
+
+
+def two_people(root: Path) -> dict:
+    people = one_person(root)
+    pic = root / "person_2_face.png"
+    Image.new("RGB", (320, 320), (120, 90, 70)).save(pic)
+    vec = root / "person_2.npy"
+    np.save(vec, np.ones((2, 4), np.float32))
+    people["people"].append({"name": "Person 2", "references": [str(pic)], "sheet": str(pic), "vectors": str(vec),
+                             "in_scene": True, "seen": 7, "first": 0.0, "last": 1.5})
+    return people
+
+
+def shown(*names, unknown=0):
+    """A one-picture check that recognised these people (and saw `unknown` faces of someone else)."""
+    return {"ok": not unknown, "unsure": False, "matched_frames": 1 if names else 0, "drifting": int(bool(unknown)),
+            "why": [], "rows": [{"faces": len(names) + unknown, "matched": len(names), "unknown": unknown, "turned": 0,
+                                 "small": 0, "scores": {n: 0.7 for n in names}, "extra": False, "changed": []}]}
+
+
+def checks(single, pieces):
+    """check_frames for a test: one-picture checks (the start, a new start picture) and piece checks apart; a list
+    is used in order, anything else every time."""
+    one = iter(single) if isinstance(single, list) else None
+    many = iter(pieces) if isinstance(pieces, list) else None
+
+    def check(app, frames, *a, **k):
+        if len(frames) == 1:
+            return next(one) if one else single
+        return next(many) if many else pieces
+    return check
 
 
 def report(ok=True, unsure=False, bad=0, matched=12):
@@ -132,12 +167,26 @@ class Pieces(Base):
         people = one_person(self.root / "people")
         with mock.patch("app.video_people.people_of_video", return_value=people), \
                 mock.patch("app.video_people.main_people", return_value=1), \
-                mock.patch("app.video_people.check_frames", side_effect=[report(False, bad=3), report(True)]):
+                mock.patch("app.video_people.check_frames", side_effect=checks(shown("Person 1"), [report(False, bad=3), report(True)])):
             res = self.run_job("video.extend", {"video": str(video), "motion": "the made-up pair talks"}, "heavy")
         self.assertEqual(self.kinds(), ["MiniMaxH3ImageToVideo", "MiniMaxH3ImageToVideo"])
         item = self.app.library.get(res["items"][0])
         self.assertNotIn("review", item["tags"])
-        self.assertIn("no one new appears", list(self.comfy.prompts.values())[-1]["10"]["inputs"]["prompt"])
+        prompt = list(self.comfy.prompts.values())[-1]["10"]["inputs"]["prompt"]
+        self.assertNotIn("no one new", prompt)
+        self.assertIn("Everyone keeps the same face", prompt)
+
+    def test_a_zoom_is_made_once_and_a_pan_goes_on(self):
+        video = pattern_video(self.root / "made_up.mp4", 3)
+        self.run_job("video.extend", {"video": str(video), "motion": "the made-up kite climbs", "seconds": 12,
+                                      "camera": "zoom_out"}, "heavy")
+        prompts = [g["10"]["inputs"]["prompt"] for g in self.comfy.prompts.values()]
+        self.assertEqual([("pulls back" in p) for p in prompts], [True, False, False])
+        self.comfy.prompts.clear()
+        self.run_job("video.extend", {"video": str(video), "motion": "the made-up kite climbs", "seconds": 12,
+                                      "camera": "pan_left"}, "heavy")
+        prompts = [g["10"]["inputs"]["prompt"] for g in self.comfy.prompts.values()]
+        self.assertTrue(all("pans smoothly to the left" in p for p in prompts))
 
     def test_still_wrong_after_three_tries_waits_for_a_look(self):
         video = pattern_video(self.root / "made_up.mp4", 3)
@@ -186,7 +235,7 @@ class Pieces(Base):
         worse = {"ok": False, "rows": [{"faces": 2, "matched": 0, "unknown": 2, "scores": {"someone else": 0.1}, "extra": True}]}
         for after, used in ((better, "reanchored"), (worse, "reanchor_skipped")):
             self.comfy.prompts.clear()
-            seen = iter([drifted, after])
+            seen = iter([drifted, drifted, after])   # the start's look, then before and after bringing it back
             with mock.patch("app.video_people.people_of_video", return_value=people), \
                     mock.patch("app.video_people.main_people", return_value=1), \
                     mock.patch("app.video_people.check_frames", side_effect=lambda app, frames, *a, **k: next(seen) if len(frames) == 1 else report()):
@@ -213,6 +262,52 @@ class Pieces(Base):
         self.assertIn("exactly the people in Picture 1", json.dumps(moss))
         item = self.app.library.get(res["items"][0])
         self.assertEqual(item["recipe"]["details"]["place"], "a made-up beach at sunset")
+
+    def carry_two(self, single, bodies=2, **more):
+        video = pattern_video(self.root / "made_up.mp4", 3)
+        people = two_people(self.root / "people")
+        with mock.patch("app.video_people.people_of_video", return_value=people), \
+                mock.patch("app.video_people.main_people", return_value=bodies), \
+                mock.patch("app.video_people.check_frames", side_effect=checks(single, report())):
+            return self.run_job("video.extend", {"video": str(video), "motion": "the made-up pair talks", **more}, "heavy")
+
+    def test_someone_in_the_frame_without_a_face_gets_a_new_start_picture_first(self):
+        """The real case of 24 Nov 2026: one face showed, the other person only as a body; zooming out made up
+        someone else. Now a new picture with both of them comes first, checked, then it's brought to life."""
+        res = self.carry_two([shown("Person 1"), shown("Person 1", "Person 2")])
+        self.assertEqual(self.kinds(), ["TextEncodeMOSSImageEdit", "MiniMaxH3ImageToVideo"])
+        moss = json.dumps(list(self.comfy.prompts.values())[0])
+        self.assertIn("Both people are fully in view", moss)
+        self.assertEqual(sum(1 for n in list(self.comfy.prompts.values())[0].values() if n["class_type"] == "LoadImage"), 3)
+        item = self.app.library.get(res["items"][0])
+        self.assertTrue(item["recipe"]["new_start"])
+        self.assertNotIn("review", item["tags"])
+
+    def test_a_new_start_picture_that_shows_no_more_is_not_used(self):
+        res = self.carry_two(shown("Person 1"))
+        self.assertEqual(self.kinds(), ["TextEncodeMOSSImageEdit"] * 3 + ["MiniMaxH3ImageToVideo"])
+        self.assertNotIn("new_start", self.app.library.get(res["items"][0])["recipe"])
+
+    def test_a_new_start_picture_missing_someone_is_used_but_shown_for_a_look(self):
+        res = self.carry_two([shown(), shown("Person 1"), shown("Person 1"), shown("Person 1")])
+        self.assertEqual(len(self.kinds()), 4)
+        item = self.app.library.get(res["items"][0])
+        self.assertTrue(item["recipe"]["new_start"])
+        self.assertIn("review", item["tags"])
+        self.assertIn("couldn't show everyone clearly", " ".join(item["data"]["checks"]["why"]))
+
+    def test_everyone_shown_needs_no_new_picture(self):
+        self.carry_two(shown("Person 1", "Person 2"))
+        self.assertEqual(self.kinds(), ["MiniMaxH3ImageToVideo"])
+
+    def test_a_drifted_face_is_not_a_missing_person(self):
+        """A face that's there but measures as someone else is brought back in the same framing, not redrawn."""
+        self.carry_two(shown("Person 1", unknown=1))
+        self.assertNotIn("TextEncodeMOSSImageEdit", self.kinds()[:1])
+
+    def test_someone_who_stepped_out_of_the_frame_stays_out(self):
+        self.carry_two(shown("Person 1"), bodies=1)
+        self.assertEqual(self.kinds(), ["MiniMaxH3ImageToVideo"])
 
 
 class People(unittest.TestCase):
@@ -263,6 +358,56 @@ class People(unittest.TestCase):
         v = np.stack([x["vec"] for x in s])
         self.assertEqual(len(vp.group_people(s, v @ v.T, "realistic")), 2)
 
+    def test_the_cast_at_the_start_fills_up_from_the_people_seen_last(self):
+        people = {"people": [{"name": "Person 1", "in_scene": True, "last": 9.0},
+                             {"name": "Person 2", "in_scene": False, "last": 4.0},
+                             {"name": "Person 3", "in_scene": False, "last": 7.0}]}
+        self.assertEqual([p["name"] for p in vp.cast_at(people, 1)], ["Person 1"])
+        self.assertEqual([p["name"] for p in vp.cast_at(people, 2)], ["Person 1", "Person 3"])
+        self.assertEqual([p["name"] for p in vp.cast_at(people, None)], ["Person 1"])
+
+    def test_skin_colour_reads_the_cheeks(self):
+        img = Image.new("RGB", (200, 200), (0, 0, 255))
+        img.paste((200, 150, 120), (60, 60, 140, 140))               # a made-up face, skin-coloured
+        kps = [[80, 80], [120, 80], [100, 100], [85, 120], [115, 120]]
+        got = vp.skin_colour(img, kps)
+        want = vp.lab(np.array([200, 150, 120]))
+        self.assertLess(vp.skin_distance(got, want), 1.0)
+        self.assertAlmostEqual(float(vp.lab(np.array([255, 255, 255]))[0]), 100.0, delta=0.5)
+        self.assertIsNone(vp.skin_colour(img, [[80, 80], [85, 80], [82, 90], [80, 95], [85, 95]]))   # too small
+
+    def test_the_upper_body_is_measured_in_faces(self):
+        box, inside = vp.torso_box([100, 50, 140, 100], (640, 480))
+        self.assertEqual(box, [72, 100, 168, 200])
+        self.assertEqual(inside, 1.0)
+        _, low = vp.torso_box([100, 400, 140, 450], (640, 480))
+        self.assertLess(low, vp.TORSO_INSIDE)                         # a face at the bottom: no body to compare
+
+    def test_a_persons_look_is_measured_against_their_own_video(self):
+        """Skin colour and upper body from the video itself, with how much they moved there (the limits)."""
+        from types import SimpleNamespace
+        import tempfile
+        folder = Path(tempfile.mkdtemp())
+        members = []
+        for k, skin in enumerate([(200, 150, 120), (205, 152, 121), (196, 148, 118), (201, 151, 119)]):
+            img = Image.new("RGB", (320, 480), (30, 60, 90))
+            img.paste(skin, (120, 60, 200, 140))                     # a made-up face
+            img.paste((40, 120, 60), (90, 140, 230, 300))            # a made-up green top
+            p = folder / f"f{k}.png"
+            img.save(p)
+            members.append({"frame": str(p), "t": 2.0 * k, "box": [120, 60, 200, 140], "side": 80, "front": 1.0,
+                            "quality": 80.0, "kps": [[140, 90], [180, 90], [160, 105], [145, 125], [175, 125]]})
+        store = SimpleNamespace(has=lambda *names: True)
+        vecs = np.array([[1, 0, 0], [0.9, 0.436, 0], [0.95, 0.312, 0], [0.92, 0.39, 0]], np.float32)
+        with mock.patch("app.checks.measures.image_vectors", return_value=vecs):
+            look = vp._person_look(1, members, folder, store)
+        self.assertEqual(look["skin_seen"], 4)
+        self.assertEqual(look["skin_limit"], vp.SKIN_FLOOR)        # it hardly moved: the floor
+        self.assertEqual(look["torso_seen"], 4)
+        self.assertTrue(Path(look["torso"]).is_file())
+        self.assertAlmostEqual(look["torso_floor"], vp.TORSO_MOST, places=3)   # they agree too well: capped
+        self.assertLess(vp.skin_distance(look["skin"], vp.lab(np.array([200, 150, 120]))), 2.0)
+
     def test_times_from_gemma(self):
         self.assertEqual(vp._seconds_value("3:15"), 195)
         self.assertEqual(vp._seconds_value(195), 195)
@@ -271,11 +416,51 @@ class People(unittest.TestCase):
         self.assertEqual(vp.clock(195), "3:15")
 
 
+class Prompts(unittest.TestCase):
+    """Decided 24 Nov 2026: the video model runs without a negative side, so the words say only what happens."""
+
+    def test_no_negative_words_go_to_the_video_model(self):
+        import re
+        from app.video_blocks import CAMERAS, motion_prompt
+        for people in (True, False):
+            for camera in ("",) + CAMERAS:
+                p = motion_prompt("the made-up pair talks", camera, people)
+                self.assertIsNone(re.search(r"\b(no|not|never|without|nobody)\b", p.lower()), p)
+        self.assertNotIn("people", motion_prompt("a made-up kite flutters", "", False).lower())
+
+    def test_each_persons_action_is_tied_to_them_even_in_one_piece(self):
+        from types import SimpleNamespace
+        from app.video_blocks import _beats
+        asked = []
+
+        class FakeGemma:
+            def __init__(self, ctx):
+                pass
+
+            def json(self, messages, *a, **k):
+                asked.append(messages)
+                return {"beats": ["the made-up man on the left in a blue shirt lifts his cup; the woman on the right "
+                                  "laughs"]}
+        details = {"people": ["a made-up man in a blue shirt", "a made-up woman in a green dress"]}
+        with mock.patch("app.story.writer.Gemma", FakeGemma):
+            got = _beats(SimpleNamespace(), "they have coffee", details, 1, 5.0)
+            self.assertEqual(_beats(SimpleNamespace(), "the kite climbs", {}, 1, 5.0), ["the kite climbs"])
+        self.assertIn("on the left", got[0])
+        self.assertEqual(len(asked), 1)
+        self.assertIn("name each one by where they are", asked[0][0]["content"])
+        self.assertIn('never what doesn\'t happen', asked[0][0]["content"])
+
+
 class CheckRules(Base):
     """check_frames with made-up faces: a face that isn't one of the people, or someone new, fails the piece."""
 
-    def run_check(self, faces_per_frame, main_per_frame, start_count=1):
+    FRONT = [[40, 50], [80, 50], [60, 70], [45, 90], [75, 90]]
+    TURNED_AWAY = [[40, 50], [80, 50], [79, 70], [45, 90], [75, 90]]
+
+    def run_check(self, faces_per_frame, main_per_frame, start_count=1, kps=None, look=None, **more):
         people = one_person(self.root / "people")
+        if look:
+            people["people"][0]["look"] = look
         np.save(people["people"][0]["vectors"], np.array([[1, 0, 0, 0]], np.float32))
         frames = []
         for k in range(len(faces_per_frame)):
@@ -288,20 +473,20 @@ class CheckRules(Base):
         current = {}
 
         def faces(img, store, conf=0.5, size=640):
-            return [{"box": [0, 0, 120, 120], "score": 0.9, "kps": [[0, 0]] * 5, "vec": v} for v in current["faces"]]
+            return [{"box": [0, 0, 120, 120], "score": 0.9, "kps": kps or self.FRONT, "vec": v} for v in current["faces"]]
 
         def face_vector(img, kps, store):
             return np.array(current["vecs"].pop(0), np.float32)
 
         def load(p):
-            current["faces"] = lookup[str(p)]
-            current["vecs"] = list(lookup[str(p)])
+            current["faces"] = lookup.get(str(p), [])
+            current["vecs"] = list(lookup.get(str(p), []))
             return Image.new("RGB", (320, 240))
         with mock.patch.object(self.app.check_models, "has", return_value=True), \
                 mock.patch("app.checks.measures.faces", faces), mock.patch("app.checks.measures.face_vector", face_vector), \
                 mock.patch("app.checks.measures.load_rgb", load), \
                 mock.patch("app.video_people.main_people", side_effect=lambda app, img, fam: next(mains)):
-            return vp.check_frames(self.app, frames, people, start_count, "realistic")
+            return vp.check_frames(self.app, frames, people, start_count, "realistic", **more)
 
     same, other = [1, 0, 0, 0], [0, 1, 0, 0]
 
@@ -310,11 +495,46 @@ class CheckRules(Base):
         self.assertTrue(r["ok"])
         self.assertFalse(r["unsure"])
 
-    def test_one_odd_frame_in_the_middle_is_tolerated_but_not_at_the_end(self):
+    def test_one_odd_frame_anywhere_fails(self):
+        """Decided 24 Nov 2026: one wrong frame or a stranger fails a clip (it used to pass one in the middle)."""
         faces = [[self.same]] * 12
-        self.assertTrue(self.run_check(faces[:5] + [[self.other]] + faces[6:], [1] * 12)["ok"])
-        r = self.run_check(faces[:11] + [[self.other]], [1] * 12)
+        self.assertFalse(self.run_check(faces[:5] + [[self.other]] + faces[6:], [1] * 12)["ok"])
+        self.assertFalse(self.run_check(faces[:11] + [[self.other]], [1] * 12)["ok"])
+        self.assertFalse(self.run_check(faces, [1] * 5 + [2] + [1] * 6)["ok"])
+
+    def test_a_face_turned_away_is_not_taken_for_someone_else(self):
+        r = self.run_check([[self.same]] * 5 + [[self.other]] + [[self.same]] * 6, [1] * 12)
         self.assertFalse(r["ok"])
+        faces = [[self.same]] * 12
+        with mock.patch("app.video_people._frontal", side_effect=lambda k: 0.1 if k[2][0] > 70 else 1.0):
+            r = self.run_check(faces[:5] + [[self.other]] + faces[6:], [1] * 12, kps=self.TURNED_AWAY)
+        self.assertEqual(r["rows"][5]["turned"], 1)
+        self.assertEqual(r["rows"][5]["unknown"], 0)
+
+    def test_someone_new_you_asked_for_doesnt_fail(self):
+        faces = [[self.same]] * 6 + [[self.same, self.other]] * 6
+        self.assertFalse(self.run_check(faces, [1] * 6 + [2] * 6)["ok"])
+        self.assertTrue(self.run_check(faces, [1] * 6 + [2] * 6, allow_new=True)["ok"])
+
+    def test_a_changed_skin_tone_fails(self):
+        look = {"skin": [60.0, 15.0, 18.0], "skin_limit": 10.0}
+        skins = iter([np.array([61.0, 16.0, 18.0])] * 6 + [np.array([60.0, 33.0, 18.0])] * 6)
+        with mock.patch("app.video_people.skin_colour", side_effect=lambda img, kps: next(skins)):
+            r = self.run_check([[self.same]] * 12, [1] * 12, look=look)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["changed_frames"], 6)
+        self.assertIn("Person 1's skin tone changed in 6 of 12 frames", r["why"][0])
+        self.assertEqual(r["rows"][0]["measures"]["Person 1"]["skin"], 1.12)
+
+    def test_changed_colours_fail(self):
+        start = self.root / "start.png"
+        Image.new("RGB", (32, 32), (90, 90, 90)).save(start)
+        casts = iter([np.array([0.0, 0.0])] + [np.array([1.0, 1.0])] * 11 + [np.array([12.0, 3.0])])
+        with mock.patch("app.video_people.frame_cast", side_effect=lambda img: next(casts)):
+            r = self.run_check([[self.same]] * 12, [1] * 12, start=start)
+        self.assertFalse(r["ok"])
+        self.assertTrue(r["rows"][11]["colours"])
+        self.assertEqual(r["why"], ["The colours changed in 1 of 12 frames."])
 
     def test_a_face_that_changed_fails(self):
         faces = [[self.same]] * 12
@@ -331,6 +551,49 @@ class CheckRules(Base):
         r = self.run_check([[]] * 12, [1] * 12)
         self.assertTrue(r["ok"])
         self.assertTrue(r["unsure"])
+
+
+class StillToClip(Base):
+    """A still brought to life (decided 24 Nov 2026: a made-up photo of a baby blinking got a woman added and its
+    colours changed, and passed because most frames were fine): one wrong frame fails the clip."""
+
+    def check(self, stranger_at=None, red_at=None, **more):
+        from types import SimpleNamespace
+        from app.video_blocks import check_clip
+        start = self.root / "start.png"
+        Image.new("RGB", (64, 64), (120, 110, 100)).save(start)
+        frames = []
+        for k in range(8):
+            f = self.root / f"frame_{k}.png"
+            Image.new("RGB", (64, 64), (200, 40, 40) if k == red_at else (120, 110, 100)).save(f)
+            frames.append(f)
+
+        def fake_check(path, req):
+            out = [{"check": "character_match", "ok": True, "score": {"the person": 0.7}},
+                   {"check": "blur", "ok": True}]
+            if req.people is not None:
+                out.append({"check": "count", "ok": path != str(frames[stranger_at]) if stranger_at is not None else True})
+            return {"ok": all(x["ok"] for x in out), "results": out}
+        ctx = SimpleNamespace(app=self.app)
+        with mock.patch("app.media.sample_frames", return_value=frames), mock.patch.object(self.app, "check", fake_check), \
+                mock.patch("app.video_blocks._people_in", return_value=1):
+            return check_clip(ctx, self.root / "made_up_clip.mp4", [{"name": "the person", "references": [str(start)]}],
+                              "realistic", start, **more)
+
+    def test_a_clean_clip_passes(self):
+        self.assertTrue(self.check()["ok"])
+
+    def test_one_frame_with_someone_new_fails(self):
+        r = self.check(stranger_at=4)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["why"], ["Someone appears who isn't in the picture in 1 of 8 frames."])
+        self.assertTrue(self.check(stranger_at=4, allow_new=True)["ok"])
+
+    def test_one_frame_with_other_colours_fails(self):
+        r = self.check(red_at=2)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["colour_frames"], 1)
+        self.assertIn("the colours change in 1 of 8 frames", r["why"][0].lower())
 
 
 def post(app, path, body=None):
@@ -358,6 +621,19 @@ class TheBox(Base):
         self.assertEqual((params["start_at"], params["seconds"], params["motion"]), (2.0, 20.0, "the made-up kite climbs"))
         self.assertEqual(r["note"], "Carrying on from 0:02 for 20 seconds")
 
+    def test_asking_for_someone_new_lets_new_faces_pass(self):
+        r = post(self.app, f"library/{self.iid}/carry_on", {"motion": "a waiter comes over with the menu", "seconds": 5})
+        self.assertTrue(self.app.jobs.get(r["job"])["steps"][0]["params"]["new_people"])
+        r = post(self.app, f"library/{self.iid}/carry_on", {"motion": "the made-up kite climbs", "seconds": 5})
+        self.assertNotIn("new_people", self.app.jobs.get(r["job"])["steps"][0]["params"])
+
+    def test_zoom_out_is_a_camera_move_that_shows_everyone(self):
+        """The real case of 24 Nov 2026: "zoom out, show the two people" went in as plain words."""
+        r = post(self.app, f"library/{self.iid}/carry_on", {"motion": "just zoom out, show the two people", "seconds": 5})
+        params = self.app.jobs.get(r["job"])["steps"][0]["params"]
+        self.assertEqual((params["camera"], params["show_everyone"]), ("zoom_out", True))
+        self.assertEqual(params["motion"], "The scene carries on naturally")
+
     def test_a_length_in_the_words_counts(self):
         r = post(self.app, f"library/{self.iid}/carry_on", {"motion": "carry on for 12 seconds, the made-up kite climbs", "seconds": 5})
         params = self.app.jobs.get(r["job"])["steps"][0]["params"]
@@ -368,8 +644,12 @@ class PromptBar(unittest.TestCase):
     def test_scenes_follow_each_other_and_a_new_place_starts_from_a_new_picture(self):
         from app.videos import _scenes
         got = _scenes({"scenes": ["she waves", {"what": "they walk out", "place": "a made-up beach", "seconds": 300}]})
-        self.assertEqual(got[0], {"what": "she waves", "place": "", "seconds": 5.0})
-        self.assertEqual(got[1], {"what": "they walk out", "place": "a made-up beach", "seconds": vp.MAX_CARRY})
+        same = {"new_people": False, "camera": "", "show_everyone": False}
+        self.assertEqual(got[0], {"what": "she waves", "place": "", "seconds": 5.0, **same})
+        self.assertEqual(got[1], {"what": "they walk out", "place": "a made-up beach", "seconds": vp.MAX_CARRY, **same})
+        moved = _scenes({"scenes": [{"what": "", "camera": "zoom out", "show_everyone": True}]})[0]
+        self.assertEqual((moved["camera"], moved["show_everyone"]), ("zoom_out", True))
+        self.assertTrue(_scenes({"scenes": [{"what": "a friend joins them", "new_people": True}]})[0]["new_people"])
 
 
 if __name__ == "__main__":

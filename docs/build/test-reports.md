@@ -2,6 +2,21 @@
 
 Every full and wider test of Vyru, newest first, in one file (folded together on 23 Nov 2026). Made-up material only.
 
+## Carry-on fixes — 25 Nov 2026 (automatic tests; real check waiting for the user's yes)
+
+The four carry-on fixes the user agreed on 24 Nov (new start picture, whole-person checks, one wrong frame fails,
+positive prompts with real camera moves), built in one go.
+
+- 24 new automatic tests (510 in all). Each fails on the code before the fix: the start picture with both people,
+  skin tone and colours that changed, one odd frame in the middle, a stranger in one frame of an animated still, "zoom
+  out" read as a camera move, no negative words reaching the video model, each person's action tied to them.
+- Run in Claude's Linux shell on PC one (BuildHelper wasn't running): every module passes, apart from three that
+  need what only Windows has (the text tokenizer and RapidOCR for the installed-model tests; the story test ran out
+  of the shell's 4 GB). The video, timeline and long-video rehearsals of the wider real check pass on the stand-ins.
+- The stand-in ComfyUI now makes a clip from the still it was given (its colours carry through), like a video
+  model; the test pattern it used before failed the new colour check, as it should.
+- Not yet: the Windows self-check (BuildHelper) and a real check on made-up clips (the graphics card, about 30 min).
+
 ## Wan 2.2 beside MiniMax H3 — 24 Nov 2026 (runs 140–143)
 
 The user chose Wan 2.2 TI2V 5B as a second video model (chip, setting, kept per video) and approved the download.

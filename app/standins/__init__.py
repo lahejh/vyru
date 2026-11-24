@@ -61,6 +61,49 @@ def sample_video(fps: int = 24) -> bytes:
     return _VIDEOS[fps]
 
 
+_FROM_STILL: dict = {}
+
+
+def video_from_still(raw: bytes, fps: int = 24) -> bytes:
+    """A one-second clip (with sound) of an uploaded still, like a video model that starts from it: its colours and
+    look carry through, with a little moving grain so its frames count as clear. The test pattern when the still
+    can't be read. `raw` is the upload as it came in (the picture inside a form)."""
+    import hashlib
+    import io
+    import shutil
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    key = (hashlib.sha1(raw).hexdigest(), fps)
+    if key in _FROM_STILL:
+        return _FROM_STILL[key]
+    starts = [i for i in (raw.find(b"\x89PNG"), raw.find(b"\xff\xd8\xff")) if i >= 0]
+    data = raw
+    if starts:
+        end = raw.rfind(b"\r\n--")
+        data = raw[min(starts):end if end > min(starts) else None]
+    made = b""
+    exe = shutil.which("ffmpeg")
+    if exe:
+        try:
+            from PIL import Image
+            img = Image.open(io.BytesIO(data)).convert("RGB")
+        except Exception:  # noqa: BLE001 - not a picture: the test pattern
+            img = None
+        if img is not None:
+            with tempfile.TemporaryDirectory() as tmp:
+                src, out = Path(tmp) / "still.png", Path(tmp) / "clip.mp4"
+                img.save(src)
+                subprocess.run([exe, "-hide_banner", "-loglevel", "error", "-y", "-loop", "1", "-framerate", str(fps),
+                                "-i", str(src), "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-t", "1",
+                                "-vf", "scale=128:96,noise=alls=30:allf=t,format=yuv420p", "-c:v", "libx264",
+                                "-c:a", "aac", "-shortest", str(out)], capture_output=True, timeout=60)
+                if out.is_file():
+                    made = out.read_bytes()
+    _FROM_STILL[key] = made or sample_video(fps)
+    return _FROM_STILL[key]
+
+
 # ------------------------------------------------------------------ nvidia-smi
 
 class FakeSmi:
@@ -283,6 +326,7 @@ class FakeComfy(_Server):
         self.free_calls = 0
         self.interrupts = 0
         self.uploads: dict[str, bytes] = {}
+        self.video_from: dict[str, str] = {}   # a made clip -> the still it started from (its first picture)
         self.image_bytes: bytes | None = None   # what every drawn picture looks like (1 px unless a test sets one)
         self.node_types = node_types or ["KSampler", "CLIPTextEncode", "EmptyLatentImage", "SaveImage", "PreviewImage",
                                          "LoadImage", "CheckpointLoaderSimple", "VAEDecode", "UNETLoader", "CLIPLoader",
@@ -317,8 +361,11 @@ class FakeComfy(_Server):
                 outputs[nid] = {"images": [{"filename": f"vyru_{pid[:6]}_{nid}.png", "subfolder": "", "type": "output"}]}
             elif node["class_type"] == "SaveVideo":
                 smooth = any(n["class_type"] == "FrameInterpolate" for n in graph.values())
-                outputs[nid] = {"images": [{"filename": f"vyru_{'smooth_' if smooth else ''}{pid[:6]}_{nid}.mp4",
-                                            "subfolder": "video", "type": "output"}], "animated": [True]}
+                name = f"vyru_{'smooth_' if smooth else ''}{pid[:6]}_{nid}.mp4"
+                first = next((n["inputs"].get("image") for n in graph.values() if n["class_type"] == "LoadImage"), None)
+                if first in self.uploads:
+                    self.video_from[name] = first
+                outputs[nid] = {"images": [{"filename": name, "subfolder": "video", "type": "output"}], "animated": [True]}
             elif node["class_type"] == "LoadVideo":   # like ComfyUI: a preview of what was put in
                 outputs[nid] = {"images": [{"filename": node["inputs"].get("file", "in.mp4"), "subfolder": "",
                                             "type": "input"}], "animated": [True]}
@@ -346,7 +393,10 @@ class _ComfyHandler(_Handler):
         if url.path == "/view":
             name = parse_qs(url.query).get("filename", [""])[0]
             if name.endswith(".mp4"):
-                return self._raw(sample_video(48 if "smooth" in name else 24), "video/mp4")
+                fps = 48 if "smooth" in name else 24
+                if name in c.video_from:   # like a video model: the clip starts from the still it was given
+                    return self._raw(video_from_still(c.uploads[c.video_from[name]], fps), "video/mp4")
+                return self._raw(sample_video(fps), "video/mp4")
             if name.endswith((".flac", ".wav")):
                 return self._raw(sample_wav(), "audio/wav")
             data = c.image_bytes() if callable(c.image_bytes) else c.image_bytes

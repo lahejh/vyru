@@ -75,6 +75,33 @@ Decisions made while building, each small and reversible. The spec stays the rul
 - Page tests in a real browser (tests/test_ui_everyday.py, headless Chrome on the build machine) click through pictures and videos as a person would; they're skipped on the PC, which has no browser driver.
 - Picture edits (change, fix a spot, extend, restyle, outfit, sharper, cut out, crop) stack under the picture they came from as versions, like a phone's photo app; they were one more thumbnail each ("it keeps creating more and more").
 
+## Carry-on fixes (agreed 24 Nov 2026, built 25 Nov)
+The user found faces, skin, wrinkles and bodies drifting after 3-4 carry-ons and every 5 s piece; "zoom out" giving
+different people when faces weren't in the start frame; a photo of a baby blinking getting a woman added and passing.
+- New start picture: when the frame where the new part starts shows more people than faces (a head cut off, someone
+  from behind, a close-up of hands), or you ask to see everyone ("zoom out", "show both"), MOSS first draws the same
+  moment with everyone fully in view from their sheets (Picture 1 = the frame, then the sheets), checked against them
+  (3 tries). It's used only when it shows more of them than the frame; one that still misses someone is used and the
+  clip waits for a look. The new part then starts with a cut. A face that's there but drifted is brought back in the
+  same framing instead; people who stepped out of the frame stay out.
+- Whole-person check (realistic videos): skin colour of the cheek nearer the camera (Lab, light counted half) and the
+  upper body under the face (measured in face sizes, SigLIP 2), against the video itself; each limit comes from how
+  much that person moved in their own video (skin: 2× its 90th percentile, at least 10; body: the least two of their
+  own pictures agree, minus 0.05, between 0.5 and 0.85). Colours of the whole picture against the piece's start (2×
+  the video's own spread over its last stretch, at least 8). Every measure goes into the job log
+  (`carry_on_check`) so the limits can be tuned on real clips. Drawn videos keep the drawn-character check, which
+  already looks at the whole character.
+- One wrong frame fails a piece or an animated clip (it used to pass one in the middle, and an animated still passed
+  with most frames fine). Exceptions: a face turned away measures low and isn't taken for someone else; asking for
+  someone new (Gemma reads it: "a waiter comes over") lets new faces and people through; an animated clip fails on
+  blur only when most frames are blurred.
+- Prompts: the camera move is its own field (Gemma reads "zoom out" from the Carry on box and the Videos bar) and its
+  own sentence; a zoom is made once at the start, a pan or orbit goes on. Gemma's beats name each person by where they
+  are and how they look and say what each one does, even for one piece. Only positive words go to the video model
+  (CFG 1, no negative side): "no one new appears" and "No people appear" are gone.
+- Known limit: hands and fingers aren't measured (no hand model); the limits above are first values to check on real
+  clips.
+
 ## Wan 2.2 beside MiniMax H3 (24 Nov 2026, the user's choice)
 - Wan 2.2 TI2V 5B (Apache 2.0, 16.9 GB with its VAE and the umT5 text reader in fp8) is a second video model beside
   MiniMax H3, with ComfyUI's own example settings (20 steps, cfg 5, shift 8, uni_pc / simple, 24 fps, 121 frames for

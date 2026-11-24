@@ -22,6 +22,8 @@ import re
 import time
 from pathlib import Path
 
+import numpy as np
+
 from . import media
 from . import video_people as vp
 from .blocks import REGISTRY, register, run_comfy
@@ -100,28 +102,49 @@ def _people_in(ctx, picture: Path, style: str | None) -> int | None:
     return (found.get("score") or {}).get("people") if found else None
 
 
-def check_clip(ctx, clip: Path, refs: list[dict], style: str | None, start: Path | None = None) -> dict:
-    """Frames over the clip against the reference: faces must match it, and nobody new may appear who
-    isn't in the starting picture. The clip passes when most frames are fine."""
+def check_clip(ctx, clip: Path, refs: list[dict], style: str | None, start: Path | None = None,
+               allow_new: bool = False) -> dict:
+    """Frames over the clip against the reference: faces must match it, nobody new may appear who isn't in the
+    starting picture (unless you asked for someone new), and the colours may not move away from the starting
+    picture. One wrong frame fails the clip (decided 24 Nov 2026: a photo of a baby blinking got a woman added and
+    its colours changed, and passed because most frames were fine). Blur fails it only when most frames are
+    blurred (a quick movement blurs a frame or two)."""
     from .checks import Request
+    from .checks.measures import load_rgb
     work = ctx.app.paths.cache / "frames" / clip.stem
-    frames = media.sample_frames(ctx.app, clip, work, n=5)
+    frames = media.sample_frames(ctx.app, clip, work, n=8)
     people = _people_in(ctx, start, style) if start else None
     req = Request(subject="", style=style, characters=refs, people=people,
                   checks=["character_match", "blur"] + (["count"] if people is not None else []))
     reports = [ctx.app.check(str(f), req) for f in frames]
+    start_cast = vp.frame_cast(load_rgb(start)) if start is not None and Path(start).is_file() else None
+    failed = [{x["check"] for x in r["results"] if x["ok"] is False} for r in reports]
+    shifts = [round(float(np.linalg.norm(vp.frame_cast(load_rgb(f)) - start_cast)), 2) if start_cast is not None else 0.0
+              for f in frames]
+    faces = [i for i, f in enumerate(failed) if "character_match" in f]
+    extra = [i for i, f in enumerate(failed) if "count" in f and not allow_new]
+    colours = [i for i, s in enumerate(shifts) if s > vp.COLOUR_FLOOR]
+    blurred = [i for i, f in enumerate(failed) if "blur" in f]
+    bad = sorted(set(faces) | set(extra) | set(colours))
+    ok = not bad and len(blurred) * 2 <= len(frames)
     judged = [r for r in reports if any(x["check"] in ("character_match", "count") and x["ok"] is not None
                                         for x in r["results"])]
-    bad = [r for r in judged if not r["ok"]]
-    ok = not judged or len(bad) * 2 < len(judged)
     scores = [x.get("score") for r in judged for x in r["results"] if x["check"] == "character_match"]
-    extra = sum(1 for r in reports for x in r["results"] if x["check"] == "count" and x["ok"] is False)
     why = []
     if not ok:
-        why.append(f"Faces drift from the reference, or someone appears who isn't in the picture, in {len(bad)} of "
-                   f"{len(judged)} checked frames" + (f" ({extra} with extra people)" if extra else ""))
+        parts = []
+        if faces:
+            parts.append(f"a face drifts from the reference in {len(faces)} of {len(frames)} frames")
+        if extra:
+            parts.append(f"someone appears who isn't in the picture in {len(extra)} of {len(frames)} frames")
+        if colours:
+            parts.append(f"the colours change in {len(colours)} of {len(frames)} frames")
+        if len(blurred) * 2 > len(frames):
+            parts.append(f"{len(blurred)} of {len(frames)} frames are blurred")
+        text = "; ".join(parts)
+        why.append(text[0].upper() + text[1:] + ".")
     return {"ok": ok, "frames": len(frames), "judged": len(judged), "drifting": len(bad), "scores": scores,
-            "extra_people_frames": extra, "why": why}
+            "extra_people_frames": len(extra), "colour_frames": len(colours), "colour_shifts": shifts, "why": why}
 
 
 def _animate(ctx, params, first: Path, prompt: str, last: Path | None = None,
@@ -151,7 +174,8 @@ def _animate(ctx, params, first: Path, prompt: str, last: Path | None = None,
             # smile measured as "drifting" from her sheet while staying the same person as in the still)
             refs = [{**r, "references": list(r["references"]) + ([str(first)] if str(first) not in r["references"] else [])}
                     for r in refs]
-        check = lambda clip: check_clip(ctx, clip, refs, params.get("style"), people_from or first)   # noqa: E731
+        check = lambda clip: check_clip(ctx, clip, refs, params.get("style"), people_from or first,   # noqa: E731
+                                        allow_new=bool(params.get("new_people")))
     else:
         redraws = max(redraws, 2)
     tries = []
@@ -202,14 +226,23 @@ def _keep_clip(ctx, clip: Path, recipe: dict, report: dict | None, name: str, pa
     return ctx.app.library.add("result", name[:80], recipe=recipe, files=files, tags=tags, data=data)
 
 
+CAMERA_WORDS = {
+    "zoom_in": "The camera moves in closer, smoothly, a real camera move.",
+    "zoom_out": "The camera pulls back to a wider shot, smoothly, a real camera move.",
+    "pan_left": "The camera pans smoothly to the left.", "pan_right": "The camera pans smoothly to the right.",
+    "orbit": "The camera moves smoothly around them.", "still": "The camera stays still on a tripod."}
+CAMERAS = tuple(CAMERA_WORDS)
+FRAMING_MOVES = ("zoom_in", "zoom_out")   # a change of framing: made once, at the start of a carry-on
+
+
 def motion_prompt(motion: str, camera: str = "", people: bool = False) -> str:
+    """What happens, the camera move as its own sentence, then what stays the same. Only positive words: the video
+    model runs without a negative side (CFG 1), so "no one new appears" can bring in the very people it names
+    (decided 24 Nov 2026). A scene without people doesn't mention people at all."""
     m = motion.strip().rstrip(".")
-    words = {"zoom_in": "The camera slowly pushes in.", "zoom_out": "The camera slowly pulls back.",
-             "pan_left": "The camera pans slowly to the left.", "pan_right": "The camera pans slowly to the right.",
-             "orbit": "The camera slowly orbits around the subject.", "still": "The camera stays still."}
-    keep = (" Natural, smooth movement; everyone keeps the same face, hair and clothes throughout, and no one new "
-            "appears." if people else " Natural, smooth movement in the same style as the picture. No people appear.")
-    return (f"{m}. " if m else "") + words.get(camera, "") + keep
+    keep = (" Natural, smooth movement. Everyone keeps the same face, hair, skin tone, body and clothes throughout."
+            if people else " Natural, smooth movement in the same style as the picture.")
+    return (f"{m}. " if m else "") + CAMERA_WORDS.get(camera, "") + keep
 
 
 def carry_prompt(motion: str, details: dict, camera: str = "", people: bool = True) -> str:
@@ -328,21 +361,28 @@ BEATS_SCHEMA = {"type": "object", "properties": {"beats": {"type": "array", "ite
                 "required": ["beats"]}
 
 
-def _beats(ctx, what: str, details: dict, n: int, piece: float) -> list[str]:
-    """What happens, split into one short beat per piece (in order). One piece: the words as they are."""
-    if n <= 1:
+BEATS_SYSTEM = """A video carries on with a new part made of pieces of about {piece} seconds each ({n} of them), one
+after another, each starting exactly where the one before stopped. Write one short beat per piece, in order, for a video
+model. Each beat says only what moves in that piece, in the same place with the same people as in the details.
+When there are people, name each one by where they are and how they look, from the details (for example "the woman
+on the left in the red coat"), and say what each of them does, also the one who only listens or watches. Write only
+what happens, in plain positive words: never what doesn't happen or what to avoid (no "no", "not", "without",
+"never"). No names, no cuts to other places, nobody who isn't in the details unless "someone new" is asked for.
+Leave camera moves out. Reply with JSON only: {{"beats": ["...", ...]}}"""
+
+
+def _beats(ctx, what: str, details: dict, n: int, piece: float, new_people: bool = False) -> list[str]:
+    """What happens, as one short beat per piece (in order), with each person's action tied to where they are and
+    how they look. One piece with nobody described: the words as they are."""
+    if n <= 1 and not (details or {}).get("people"):
         return [what]
     from .story.writer import Gemma
     try:
         raw = Gemma(ctx).json([
-            {"role": "system", "content": (
-                f"A video carries on with a new part made of {n} pieces of about {piece:g} seconds each, one after "
-                "another, each starting exactly where the one before stopped. Split what happens into one short beat "
-                "per piece, in order. Each beat says only what moves in that piece. Same place and same people as in "
-                "the details: no new people, no cuts to other places, no names. Reply with JSON only: "
-                '{"beats": ["...", ...]}')},
-            {"role": "user", "content": json.dumps({"what happens": what, "details": details, "pieces": n},
-                                                   ensure_ascii=False)}], BEATS_SCHEMA, temperature=0.4, num_predict=1500)
+            {"role": "system", "content": BEATS_SYSTEM.format(n=n, piece=f"{piece:g}")},
+            {"role": "user", "content": json.dumps({"what happens": what, "details": details, "pieces": n,
+                                                    "someone new": bool(new_people)}, ensure_ascii=False)}],
+            BEATS_SCHEMA, temperature=0.4, num_predict=1500)
         beats = [str(b).strip()[:300] for b in raw.get("beats") or [] if str(b).strip()][:n]
     except Exception as e:  # noqa: BLE001 - no split: every piece carries on with the same words
         ctx.app.log.write("carry_on_beats_failed", error=type(e).__name__)
@@ -352,11 +392,19 @@ def _beats(ctx, what: str, details: dict, n: int, piece: float) -> list[str]:
     return beats + [beats[-1]] * (n - len(beats))
 
 
-def _people_check(ctx, people: dict, start_count: int | None, style: str | None, work: Path):
-    """A clip's check against the people of the video: twelve frames over the clip."""
+def _people_check(ctx, people: dict, start_count: int | None, style: str | None, work: Path,
+                  allow_new: bool = False, start: Path | None = None):
+    """A clip's check against the people of the video: twelve frames over the clip (whole people, and the colours
+    against the picture the clip started from)."""
     def check(clip: Path) -> dict:
         frames = media.sample_frames(ctx.app, clip, work / "check" / clip.stem, n=12)
-        return vp.check_frames(ctx.app, frames, people, start_count, style)
+        report = vp.check_frames(ctx.app, frames, people, start_count, style, allow_new=allow_new, start=start)
+        ctx.app.log.write("carry_on_check", job=ctx.job["id"], ok=report["ok"], unsure=report.get("unsure", False),
+                          strangers=sum(r["unknown"] for r in report["rows"]), extra=report["extra_people_frames"],
+                          changed=report.get("changed_frames", 0), colours=report.get("colour_frames", 0),
+                          measures=[r.get("measures") for r in report["rows"]],
+                          shifts=[r.get("colour_shift") for r in report["rows"]])
+        return report
     return check
 
 
@@ -371,14 +419,14 @@ def _bring_back(ctx, frame: Path, people: dict, style: str | None, start_count: 
     row = before["rows"][0] if before["rows"] else {}
     if not row.get("faces"):
         return frame          # no face to bring back: editing would invent one
-    if not row.get("unknown") and not row.get("extra"):
+    if not row.get("unknown") and not row.get("extra") and not row.get("changed"):
         return frame          # still the same people: no edit (each one swaps models and can make the join jump)
     if len(sheets) == 1:
-        words = ("The people in Picture 1 must match the people in Picture 2 exactly: the same faces, hair, body "
-                 "shape and clothes.")
+        words = ("The people in Picture 1 must match the people in Picture 2 exactly: the same faces, hair, skin "
+                 "tone, body shape and clothes.")
     else:
         words = ("The person who looks like Picture 2 must match Picture 2 exactly, and the person who looks like "
-                 "Picture 3 must match Picture 3 exactly: the same faces, hair, body shape and clothes.")
+                 "Picture 3 must match Picture 3 exactly: the same faces, hair, skin tone, body shape and clothes.")
     prompt = (f"Keep Picture 1 exactly as it is: same pose, framing, camera angle, light and background. {words} "
               "Change nothing else.")
     # the video model and MOSS don't both fit: free the card (and memory) first, so MOSS loads from disk instead of
@@ -394,6 +442,79 @@ def _bring_back(ctx, frame: Path, people: dict, style: str | None, start_count: 
         return fixed
     ctx.app.log.write("reanchor_skipped", job=ctx.job["id"], less_alike=True)
     return frame
+
+
+def _cast_sheets(people: dict, cast: list[dict], work: Path) -> list[str]:
+    """At most two pictures of the people for MOSS: one sheet each, or one sheet with everyone (more than two)."""
+    if len(cast) <= 2:
+        return [p["sheet"] for p in cast if p.get("sheet")]
+    faces = [Path(p["references"][0]) for p in cast if p.get("references")]
+    bodies = [Path(r) for p in cast for r in p.get("references", []) if "_body" in r][:3]
+    return [str(vp.sheet_of(faces + bodies, work / "cast_sheet.png"))] if faces else []
+
+
+def _shown(report: dict) -> set:
+    """Who a one-picture check recognised."""
+    rows = report.get("rows") or [{}]
+    return {k for k in rows[0].get("scores", {}) if k != "someone else"}
+
+
+def _faces_seen(row: dict) -> int:
+    """Faces a picture shows at all: recognised, someone else's, turned away or too small to tell."""
+    return sum(int(row.get(k) or 0) for k in ("matched", "unknown", "turned", "small"))
+
+
+def _fresh_start(ctx, frame: Path, people: dict, cast: list[dict], details: dict, style: str | None, work: Path,
+                 shown_before: int, poll=None) -> tuple[Path, dict] | None:
+    """A new start picture with everyone in the scene (decided 24 Nov 2026). When someone in the scene isn't
+    clearly shown where the new part starts (a face turned away or cut off, a close-up of hands), the video model
+    has to make them up, and makes someone else. So Vyru first draws the same moment again with the camera far
+    enough back that everyone shows, from their faces and bodies earlier in the video (MOSS with their sheets),
+    checks it against them, and only then brings it to life. None when no try shows more of them than the frame
+    did (the frame is used as it is)."""
+    sheets = _cast_sheets(people, cast, work)
+    if not sheets:
+        return None
+    names = {p["name"] for p in cast}
+    n = len(cast)
+    looks = "; ".join(details.get("people") or [])
+    pics = "Picture 2" if len(sheets) == 1 else "Picture 2 and Picture 3"
+    everyone = "The person is" if n == 1 else "Both people are" if n == 2 else f"All {n} people are"
+    prompt = ("Draw the same moment as Picture 1 again as one new picture: the same place, light, colours and look, "
+              "with the people where they are in Picture 1, doing the same thing. "
+              f"{everyone} fully in view, with the camera far enough back, and every face clearly visible. "
+              f"The people are exactly the people in {pics}: the same faces, hair, skin tone, body shape and clothes"
+              + (f" ({looks})" if looks else "") + ". Show each of them only once, and nobody else. "
+              "The reference pictures are only references: draw one new single picture of this moment.")
+    _free_comfy(ctx)   # the video model and MOSS don't both fit on the card
+    tries = []
+    for attempt in range(3):
+        ctx.safe_point()
+        got, _ = run_comfy(ctx, moss_edit(1 + len(sheets), size_from_image=True), prompt=prompt,
+                           negative=MOSS_EDIT_NEGATIVE, images=[str(frame)] + sheets, poll=poll)
+        still = Path(got[0])
+        rep = vp.check_frames(ctx.app, [still], people, n, style, end_matters=False)
+        seen = _shown(rep) & names
+        good = rep["ok"] and seen == names
+        tries.append((still, rep, good, len(seen)))
+        ctx.app.log.write("fresh_start", job=ctx.job["id"], attempt=attempt + 1, ok=rep["ok"], shown=len(seen),
+                          wanted=n, before=shown_before)
+        if good:
+            break
+    _free_comfy(ctx)
+    best = max(range(len(tries)), key=lambda i: (tries[i][2], tries[i][3], vp.likeness(tries[i][1]), -i))
+    for i, t in enumerate(tries):
+        if i != best:
+            t[0].unlink(missing_ok=True)
+    still, rep, good, seen = tries[best]
+    if seen <= shown_before:
+        still.unlink(missing_ok=True)
+        ctx.app.log.write("fresh_start_skipped", job=ctx.job["id"], shown=seen, before=shown_before)
+        return None
+    if not good:
+        rep = {**rep, "ok": True, "unsure": True,
+               "why": ["The new start picture couldn't show everyone clearly. Have a look."]}
+    return still, rep
 
 
 def _free_comfy(ctx) -> None:
@@ -458,12 +579,40 @@ def _video_extend(ctx, params):
     else:
         start_count = None
         present = True
+    allow_new = bool(params.get("new_people"))
+    fresh, start_report = None, None
+    camera = params.get("camera") if params.get("camera") in CAMERAS else ""
+    if camera == "zoom_out":   # a wider shot shows everyone in the scene: draw them first rather than make them up
+        params = {**params, "show_everyone": True}
+    if people and people["people"] and params.get("fresh_start", True):
+        # is everyone in the frame clearly shown where it starts (or everyone in the scene, when you asked to see
+        # them all)? If not, a new start picture with all of them. People who stepped out of the frame stay out.
+        seen = vp.check_frames(ctx.app, [start], people, None, style, end_matters=False)
+        row = (seen.get("rows") or [None])[0]
+        shown = _shown(seen)
+        visible = _faces_seen(row) if row else 0
+        bodies = start_count or 0
+        if params.get("show_everyone"):
+            bodies = max(bodies, len(vp.scene_people(people)), visible)
+        cast = vp.cast_at(people, bodies) if row else []
+        # someone in the frame shows no face (cut off, from behind, a close-up of hands); a face that's there but
+        # drifted is brought back below instead, in the same framing
+        if cast and bodies > visible and any(p["name"] not in shown for p in cast):
+            _say(ctx, "drawing a start picture with everyone in it")
+            fresh = _fresh_start(ctx, start, people, cast, details, style, work, len(shown & {p["name"] for p in cast}),
+                                 params.get("poll"))
+            if fresh:
+                start, start_report = fresh
+                start_count = vp.main_people(ctx.app, load_rgb(start), people["family"]) or len(cast)
+                present = True
     n = max(1, math.ceil(total / vp.PIECE - 0.01))
     piece = round(total / n, 2)
     what = str(params.get("motion") or "").strip() or "The scene carries on naturally"
-    beats = _beats(ctx, what, details, n, piece)
-    check = _people_check(ctx, people, start_count, style, work) if people and people["people"] else None
-    ctx.app.log.write("carry_ready", job=ctx.job["id"], secs=round(time.monotonic() - began, 1), pieces=n)
+    beats = _beats(ctx, what, details, n, piece, allow_new)
+    if fresh and camera == "zoom_out":
+        camera = ""   # the new start picture is already the wider shot
+    ctx.app.log.write("carry_ready", job=ctx.job["id"], secs=round(time.monotonic() - began, 1), pieces=n,
+                      new_start=bool(fresh))
     # a frame of your own video is the truth; a frame Vyru made may have drifted
     if made.get("made_from") is not None:   # a joined video: yours up to made_from, Vyru's after it
         real_start = t0 <= float(made["made_from"]) + 0.05
@@ -474,14 +623,18 @@ def _video_extend(ctx, params):
     for k in range(n):
         ctx.safe_point()
         _say(ctx, f"making part {k + 1} of {n}" if n > 1 else "")   # shown on the video and in Jobs
-        if k or not real_start:
+        if k or not (real_start or fresh):   # a new start picture was just checked against the people
             if people and people["people"]:
                 frame = _bring_back(ctx, frame, people, style, start_count, params.get("poll"))
             elif chars:
                 refs, anchors = _anchor_refs(ctx, params, frame)
                 fixed = reanchor(ctx, frame, anchors, style, params.get("poll"))
                 frame = frame if _reanchor_worse(ctx, frame, fixed, refs, style) else fixed
-        prompt = carry_prompt(beats[k], details, params.get("camera", ""), present)
+        # a zoom is made once, at the start; a pan, an orbit or a still camera goes on through every piece
+        move = camera if (k == 0 or camera not in FRAMING_MOVES) else ""
+        prompt = carry_prompt(beats[k], details, move, present)
+        check = (_people_check(ctx, people, start_count, style, work, allow_new, start=frame)
+                 if people and people["people"] else None)
         clip, recipe, report = _animate(ctx, {**params, "seconds": piece}, frame, prompt, people_from=frame, check=check)
         clips.append(clip)
         reports.append(report)
@@ -501,10 +654,12 @@ def _video_extend(ctx, params):
         for c in clips:
             c.unlink(missing_ok=True)
     new = _sound_for(ctx, new, source, prev, t0, total, work, params.get("sound"))
-    report = _join_reports(reports)
+    report = _join_reports(reports + ([start_report] if start_report and start_report.get("unsure") else []))
     recipe.update({"carried_on_from": str(prev), "started_at": t0, "seconds": total, "pieces": n, "beats": beats,
-                   "first_frame": str(start), "motion": carry_prompt(what, details, params.get("camera", ""), present),
+                   "first_frame": str(start), "motion": carry_prompt(what, details, camera, present),
                    "sound": ctx.app.settings.get("carry_on_sound") or "original"})
+    if fresh:
+        recipe["new_start"] = True   # the new part starts from a new picture with everyone in it (a cut)
     if source:
         recipe.update({"people_from": source, "details": details})
     if params.get("anchor"):
@@ -594,7 +749,7 @@ def _video_new_place(ctx, params):
     details["place"] = place
     from .checks.measures import load_rgb
     start_count = vp.main_people(ctx.app, load_rgb(still), people["family"])
-    check = _people_check(ctx, people, start_count, style, work)
+    check = _people_check(ctx, people, start_count, style, work, bool(params.get("new_people")), start=still)
     _free_comfy(ctx)
     clip, recipe, report = _animate(ctx, {**params, "style": style, "seconds": params.get("seconds") or vp.PIECE}, still,
                                     carry_prompt(what or "The scene carries on naturally", details,

@@ -88,7 +88,7 @@ class VideoTests(Base):
         still = self.still("made_up_still.png")
         seen = []
 
-        def fake_check(ctx, clip, refs, style, start=None):
+        def fake_check(ctx, clip, refs, style, start=None, **more):
             seen.append(refs)
             return {"ok": True, "frames": 5, "judged": 5, "drifting": 0, "scores": [], "extra_people_frames": 0, "why": []}
         with mock.patch("app.video_blocks.check_clip", fake_check):

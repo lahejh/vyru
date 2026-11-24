@@ -1,4 +1,4 @@
-# Vyru — status (one file; replaces setup-and-status, build-handoff and the UI review; updated 24 Nov 2026)
+# Vyru — status (one file; replaces setup-and-status, build-handoff and the UI review; updated 25 Nov 2026)
 Technical facts and decisions only. No story content. A new chat can carry on from here.
 
 ## Rules
@@ -69,18 +69,37 @@ The user's choice: a second video model, picked by a chip in a video's bar and b
 - 483 automatic tests passed on Windows (run 142), 486 after the card fix (run 145).
 - The Wan carry-on test ran at the same time as the user's own carry-on and his job failed (Gemma waited ~20 min). Fixed: a test copy and the open Vyru take turns with the card (`app\engine\cardclaim.py`); the open Vyru shows "Waiting: a Vyru check is using the graphics card".
 
+## Carry-on fixes (agreed 24 Nov, built 25 Nov 2026; automatic tests only so far)
+The user's findings: faces, skin and bodies drift after 3-4 carry-ons and every 5 s piece; hands change size and
+touching people merge; "zoom out" made different people when faces weren't in the start frame; Wan 2.2 changed them
+too; an animated photo of a baby blinking got a woman added and passed. Built in the agreed order (details in
+`docs\build\notes.md`):
+- New start picture with everyone (MOSS from their sheets, checked) when the start frame shows a body without its face
+  or he asks to see everyone; the new part starts with a cut.
+- Whole-person checks every piece: skin tone, upper body (build and clothes), colours, with limits from the video
+  itself; all measures logged as `carry_on_check` for tuning.
+- One wrong frame or a stranger fails a piece or an animated clip, unless he asked for someone new.
+- Prompts: real camera moves (Gemma reads "zoom out" etc.), each person's action tied to them, no negative words.
+- 24 new automatic tests (510 in all); every module passes in the Linux shell except the Windows-only ones. Not
+  committed to GitHub yet; the PC's `main` has it. Not yet: Windows self-check, real check.
+
 ## Ideas kept for later (user's choice, 24 Nov 2026)
 - SeedVR2 (ByteDance, Apache-2.0, 3B/7B, GGUF for 12 GB): HD on Save video (carry-ons are ~480p), Sharper and bigger for pictures, Clean up for old or compressed clips. Not downloaded.
 - Unblurring a deliberately blurred face needs a clear photo of the same person (reference-based fix: MOSS now, or PuLID-Flux / HonestFace later). Other options looked at: PhotoDeblur (camera shake only), CodeFormer, HYPIR, InstantIR, LucidFlux (FLUX.1-dev licence, heavy), SUPIR.
 
 ## Waiting for the user
+- Yes to a real check of the carry-on fixes on made-up clips (graphics card, about 30 min, in a test copy): a 30 s
+  carry-on, three carry-ons in a row, "zoom out" from a frame with one face, an animated still. Then tune the limits
+  from the logged measures.
+- Go-ahead on the ~26 fixes from the 24 Nov code reviews (timeline saves, wrong project for new things, pack-away
+  paths first; the list is in the chat "Project review requests").
 - Try pictures and videos in the restarted Vyru (24 Nov): carry-on with its own sound, the new Videos page, crop, delete.
 - Restart Vyru (close its window, open `Vyru.bat`) so Wan 2.2's chip and the card turns are live: Claude's clicks on Windows Terminal's close buttons didn't work on 24 Nov. Then try Wan 2.2 from the chip. A clean carry-on time for Wan (the test's 27.8 min overlapped his own job) can be measured when he isn't using Vyru.
 - Restart SketchUp once so it loads add-on 1.3.
 - A real game during a job.
 
 ## Known limits
-- Carry on: faces smaller than 80 px in a new piece aren't judged (wide shots; the people count still runs). A made-up animated clip's own faces drift (the test upload's animate check failed 4 of 5 frames), so a video Vyru made can carry slightly different faces into the people list.
+- Carry on: faces smaller than 80 px in a new piece aren't judged (wide shots; the people count still runs). Hands and fingers aren't measured. The whole-person and colour limits are first values, not yet tried on real clips. A made-up animated clip's own faces drift (the test upload's animate check failed 4 of 5 frames), so a video Vyru made can carry slightly different faces into the people list.
 - People in 3D: the pose from words is weak ("arms crossed" came out with the arms out); bodies have no hair or clothes (MakeHuman's asset pack would be another download).
 - The face measure is weak when the face looks down (0.25 for a clearly matching face).
 - 3D: Gemma's look at the render is lenient (it said yes to a flat disc lip once); chrome renders almost white.
@@ -90,7 +109,7 @@ The user's choice: a second video model, picked by a chip in a video's bar and b
 - Turntables ~1 min of rendering per second of video. LTX-2.3 is heavy on 12 GB (offloading).
 
 ## How to work on the PC
-- The chat's device shell is a Linux VM that sees only `C:\Vyru` (after the user adds the folder). Ask for delete permission on `C:\Vyru` at the start of a session (Git needs it). The safety check refused access to ComfyUI's own log folder — don't ask again. ComfyUI's queue can be read in the built-in browser at `http://127.0.0.1:8188/queue`.
+- The chat's device shell is a Linux VM that sees only `C:\Vyru` (after the user adds the folder). It can run the automatic tests (`python3 -m unittest tests.<module>`, ffmpeg and onnxruntime are there): one call lasts at most 3 min and background processes end with it, so long modules run class by class; it has about 4 GB of memory (the story test runs out) and no `tokenizers` or `rapidocr` (two installed-model tests error there). Ask for delete permission on `C:\Vyru` at the start of a session (Git needs it). The safety check refused access to ComfyUI's own log folder — don't ask again. ComfyUI's queue can be read in the built-in browser at `http://127.0.0.1:8188/queue`.
 - Windows work goes through the build helper (`BuildHelper.bat`, user starts it): `inbox\NN-name.request` with `{"run": "selfcheck"|"realcheck"|"check-installed"|"setup"}`; output `logs\helper-NN-name.txt`, exit code in `inbox\NN-name.done`. A real check that finds Vyru open waits and retries every minute. Modes via `inbox\realcheck-mode.json` (consumed per run): parts (`{"mode": "parts", "parts": [...]}`), writing, guides, serve, heat, quality, node-info, node-details (`names`), node-install / node-install-direct (approved nodes only), games, comfy-templates (`want`), sketchup, marks (calibration set `C:\Vyru\calibration`), aitoolkit (read-only), aitoolkit-test (the 12 GB training test), design-files (3D exports, no card), design-look (3D designs, pictures to `logs\design-look-<time>`), small-tests (`parts`: home, books, videos, mic, person, carry, people, everyday, wan; runs while Vyru is open, taking turns with its jobs for the card; pictures to `logs\small-tests-<time>`), serve-sandbox (`minutes`; a seeded made-up test copy at `http://127.0.0.1:8795/` beside the open Vyru; `inbox\stop-serve` ends it), find-programs (read-only: where ComfyUI and Ollama start from), mpfb-info (read-only), tidy-tests. Last request number: 145.
 - Computer use on PC one works through the desktop app (File Explorer, Command Prompt and Terminal at click level: Claude can start BuildHelper.bat / Vyru.bat by double-click; on 24 Nov its clicks on Windows Terminal's close buttons did nothing, so closing Vyru's window may need the user). Vyru's page can be driven in the built-in browser at `http://127.0.0.1:8790/`.
 - Pushing to GitHub: through the GitHub plugin (add_repo `lahejh/vyru`, push), not from the PC (no sign-in there): check `git ls-files -ci --exclude-standard` is empty; `git bundle create` into `backups\`; stage it; push from the workspace clone; delete the bundle.

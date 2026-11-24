@@ -337,9 +337,12 @@ Steps:
  {"op": "join"} — close the gaps so the clips play back to back
  {"op": "shorter", "seconds": N} — make this video about N seconds long
  {"op": "shorter_version", "seconds": N} — a separate, shorter copy
- {"op": "carry_on", "after": "<clip name or end>", "scenes": [{"what": "what happens", "place": "", "seconds": N}]}
+ {"op": "carry_on", "after": "<clip name or end>", "scenes": [{"what": "what happens", "place": "", "seconds": N, "camera": "", "show_everyone": false, "new_people": false}]}
    — new scenes that continue with the same people; "place" only when that scene moves somewhere else (for example
-   "a beach at sunset"), otherwise ""; "seconds" only when they said how long (otherwise 5)
+   "a beach at sunset"), otherwise ""; "seconds" only when they said how long (otherwise 5); "camera" only when they
+   ask for a camera move: "zoom_in", "zoom_out", "pan_left", "pan_right", "orbit" or "still" (leave the move out of
+   "what"); "show_everyone" true when they want to see everyone or the people together; "new_people" true only when
+   they ask for someone who isn't in the video yet to appear in that scene
  {"op": "build", "description": "...", "seconds": N} — a new video made from words
  {"op": "voice", "text": "...", "who": "<voice or character name, or empty>"} — a spoken line
  {"op": "sound", "describe": "...", "at": seconds or null} — a sound effect
@@ -543,6 +546,9 @@ def do(app, t, steps: list[dict], body: dict, reply: str = "") -> dict:
                 at = stop if 0 < stop < full - 0.05 else None
                 for k, sc in enumerate(_scenes(s)):
                     p = {"motion": sc["what"], "seconds": sc["seconds"], "join": False}
+                    for key in ("new_people", "show_everyone", "camera"):
+                        if sc.get(key):
+                            p[key] = sc[key]
                     if k == 0:   # the first scene starts from your clip; the others from the scene before
                         p.update({"video": src, "start_at": at})
                         if sc["place"]:
@@ -615,7 +621,7 @@ def _src(t, c) -> str:
 
 def _scenes(step: dict) -> list[dict]:
     """A carry-on's scenes from Gemma, cleaned: what happens, where (only when it moves), how long."""
-    from .video_people import MAX_CARRY, PIECE
+    from .video_people import CAMERAS, MAX_CARRY, PIECE
     out = []
     for x in step.get("scenes") or []:
         if isinstance(x, str):
@@ -628,9 +634,12 @@ def _scenes(step: dict) -> list[dict]:
             secs = float(x.get("seconds") or PIECE)
         except (TypeError, ValueError):
             secs = PIECE
-        if what or place:
+        camera = str(x.get("camera") or "").strip().lower().replace(" ", "_")
+        camera = camera if camera in CAMERAS else ""
+        if what or place or camera:
             out.append({"what": what or "The scene carries on naturally", "place": place,
-                        "seconds": max(2.0, min(secs, MAX_CARRY))})
+                        "seconds": max(2.0, min(secs, MAX_CARRY)), "new_people": x.get("new_people") is True,
+                        "camera": camera, "show_everyone": x.get("show_everyone") is True})
     return out or [{"what": "The scene carries on naturally", "place": "", "seconds": PIECE}]
 
 

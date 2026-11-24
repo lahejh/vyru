@@ -12,8 +12,12 @@ A video you uploaded has no character card to keep its people steady, so Vyru ma
 - Details: Gemma looks at moments from the video and writes down the place, each person's look, what's going on,
   the light, the framing and the look of the video, so every new piece is told the same scene.
 - The starting frame: never a black, faded or blurred one; Vyru steps back to the last clear frame.
+- The whole person: the colour of each person's cheeks and their upper body (build and clothes) as they look
+  nearest the start, with how much each one moved in the video itself (light, turning, moving around).
 - The check: frames of every new piece against these people. Every face big enough to judge must be one of
-  them, and nobody may join the main people of the scene.
+  them, nobody may join the main people of the scene, nobody's skin tone or upper body may change more than it
+  did in the video itself, and the colours may not move away from where the piece started. One wrong frame
+  fails the piece.
 
 All of it stays on this PC, in Vyru's cache, made once per video and starting point.
 """
@@ -52,7 +56,16 @@ KEEP_VECTORS = 24
 MAIN_HEIGHT = 0.2       # a "main" person is at least a fifth of the frame tall (background people don't count)
 MAX_CARRY = 120.0       # the longest carry-on, in seconds (made as pieces of about PIECE seconds)
 PIECE = 5.0
-VERSION = 1
+VERSION = 2             # 2: the whole person (skin tone, upper body) and the video's own colour spread
+TURNED = 0.45           # a face turned further from the camera than this measures low: not judged as someone else
+SKIN_FLOOR = 10.0       # skin colour difference (Lab, light counted half) that always counts as the same skin
+SKIN_TIMES = 2.0        # ... or twice the most it moved in the video itself (90th percentile)
+TORSO_INSIDE = 0.6      # an upper body at least this much inside the picture is compared (a close-up's isn't)
+TORSO_MARGIN = 0.05     # upper-body likeness may sit this far under the least the video itself showed
+TORSO_LEAST = 0.5       # ... but never needs to be higher than this (a person who moved a lot)
+TORSO_MOST = 0.85       # ... and never higher than this (a person who sat still: their own pictures agree too well)
+TORSO_REFS = 8
+COLOUR_FLOOR = 8.0      # how far the colours of the whole picture may move (a, b of Lab) from where a piece started
 
 
 # ------------------------------------------------------------------ frames
@@ -181,7 +194,7 @@ def _face_sightings(frames: list[tuple[float, Path]], store) -> list[dict]:
                 continue
             front = _frontal(f["kps"])
             out.append({"t": t, "frame": str(p), "box": f["box"], "side": side, "score": f["score"], "front": front,
-                        "vec": m.face_vector(img, f["kps"], store),
+                        "kps": [list(map(float, k)) for k in f["kps"]], "vec": m.face_vector(img, f["kps"], store),
                         "quality": side * f["score"] * (0.5 + 0.5 * front)})
     return out
 
@@ -300,6 +313,134 @@ def _follow(sightings: list[dict], sameness: np.ndarray, groups: list[list[int]]
     keep = [k for k, g in enumerate(groups) if g]
     groups[:] = [groups[k] for k in keep]
     frames[:] = [frames[k] for k in keep]
+
+
+# ------------------------------------------------------------------ the whole person: skin tone, upper body, colours
+
+def lab(rgb: np.ndarray) -> np.ndarray:
+    """sRGB (0-255, last axis RGB) to CIE Lab (D65)."""
+    c = np.asarray(rgb, dtype=np.float32) / 255.0
+    c = np.where(c > 0.04045, ((c + 0.055) / 1.055) ** 2.4, c / 12.92)
+    xyz = c @ np.array([[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]],
+                       dtype=np.float32).T / np.array([0.95047, 1.0, 1.08883], dtype=np.float32)
+    f = np.where(xyz > 0.008856, np.cbrt(xyz), 7.787 * xyz + 16 / 116)
+    return np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1)
+
+
+def skin_colour(img: Image.Image, kps) -> np.ndarray | None:
+    """The colour of the cheek nearer the camera (median Lab of its middle half by lightness, so shadows and
+    shine don't count): between the eye and the mouth corner. None when the face is too small to measure."""
+    (lx, ly), (rx, ry), (nx, _), (mlx, mly), (mrx, mry) = [tuple(map(float, k)) for k in kps]
+    eye = float(np.hypot(rx - lx, ry - ly))
+    if eye < 12:
+        return None
+    # the cheek on the side the nose points away from shows more (a turned face hides the other one)
+    sides = (((lx, ly), (mlx, mly)), ((rx, ry), (mrx, mry)))
+    if _frontal(kps) < 0.8:
+        sides = (sides[0],) if abs(nx - lx) > abs(nx - rx) else (sides[1],)
+    r = max(2, int(round(eye * 0.14)))
+    a = np.asarray(img.convert("RGB"))
+    px = []
+    for (ex, ey), (mx, my) in sides:
+        cx, cy = int(round(0.75 * ex + 0.25 * mx)), int(round(0.5 * ey + 0.5 * my))
+        patch = a[max(0, cy - r):cy + r + 1, max(0, cx - r):cx + r + 1].reshape(-1, 3)
+        if len(patch):
+            px.append(patch)
+    if not px:
+        return None
+    c = lab(np.concatenate(px))
+    lo, hi = np.percentile(c[:, 0], [25, 75])
+    mid = c[(c[:, 0] >= lo) & (c[:, 0] <= hi)]
+    return np.median(mid if len(mid) else c, axis=0)
+
+
+def skin_distance(a, b) -> float:
+    """How different two skin colours are: Lab, with lightness counted half (light changes it most)."""
+    d = np.asarray(a, dtype=np.float32) - np.asarray(b, dtype=np.float32)
+    return float(np.sqrt((0.5 * d[0]) ** 2 + d[1] ** 2 + d[2] ** 2))
+
+
+def torso_box(face_box, size) -> tuple[list[int], float]:
+    """The upper body under a face, measured in faces (so a wide shot and a closer one compare): 2.4 face widths
+    across, from the chin down two face heights. Also how much of it is inside the picture."""
+    x0, y0, x1, y1 = [float(v) for v in face_box]
+    w, h = max(1.0, x1 - x0), max(1.0, y1 - y0)
+    cx = (x0 + x1) / 2
+    box = [cx - 1.2 * w, y1, cx + 1.2 * w, y1 + 2.0 * h]
+    W, H = size
+    inner = [max(0.0, box[0]), max(0.0, box[1]), min(float(W), box[2]), min(float(H), box[3])]
+    area = (box[2] - box[0]) * (box[3] - box[1])
+    inside = max(0.0, inner[2] - inner[0]) * max(0.0, inner[3] - inner[1]) / area
+    return [int(round(v)) for v in inner], round(inside, 3)
+
+
+def frame_cast(img: Image.Image) -> np.ndarray:
+    """The colour of the whole picture: the mean a, b of Lab (how warm, green, blue... it looks overall)."""
+    small = np.asarray(img.convert("RGB").resize((64, 64), Image.BILINEAR))
+    return lab(small).reshape(-1, 3)[:, 1:].mean(axis=0)
+
+
+def _person_look(k: int, members: list[dict], folder: Path, store) -> dict:
+    """What the whole-person check compares a person with: their skin colour and their upper body (build and
+    clothes, as they look nearest the start), with how much each one moved in the video itself, so only a change
+    bigger than the video's own counts."""
+    from .checks import measures as m
+    cache: dict[str, Image.Image] = {}
+
+    def img(frame):
+        if frame not in cache:
+            cache[frame] = m.load_rgb(frame)
+        return cache[frame]
+
+    look: dict = {}
+    skins = []
+    for s in sorted(members, key=lambda s: -s["quality"])[:30]:
+        if s.get("kps") and s["side"] >= GOOD_SIDE and s["front"] >= TURNED:
+            c = skin_colour(img(s["frame"]), s["kps"])
+            if c is not None:
+                skins.append(c)
+    if skins:
+        med = np.median(np.stack(skins), axis=0)
+        if len(skins) >= 3:
+            spread = float(np.percentile([skin_distance(x, med) for x in skins], 90))
+            limit = max(SKIN_FLOOR, SKIN_TIMES * spread)
+        else:
+            limit = 1.5 * SKIN_FLOOR   # hardly seen: only a clear change counts
+        look.update({"skin": [round(float(v), 2) for v in med], "skin_limit": round(limit, 2), "skin_seen": len(skins)})
+    if store.has("prompt_image"):
+        picked, last_t = [], None
+        for s in sorted(members, key=lambda s: -s["t"]):   # nearest the start first (today's clothes), spread out
+            if not s.get("kps") or s["side"] < GOOD_SIDE or s["front"] < TURNED:
+                continue
+            box, inside = torso_box(s["box"], img(s["frame"]).size)
+            if inside < TORSO_INSIDE or (last_t is not None and last_t - s["t"] < 1.5):
+                continue
+            picked.append(m.crop(img(s["frame"]), box, pad=0))
+            last_t = s["t"]
+            if len(picked) >= TORSO_REFS:
+                break
+        if len(picked) >= 2:
+            vecs = m.image_vectors(picked, store).astype(np.float32)
+            sims = vecs @ vecs.T
+            np.fill_diagonal(sims, -1.0)
+            floor = min(TORSO_MOST, max(TORSO_LEAST, float(sims.max(axis=1).min()) - TORSO_MARGIN))
+            path = folder / f"person_{k}_torso.npy"
+            np.save(path, vecs)
+            look.update({"torso": str(path), "torso_floor": round(floor, 3), "torso_seen": len(picked)})
+    return look
+
+
+def _colour_limit(frames: list[tuple[float, Path]], stats: list[dict], until: float) -> float:
+    """How far the colours of the whole picture moved over the last stretch of the video itself (twice its 90th
+    percentile around the middle, at least COLOUR_FLOOR)."""
+    from .checks import measures as m
+    late = [p for (t, p), s in zip(frames, stats) if t >= until - LAST_STRETCH and s["mean"] >= 16]
+    if len(late) < 3:
+        return COLOUR_FLOOR
+    casts = np.stack([frame_cast(m.load_rgb(p)) for p in late])
+    med = np.median(casts, axis=0)
+    spread = float(np.percentile(np.linalg.norm(casts - med, axis=1), 90))
+    return round(max(COLOUR_FLOOR, 2 * spread), 2)
 
 
 # ------------------------------------------------------------------ reference pictures
@@ -451,16 +592,17 @@ def people_of_video(app, video, until: float | None = None, style: str | None = 
         top = sorted(p["members"], key=lambda s: -s["quality"])[:KEEP_VECTORS]
         vec_file = folder / f"person_{k}.npy"
         np.save(vec_file, np.stack([s["vec"] for s in top]).astype(np.float32))
+        look = _person_look(k, p["members"], folder, store) if family == "realistic" else {}
         out_people.append({"name": f"Person {k}", "references": refs, "sheet": str(sheet_of([Path(r) for r in refs], folder / f"person_{k}_sheet.png")),
                            "vectors": str(vec_file), "seen": p["seen"], "first": p["first"], "last": p["last"],
-                           "in_scene": p["in_scene"]})
+                           "in_scene": p["in_scene"], "look": look})
     scene = [p for p in out_people if p["in_scene"]]
     group = None
     if len(scene) > 2:   # MOSS takes three pictures: more than two people share one sheet
         group = str(sheet_of([Path(p["references"][0]) for p in scene] +
                              [Path(r) for p in scene for r in p["references"] if "_body" in r][:3], folder / "everyone_sheet.png"))
     data = {"version": VERSION, "video": str(video), "until": round(until, 3), "style": kind, "family": family,
-            "typical": typical, "people": out_people, "group_sheet": group, "note": note, "folder": str(folder),
+            "typical": typical, "colour_limit": _colour_limit(frames, stats, until), "people": out_people, "group_sheet": group, "note": note, "folder": str(folder),
             "frames": [[t, str(p)] for t, p in frames], "seconds": round(time.time() - t0, 1)}
     folder.mkdir(parents=True, exist_ok=True)
     saved.write_text(json.dumps(data, indent=1), encoding="utf-8")
@@ -506,41 +648,110 @@ def main_people(app, img: Image.Image, family: str) -> int | None:
     return sum(1 for b in boxes if b[3] - b[1] >= MAIN_HEIGHT * img.height)
 
 
+def cast_at(people: dict, bodies: int | None) -> list[dict]:
+    """Who is in the scene where the new part starts: everybody seen in the last stretch, and when the frame there
+    shows more people than that (faces turned away, cut off, or a close-up of hands), the people seen most recently
+    before it, up to the number of people the frame shows."""
+    scene = list(scene_people(people))
+    more = (bodies or 0) - len(scene)
+    if more > 0:
+        rest = sorted((p for p in people.get("people", []) if p not in scene), key=lambda p: -float(p.get("last") or 0))
+        scene += rest[:more]
+    return scene
+
+
+def _look_of(p: dict) -> dict:
+    look = dict(p.get("look") or {})
+    if look.get("skin") is not None:
+        look["skin"] = np.asarray(look["skin"], dtype=np.float32)
+    if look.get("torso"):
+        try:
+            look["torso"] = np.load(look["torso"])
+        except (OSError, ValueError):
+            look["torso"] = None
+    return look
+
+
+def _whole_person(img: Image.Image, face: dict, look: dict, store, torso_ok: bool) -> tuple[list[str], dict]:
+    """What changed about a person whose face matched: their skin tone, their upper body (build and clothes).
+    Also the measures, for the job's log."""
+    from .checks import measures as m
+    changed, measured = [], {}
+    if not look:
+        return changed, measured
+    if look.get("skin") is not None:
+        c = skin_colour(img, face["kps"])
+        if c is not None:
+            d = skin_distance(c, look["skin"])
+            measured["skin"] = round(d, 2)
+            if d > float(look.get("skin_limit") or SKIN_FLOOR):
+                changed.append("skin tone")
+    if torso_ok and look.get("torso") is not None and _frontal(face["kps"]) >= TURNED:
+        box, inside = torso_box(face["box"], img.size)
+        if inside >= TORSO_INSIDE:
+            sim = float((look["torso"] @ m.image_vector(m.crop(img, box, pad=0), store)).max())
+            measured["body"] = round(sim, 3)
+            if sim < float(look.get("torso_floor") or TORSO_LEAST):
+                changed.append("body and clothes")
+    return changed, measured
+
+
 def check_frames(app, frames: list[Path], people: dict, start_count: int | None, style: str | None = None,
-                 end_matters: bool = True) -> dict:
-    """Frames of a new piece against the people of the video. A frame is wrong when it shows a face (big enough to
-    judge) that isn't one of them, or more main people than where the piece started. The piece passes with at
-    most one wrong frame, and none of the last two when the next piece starts from its end. When people are
-    expected but hardly any face could be judged, it's "unsure" (made again once, then shown for your look)."""
+                 end_matters: bool = True, allow_new: bool = False, start: Path | None = None) -> dict:
+    """Frames of a new piece against the people of the video. A frame is wrong when it shows a face (big enough and
+    turned enough to the camera to judge) that isn't one of them, more main people than where the piece started,
+    one of them whose skin tone or upper body (build and clothes) changed more than it did in the video itself, or
+    colours that moved away from the piece's starting picture. One wrong frame fails the piece (decided 24 Nov
+    2026: a stranger or a changed person in a single frame is a wrong clip), unless you asked for someone new: then
+    new faces and people don't count. When people are expected but hardly any face could be judged, it's "unsure"
+    (made again once, then shown for your look). end_matters is kept for older callers: every frame matters now."""
     from .checks import measures as m
     store = app.check_models
     family = people.get("family", "realistic")
     marks = app.check_marks.get("character_match", style or people.get("style"))
-    known = []
+    known, looks = [], {}
     for p in people.get("people", []):
         try:
             known.append((p["name"], np.load(p["vectors"])))
         except (OSError, ValueError, KeyError):
             continue
+        looks[p["name"]] = _look_of(p)
     face_models = store.has("face_detect", "face_embed") if family == "realistic" else store.has("person", "ccip_feat", "ccip_metrics")
+    torso_ok = family == "realistic" and store.has("prompt_image")
+    start_cast = None
+    if start is not None and Path(start).is_file():
+        try:
+            start_cast = frame_cast(m.load_rgb(start))
+        except Exception:  # noqa: BLE001 - no starting colours: the colours aren't compared
+            start_cast = None
+    colour_limit = float(people.get("colour_limit") or COLOUR_FLOOR)
     rows = []
     for f in frames:
         img = m.load_rgb(f)
-        row = {"frame": Path(f).name, "faces": 0, "matched": 0, "unknown": 0, "scores": {}, "main": None, "bad": False}
+        row = {"frame": Path(f).name, "faces": 0, "matched": 0, "unknown": 0, "turned": 0, "small": 0, "scores": {},
+               "main": None, "changed": [], "measures": {}, "colours": False, "bad": False}
         if known and face_models and m.measurable(img):
             if family == "realistic":
                 min_px = marks.get("min_face_px", 80)
                 for face in m.faces(img, store, conf=0.6):
                     x0, y0, x1, y1 = face["box"]
                     if min(x1 - x0, y1 - y0) < min_px:
+                        row["small"] += 1      # seen, but too small to tell who it is
                         continue
                     v = m.face_vector(img, face["kps"], store)
                     name, best = max(((n, float((vs @ v).max())) for n, vs in known), key=lambda x: x[1])
-                    row["faces"] += 1
                     if best >= marks.get("min_face", 0.35):
+                        row["faces"] += 1
                         row["matched"] += 1
                         row["scores"][name] = max(row["scores"].get(name, 0.0), round(best, 3))
+                        changed, measured = _whole_person(img, face, looks.get(name) or {}, store, torso_ok)
+                        row["changed"] += [f"{name}: {c}" for c in changed]
+                        if measured:
+                            row["measures"][name] = measured
+                    elif _frontal(face["kps"]) < TURNED:
+                        row["turned"] += 1     # a face turned away measures low: not judged as someone else
                     else:
+                        row["faces"] += 1
                         row["unknown"] += 1
                         row["scores"]["someone else"] = round(best, 3)
             else:
@@ -560,30 +771,45 @@ def check_frames(app, frames: list[Path], people: dict, start_count: int | None,
                             row["unknown"] += 1
                             row["scores"]["someone else"] = round(best, 3)
         row["main"] = main_people(app, img, family) if m.measurable(img) else None
+        if start_cast is not None and m.measurable(img):
+            row["colour_shift"] = round(float(np.linalg.norm(frame_cast(img) - start_cast)), 2)
+            row["colours"] = row["colour_shift"] > colour_limit
         extra = start_count is not None and row["main"] is not None and row["main"] > start_count
         row["extra"] = bool(extra)
-        row["bad"] = row["unknown"] > 0 or bool(extra)
+        row["bad"] = ((row["unknown"] > 0 or bool(extra)) and not allow_new) or bool(row["changed"]) or row["colours"]
         rows.append(row)
     bad = [i for i, r in enumerate(rows) if r["bad"]]
-    late = [i for i in bad if i >= len(rows) - 2] if end_matters else []
-    ok = len(bad) <= 1 and not late
+    ok = not bad
     matched_frames = sum(1 for r in rows if r["matched"])
     unsure = ok and bool(known) and face_models and matched_frames < min(3, len(rows))
     why = []
-    unknown_frames = sum(1 for r in rows if r["unknown"])
+    unknown_frames = sum(1 for r in rows if r["unknown"]) if not allow_new else 0
     extra_frames = sum(1 for r in rows if r["extra"])
     if not ok:
         parts = []
         if unknown_frames:
             parts.append(f"a face that isn't one of the people in your video in {unknown_frames} of {len(rows)} frames")
-        if extra_frames:
+        if extra_frames and not allow_new:
             parts.append(f"someone new joins the scene in {extra_frames} of {len(rows)} frames")
-        why.append("The people changed: " + " and ".join(parts) + ".")
+        changes: dict[str, int] = {}
+        for r in rows:
+            for c in set(r["changed"]):
+                changes[c] = changes.get(c, 0) + 1
+        for c, n in changes.items():
+            who, what = c.split(": ", 1)
+            parts.append(f"{who}'s {what} changed in {n} of {len(rows)} frames")
+        colour_frames = sum(1 for r in rows if r["colours"])
+        if colour_frames:
+            parts.append(f"the colours changed in {colour_frames} of {len(rows)} frames")
+        if parts:
+            why.append("The people changed: " + "; ".join(parts) + "." if (unknown_frames or extra_frames or changes)
+                       else parts[0][0].upper() + parts[0][1:] + ".")
     elif unsure:
         why.append("The faces were hard to see in the new part, so Vyru couldn't be sure they're the same people. "
                    "Have a look.")
     return {"ok": ok, "unsure": bool(unsure), "frames": len(rows), "judged": sum(1 for r in rows if r["faces"] or r["main"] is not None),
             "drifting": len(bad), "matched_frames": matched_frames, "extra_people_frames": extra_frames,
+            "changed_frames": sum(1 for r in rows if r["changed"]), "colour_frames": sum(1 for r in rows if r["colours"]),
             "scores": [r["scores"] for r in rows], "rows": rows, "why": why}
 
 
@@ -591,7 +817,8 @@ def likeness(report: dict) -> float:
     """One number for how well a single frame's faces match (higher is better), for choosing between two frames."""
     rows = report.get("rows") or []
     vals = [v for r in rows for k, v in r["scores"].items() if k != "someone else"]
-    penalty = sum(r["unknown"] for r in rows) + sum(1 for r in rows if r.get("extra"))
+    penalty = (sum(r["unknown"] for r in rows) + sum(1 for r in rows if r.get("extra"))
+               + sum(len(r.get("changed") or []) for r in rows))
     return (float(np.mean(vals)) if vals else 0.0) - penalty
 
 
@@ -707,7 +934,9 @@ def scene_words(details: dict) -> str:
 
 READ_SCHEMA = {"type": "object", "properties": {
     "start_at": {"type": ["number", "string", "null"]}, "seconds": {"type": ["number", "null"]},
-    "what": {"type": "string"}}, "required": ["start_at", "seconds", "what"]}
+    "what": {"type": "string"}, "camera": {"type": "string"}, "show_everyone": {"type": "boolean"},
+    "new_people": {"type": "boolean"}}, "required": ["start_at", "seconds", "what"]}
+CAMERAS = ("zoom_in", "zoom_out", "pan_left", "pan_right", "orbit", "still")
 
 READ_SYSTEM = """Someone wants to carry a video on with a new part. The video is {length} long. From what they typed,
 reply with JSON only:
@@ -715,8 +944,14 @@ reply with JSON only:
   seconds" is 195); null when they didn't say (it starts at the end)
 - seconds: how long the new part should be, in seconds, when they said it (for example "for 20 seconds", "half a
   minute"); otherwise null
-- what: what happens next in the new part, in their own words, without the times and lengths; "" when they only said
-  where to start or how long
+- what: what happens next in the new part, in their own words, without the times, the lengths and the camera move;
+  "" when they only said where to start, how long or how the camera moves
+- camera: the camera move they asked for: "zoom_in" (closer), "zoom_out" (further back, wider), "pan_left",
+  "pan_right", "orbit" (around them) or "still"; "" when they didn't ask for one
+- show_everyone: true when they want to see everyone in the scene, or the people together (for example "show both of
+  them", "zoom out so we see the two people"); otherwise false
+- new_people: true only when they ask for someone who isn't in the video yet to appear (a friend walks in, a waiter
+  comes over); otherwise false
 Answer in English for "what" if they wrote in another language, keeping their meaning."""
 
 
@@ -746,7 +981,8 @@ def read_request(app, text: str, duration: float) -> dict:
     """Gemma reads what was typed in the Carry on box: where to start, how long, what happens next.
     If Gemma isn't answering, the words are what happens next and it starts at the end."""
     from .guide.gemma import parse_json
-    out = {"start_at": None, "seconds": None, "what": text.strip()}
+    out = {"start_at": None, "seconds": None, "what": text.strip(), "camera": "", "show_everyone": False,
+           "new_people": False}
     if not text.strip():
         out["what"] = ""
         return out
@@ -766,6 +1002,12 @@ def read_request(app, text: str, duration: float) -> dict:
         out["seconds"] = max(2.0, min(secs, MAX_CARRY))
     if "what" in data:
         out["what"] = str(data.get("what") or "").strip()[:300]
+    out["new_people"] = data.get("new_people") is True
+    out["show_everyone"] = data.get("show_everyone") is True
+    camera = str(data.get("camera") or "").strip().lower().replace(" ", "_").replace("-", "_")
+    out["camera"] = camera if camera in CAMERAS else ""
+    if not out["what"] and out["camera"]:
+        out["what"] = "The scene carries on naturally"   # only a camera move: it's still something to make
     return out
 
 
