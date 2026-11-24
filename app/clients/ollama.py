@@ -15,6 +15,9 @@ class OllamaClient(JsonClient):
         super().__init__(base_url, timeout)
         self.num_ctx = num_ctx
         self.send_think = True
+        # asked when Gemma can't load (Ollama answers 500, usually because ComfyUI's models still fill the card);
+        # returns True when it made room, and the call is tried once more (a real check, 24 Nov 2026)
+        self.make_room = None
 
     def _post_model(self, path: str, body: dict, timeout: float):
         body.setdefault("options", {}).setdefault("num_ctx", self.num_ctx)
@@ -23,6 +26,8 @@ class OllamaClient(JsonClient):
         try:
             return self.post(path, body, timeout=timeout)
         except ServiceError as e:
+            if e.status >= 500 and callable(self.make_room) and self.make_room():
+                return self.post(path, body, timeout=timeout)
             if not (self.send_think and e.status == 400 and "think" in e.body.lower()):
                 raise
             self.send_think = False

@@ -128,6 +128,32 @@ class Videos(Base):
         self.assertEqual(row["name"], "made-up older clip")
         self.assertEqual(Timeline.load(self.app, t.data["id"]).data["name"], "made-up older clip")
 
+    def test_gemma_gets_room_when_comfyuis_models_fill_the_card(self):
+        """A real check, 24 Nov 2026: right after a carry-on, the Videos bar's Gemma call got "Ollama returned 500";
+        ComfyUI's models are freed (when no job is running) and Gemma is asked once more"""
+        from app.clients.http import ServiceError
+        calls = []
+        real_post = self.app.ollama.post
+
+        def post(path, body, timeout=None):
+            calls.append(path)
+            if len(calls) == 1:
+                raise ServiceError("Ollama", 500, "out of memory")
+            return real_post(path, body, timeout=timeout)
+        with mock.patch.object(self.app.ollama, "post", side_effect=post), mock.patch.object(self.app.comfy, "free") as freed, \
+                mock.patch("time.sleep"):
+            self.app.ollama.generate(self.app.guide_model(), "hello")
+        self.assertEqual(freed.call_count, 1)
+        self.assertEqual(len(calls), 2)
+        # while a job is running, nothing is freed and the error stands
+        jid = self.app.jobs.create("made-up", [{"name": "s", "block": "image.draw", "params": {"prompt": "x"}}], "standard")
+        self.app.jobs.set(jid, state="running") if hasattr(self.app.jobs, "set") else self.app.db.execute("UPDATE jobs SET state='running' WHERE id=?", (jid,))
+        calls.clear()
+        with mock.patch.object(self.app.ollama, "post", side_effect=post), mock.patch.object(self.app.comfy, "free") as freed:
+            with self.assertRaises(ServiceError):
+                self.app.ollama.generate(self.app.guide_model(), "hello")
+        self.assertEqual(freed.call_count, 0)
+
     def test_an_untouched_new_video_is_not_listed_and_is_discarded_when_left(self):
         v = self.new()
         self.assertNotIn(v["id"], [x["id"] for x in get(self.app, "videos", all=1)["in_progress"]])

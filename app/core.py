@@ -38,6 +38,7 @@ class VyruApp:
         self.db = Database(self.paths.database)
         self.ollama = OllamaClient(ollama_url or self.settings.get("ollama_url"))
         self.comfy = ComfyClient(comfy_url or self.settings.get("comfy_url"))
+        self.ollama.make_room = self._room_for_gemma
         self.monitor = GpuMonitor(smi_runner) if smi_runner else GpuMonitor()
         self.gpu = GpuScheduler(self.monitor, self.ollama, self.comfy, self.log, self.events, confirm_timeout)
         s = self.settings
@@ -83,6 +84,18 @@ class VyruApp:
             self.log.write("materials_import_failed", error=type(e).__name__)
 
     # ------------------------------------------------------------ helpers used by blocks
+    def _room_for_gemma(self) -> bool:
+        """Gemma couldn't load: free ComfyUI's models from the card, unless a job is using ComfyUI right now."""
+        try:
+            if self.db.one("SELECT id FROM jobs WHERE state='running'"):
+                return False
+            self.comfy.free()
+            time.sleep(2)
+            self.log.write("room_for_gemma", freed="comfyui")
+            return True
+        except Exception:  # noqa: BLE001 - ComfyUI closed or busy: nothing to free
+            return False
+
     def guide_model(self) -> str:
         if self._guide_model is None:
             self._guide_model = self.ollama.pick_guide_model(self.settings.get("guide_model"))
