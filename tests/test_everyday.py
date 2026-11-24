@@ -228,6 +228,32 @@ class Videos(Base):
         self.assertAlmostEqual(clips[2]["start"], 5.0, places=1)
         self.assertEqual(len(Timeline.load(self.app, tid).data["undo"]), undo_before + 1)
 
+    def test_the_clip_carried_on_from_stops_where_the_new_part_starts(self):
+        """A real walk-through, 24 Nov 2026: a clip ending in a black second was carried on from its last clear frame
+        (5 s), but the timeline kept the black second between the clip and the new part"""
+        from app.timeline import Timeline
+        from app.videos import _place as place_block
+        clip = self.clip_item("made-up ending", seconds=3)
+        v = self.new(name="Made-up ending video", add=[clip])
+        tid, cid = v["id"], v["tracks"][0]["clips"][0]["id"]
+        new_part = made_up_video(self.root / "made-up-next.mp4", 2)
+        app = self.app
+
+        class Store:
+            def get(self_, jid):
+                return {"steps": [{"result": {"files": [str(new_part)], "started_at": 2.0}}]}
+
+        class Ctx:
+            runner = type("R", (), {"store": Store()})()
+            job = {"id": "made-up"}
+            def earlier_files(self_):
+                return [str(new_part)]
+        Ctx.app = app
+        place_block(Ctx(), {"timeline": tid, "track": "video", "all": True, "trim_to_start": cid})
+        clips = sorted(Timeline.load(app, tid).track("video")["clips"], key=lambda c: c["start"])
+        self.assertAlmostEqual(clips[0]["out"], 2.0, places=2)
+        self.assertAlmostEqual(clips[1]["start"], 2.0, places=2)
+
     def test_a_deleted_clip_is_gone_from_the_video_at_once(self):
         iid = self.clip_item()
         v = self.new(add=[iid, self.clip_item("made-up second")])

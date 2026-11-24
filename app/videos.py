@@ -532,7 +532,8 @@ def do(app, t, steps: list[dict], body: dict, reply: str = "") -> dict:
                     else:
                         steps_.append({"name": f"Scene {k + 1}", "block": "video.extend", "params": p})
                 group(steps_, {"name": "Put it in the video", "block": "timeline.place", "params": {
-                    "timeline": t.data["id"], "track": "video", "at": None, "all": True, **({} if is_last else {"after_clip": last["id"]})}})
+                    "timeline": t.data["id"], "track": "video", "at": None, "all": True, "trim_to_start": last["id"],
+                    **({} if is_last else {"after_clip": last["id"]})}})
                 weight = "heavy"
             elif op == "build":   # every "from words" part of one request is ONE video: one shot plan, one job
                 builds.append({"description": str(s.get("description") or "")[:2000], "seconds": float(s.get("seconds") or 20)})
@@ -685,6 +686,24 @@ def _place(ctx, params):
     if not params.get("all"):
         picked = picked[-1:]
     with t.one_step():
+        if params.get("trim_to_start"):   # the clip it carries on from stops where the new part starts (a black or
+            started = None                # blurred end of it is left out, as in a joined carry-on)
+            job = ctx.runner.store.get(ctx.job["id"]) if getattr(ctx, "runner", None) else None
+            for s in (job or {}).get("steps") or []:
+                r = s.get("result") or {}
+                if isinstance(r, dict) and r.get("started_at") is not None:
+                    started = float(r["started_at"])
+                    break
+            try:
+                _, c = t.find(params["trim_to_start"])
+            except PlainError:
+                c = None
+            if c and started is not None and c["in"] + 0.1 < started < c["out"] - 0.05:
+                end_before, cut = c["start"] + c["out"] - c["in"], round(c["out"] - started, 3)
+                c["out"] = round(started, 3)
+                for o in t.track(track)["clips"]:
+                    if o is not c and o["start"] >= end_before - 0.01:
+                        o["start"] = round(o["start"] - cut, 3)
         if params.get("replace"):
             tr, c = t.find(params["replace"])
             t.put_over(c["id"], picked[-1], c["start"])

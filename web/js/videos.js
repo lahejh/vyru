@@ -336,7 +336,7 @@ async function videoEditor(c, vid) {
     // the whole video fits the width you have, unless you zoom in
     const room = Math.max(400, (tracksBox.clientWidth || 900) - 170);
     pps = state.pps || Math.max(4, Math.min(120, room / Math.max(t.duration + pend + 1, 5)));
-    const width = Math.max(room, (t.duration + pend + 2) * pps);
+    const width = Math.max(room, (t.duration + pend + 1) * pps);
     const rows = h("div", { class: "tracks" });
     const ruler = h("div", { class: "ruler", "aria-label": "Click to move the line here", title: "Click or drag to move the line" }); ruler.style.width = width + "px";
     const every = pps >= 60 ? 1 : pps >= 25 ? 2 : pps >= 12 ? 5 : 10;
