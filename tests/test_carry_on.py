@@ -485,7 +485,8 @@ class CheckRules(Base):
         with mock.patch.object(self.app.check_models, "has", return_value=True), \
                 mock.patch("app.checks.measures.faces", faces), mock.patch("app.checks.measures.face_vector", face_vector), \
                 mock.patch("app.checks.measures.load_rgb", load), \
-                mock.patch("app.video_people.main_people", side_effect=lambda app, img, fam: next(mains)):
+                mock.patch("app.video_people.main_people", side_effect=lambda app, img, fam: next(mains)), \
+                mock.patch("app.video_people.frozen", return_value=False):   # made-up frames are all alike
             return vp.check_frames(self.app, frames, people, start_count, "realistic", **more)
 
     same, other = [1, 0, 0, 0], [0, 1, 0, 0]
@@ -576,7 +577,8 @@ class StillToClip(Base):
             return {"ok": all(x["ok"] for x in out), "results": out}
         ctx = SimpleNamespace(app=self.app)
         with mock.patch("app.media.sample_frames", return_value=frames), mock.patch.object(self.app, "check", fake_check), \
-                mock.patch("app.video_blocks._people_in", return_value=1):
+                mock.patch("app.video_blocks._people_in", return_value=1), \
+                mock.patch("app.video_people.frozen", return_value=more.pop("frozen", False)):
             return check_clip(ctx, self.root / "made_up_clip.mp4", [{"name": "the person", "references": [str(start)]}],
                               "realistic", start, **more)
 
@@ -588,6 +590,22 @@ class StillToClip(Base):
         self.assertFalse(r["ok"])
         self.assertEqual(r["why"], ["Someone appears who isn't in the picture in 1 of 8 frames."])
         self.assertTrue(self.check(stranger_at=4, allow_new=True)["ok"])
+
+    def test_a_clip_that_doesnt_move_fails(self):
+        r = self.check(frozen=True)
+        self.assertFalse(r["ok"])
+        self.assertIn("froze", r["why"][0])
+
+    def test_frozen_means_no_pixel_really_changes(self):
+        import numpy as np
+        rng = np.random.default_rng(3)
+        base = rng.integers(0, 255, (96, 128, 3), dtype=np.uint8)
+        noisy = [Image.fromarray(np.clip(base.astype(int) + rng.integers(-1, 2, base.shape), 0, 255).astype(np.uint8))
+                 for _ in range(6)]
+        self.assertTrue(vp.frozen(noisy))                               # compression noise only
+        blink = [im.copy() for im in noisy]
+        blink[3].paste((0, 0, 0), (60, 40, 72, 44))                      # a made-up eye closes for one frame
+        self.assertFalse(vp.frozen(blink))
 
     def test_one_frame_with_other_colours_fails(self):
         r = self.check(red_at=2)

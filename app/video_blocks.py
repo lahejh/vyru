@@ -126,7 +126,8 @@ def check_clip(ctx, clip: Path, refs: list[dict], style: str | None, start: Path
     colours = [i for i, s in enumerate(shifts) if s > vp.COLOUR_FLOOR]
     blurred = [i for i, f in enumerate(failed) if "blur" in f]
     bad = sorted(set(faces) | set(extra) | set(colours))
-    ok = not bad and len(blurred) * 2 <= len(frames)
+    still = vp.frozen([load_rgb(f) for f in frames])   # a clip that doesn't move at all (a stuck video model)
+    ok = not bad and len(blurred) * 2 <= len(frames) and not still
     judged = [r for r in reports if any(x["check"] in ("character_match", "count") and x["ok"] is not None
                                         for x in r["results"])]
     scores = [x.get("score") for r in judged for x in r["results"] if x["check"] == "character_match"]
@@ -141,10 +142,13 @@ def check_clip(ctx, clip: Path, refs: list[dict], style: str | None, start: Path
             parts.append(f"the colours change in {len(colours)} of {len(frames)} frames")
         if len(blurred) * 2 > len(frames):
             parts.append(f"{len(blurred)} of {len(frames)} frames are blurred")
+        if still:
+            parts.append("the clip doesn't move: the picture froze")
         text = "; ".join(parts)
         why.append(text[0].upper() + text[1:] + ".")
     return {"ok": ok, "frames": len(frames), "judged": len(judged), "drifting": len(bad), "scores": scores,
-            "extra_people_frames": len(extra), "colour_frames": len(colours), "colour_shifts": shifts, "why": why}
+            "extra_people_frames": len(extra), "colour_frames": len(colours), "colour_shifts": shifts,
+            "frozen": bool(still), "why": why}
 
 
 def _animate(ctx, params, first: Path, prompt: str, last: Path | None = None,

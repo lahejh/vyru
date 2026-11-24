@@ -380,6 +380,20 @@ def frame_cast(img: Image.Image) -> np.ndarray:
     return lab(small).reshape(-1, 3)[:, 1:].mean(axis=0)
 
 
+FROZEN_DIFF = 4.0       # brightness steps (0-255): frames that never differ by more than this (99.9 % of pixels) froze
+
+
+def frozen(images: list[Image.Image]) -> bool:
+    """True when a clip doesn't move at all: every frame looked at is the same picture, apart from compression
+    noise (a video model that got stuck). A blink or a small movement still changes some pixels a lot. Needs no
+    model (code review, 24 Nov 2026)."""
+    if len(images) < 3:
+        return False
+    small = [np.asarray(im.convert("L").resize((128, 128), Image.BILINEAR), dtype=np.float32) for im in images]
+    worst = max(float(np.percentile(np.abs(a - b), 99.9)) for a, b in zip(small, small[1:]))
+    return worst < FROZEN_DIFF
+
+
 def _person_look(k: int, members: list[dict], folder: Path, store) -> dict:
     """What the whole-person check compares a person with: their skin colour and their upper body (build and
     clothes, as they look nearest the start), with how much each one moved in the video itself, so only a change
@@ -725,9 +739,10 @@ def check_frames(app, frames: list[Path], people: dict, start_count: int | None,
         except Exception:  # noqa: BLE001 - no starting colours: the colours aren't compared
             start_cast = None
     colour_limit = float(people.get("colour_limit") or COLOUR_FLOOR)
-    rows = []
+    rows, seen = [], []
     for f in frames:
         img = m.load_rgb(f)
+        seen.append(img)
         row = {"frame": Path(f).name, "faces": 0, "matched": 0, "unknown": 0, "turned": 0, "small": 0, "scores": {},
                "main": None, "changed": [], "measures": {}, "colours": False, "bad": False}
         if known and face_models and m.measurable(img):
@@ -779,7 +794,8 @@ def check_frames(app, frames: list[Path], people: dict, start_count: int | None,
         row["bad"] = ((row["unknown"] > 0 or bool(extra)) and not allow_new) or bool(row["changed"]) or row["colours"]
         rows.append(row)
     bad = [i for i, r in enumerate(rows) if r["bad"]]
-    ok = not bad
+    still = end_matters and frozen(seen)   # a whole piece checked (not one picture): it must move
+    ok = not bad and not still
     matched_frames = sum(1 for r in rows if r["matched"])
     unsure = ok and bool(known) and face_models and matched_frames < min(3, len(rows))
     why = []
@@ -804,12 +820,15 @@ def check_frames(app, frames: list[Path], people: dict, start_count: int | None,
         if parts:
             why.append("The people changed: " + "; ".join(parts) + "." if (unknown_frames or extra_frames or changes)
                        else parts[0][0].upper() + parts[0][1:] + ".")
+        if still:
+            why.append("The new part doesn't move: the picture froze.")
     elif unsure:
         why.append("The faces were hard to see in the new part, so Vyru couldn't be sure they're the same people. "
                    "Have a look.")
     return {"ok": ok, "unsure": bool(unsure), "frames": len(rows), "judged": sum(1 for r in rows if r["faces"] or r["main"] is not None),
             "drifting": len(bad), "matched_frames": matched_frames, "extra_people_frames": extra_frames,
             "changed_frames": sum(1 for r in rows if r["changed"]), "colour_frames": sum(1 for r in rows if r["colours"]),
+            "frozen": bool(still),
             "scores": [r["scores"] for r in rows], "rows": rows, "why": why}
 
 
