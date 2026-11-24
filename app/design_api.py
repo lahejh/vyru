@@ -132,7 +132,8 @@ def listing(app, project: str | None) -> dict:
     # designs and people are shared things (Places, Characters): listed in the projects they were made or used in
     def here(kind, tag):
         rows = app.library.search(kind=kind, tag=tag, limit=500, include_private=True)
-        return [tile(i) for i in rows if not project or project in (app.library.get(i["id"]) or {}).get("used_in", [])]
+        # (each row already says where it's used: it was looked up a second time per item, code review 24 Nov 2026)
+        return [tile(i) for i in rows if not project or project in (i.get("used_in") or [])]
     designs, people = here("place", "design"), here("character", "3d")
     return {"designs": designs, "people": people, "examples": EXAMPLES if not designs and not people else [],
             "sketchup": _sketchup_on(app)}
