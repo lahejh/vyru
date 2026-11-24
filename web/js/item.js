@@ -22,6 +22,10 @@ SCREENS.item = async (c, id) => {
   };
   const card = (it.data || {}).card || {};
   const where = it.project_id ? state.projects.find((p) => p.id === it.project_id) : null;
+  // new things made from here land in this thing's project, however you got here (Library, search, Jobs): the code
+  // review of 24 Nov 2026 found them landing in whichever project was open before
+  const ownProject = it.project_id && !it.shared ? it.project_id : undefined;
+  const intoOwnProject = () => { if (ownProject) setProject(ownProject === "mystuff" ? null : ownProject); };
   railOn(where ? (where.kind === "book" ? "books" : "projects") : "library");
   // the strip on top: back to where it lives, prev / next with the arrow keys
   const siblings = it.project_id ? await api(`projects/${it.project_id}/items?limit=400`).catch(() => []) : [];
@@ -124,7 +128,7 @@ SCREENS.item = async (c, id) => {
       h("button", { class: "btn", id: "fix-spot", onclick: () => markSpot(id, it.name, (box, change) => act("fix", { box, change })) }, "Fix a spot"),
       h("button", { class: "btn", onclick: () => act("upscale") }, "Sharper and bigger"),
       h("button", { class: "btn", onclick: () => act("cutout") }, "Cut out the subject"),
-      h("button", { class: "btn", onclick: () => { state.home = { ...(state.home || {}), reference: { id, name: it.name } }; show("home"); toast("Your next picture is drawn in this style."); } }, "Draw more in this style"),
+      h("button", { class: "btn", onclick: () => { intoOwnProject(); state.home = { ...(state.home || {}), reference: { id, name: it.name } }; show("home"); toast("Your next picture is drawn in this style."); } }, "Draw more in this style"),
       h("button", { class: "btn", onclick: () => bringToLife(id, act) }, "Bring it to life"),
       it.recipe && it.recipe.asked ? h("button", { class: "btn", onclick: () => act("again") }, "Again") : null);
   }
@@ -137,9 +141,9 @@ SCREENS.item = async (c, id) => {
     motion.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
     mainActs.push(h("div", { class: "row grow" }, motion, length.el, chip, h("button", { class: "btn primary", onclick: go }, "Carry on")),
       h("button", { class: "btn", onclick: () => act("smooth") }, "Smoother"),
-      h("button", { class: "btn", onclick: () => toVideos(id) }, "Use in a video"));
+      h("button", { class: "btn", onclick: () => toVideos(id, ownProject) }, "Use in a video"));
   }
-  if (it.kind === "result" && fc.audio) mainActs.push(h("button", { class: "btn", onclick: () => toVideos(id) }, "Use in a video"));
+  if (it.kind === "result" && fc.audio) mainActs.push(h("button", { class: "btn", onclick: () => toVideos(id, ownProject) }, "Use in a video"));
   if (mainActs.length) parts.push(h("section", { class: "card" }, h("div", { class: "row mainacts" }, mainActs)));
 
   // characters, voices, designs: their own parts
@@ -233,8 +237,8 @@ async function bringToLife(id, act) {
   close = dialog(box, words);
 }
 
-async function toVideos(id) {
-  const v = await api("videos", { name: "New video", project: state.project, add: [id] });
+async function toVideos(id, project) {
+  const v = await api("videos", { name: "New video", project: project === undefined ? state.project : project, add: [id] });
   show("videos", { id: v.id });
 }
 

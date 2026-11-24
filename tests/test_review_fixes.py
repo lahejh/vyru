@@ -91,3 +91,36 @@ class TimelineSaves(AppTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PackAway(AppTestCase):
+    """A file another project still uses stays when a project is packed away, however its path was written."""
+
+    def setUp(self):
+        super().setUp()
+        from PIL import Image
+        from app.server import route
+        self.post = lambda path, body=None: route(self.app, "POST", "/api/" + path, {}, body or {})
+        self.pid = self.post("projects", {"name": "Made-up finished"})["id"]
+        folder = self.app.project_folder(self.pid) / "results"
+        folder.mkdir(parents=True, exist_ok=True)
+        self.shared, self.own = folder / "made-up shared.png", folder / "made-up own.png"
+        for f in (self.shared, self.own):
+            Image.new("RGB", (32, 32), (10, 20, 30)).save(f)
+        self.app.library.add("result", "made-up own", files={"image": [str(self.own)]}, project_id=self.pid)
+        self.app.library.add("result", "made-up shared", files={"image": [str(self.shared)]}, project_id=self.pid)
+        self.other = self.post("projects", {"name": "Made-up other"})["id"]
+
+    def test_a_file_another_project_uses_stays_when_its_path_is_written_another_way(self):
+        written_otherwise = str(self.shared.parent / ".." / "results" / self.shared.name)
+        self.app.library.add("result", "made-up reuse", files={"image": [written_otherwise]}, project_id=self.other)
+        self.post(f"projects/{self.pid}/pack")
+        self.assertTrue(self.shared.exists())
+        self.assertFalse(self.own.exists())
+
+    def test_a_file_in_another_projects_video_stays(self):
+        t = Timeline.new(self.app, "Made-up other video", project_id=self.other)
+        t.add_clip("video", str(self.shared), 0, 2, record=False)
+        self.post(f"projects/{self.pid}/pack")
+        self.assertTrue(self.shared.exists())
+        self.assertFalse(self.own.exists())

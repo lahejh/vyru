@@ -8,6 +8,7 @@ then it and what only it holds wait in Recently deleted for 3 days.
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import shutil
 import time
@@ -289,6 +290,34 @@ def purge(app, older_days: float = BIN_DAYS) -> int:
 
 # ----------------------------------------------------------------- pack away (archive) and unpack
 
+def _same_file_key(path) -> str:
+    """One spelling for a file however it was written (slashes, letter case on Windows, "..", relative)."""
+    p = Path(path)
+    try:
+        p = p.resolve()
+    except OSError:
+        p = p.absolute()
+    return os.path.normcase(str(p))
+
+
+def _used_elsewhere(app, pid: str) -> set[str]:
+    """Files something outside this project still uses: items of other projects and of the Shared area, and clips
+    in other projects' videos (also videos in Recently deleted, which can come back)."""
+    keys = {_same_file_key(r["path"]) for r in app.db.query(
+        "SELECT f.path FROM item_files f JOIN items i ON i.id=f.item_id WHERE i.deleted=0 AND "
+        "(i.project_id IS NULL OR i.project_id<>?)", (pid,))}
+    for folder in (app.paths.data / "timelines", app.paths.data / "deleted" / "timelines"):
+        for f in (folder.glob("*.json") if folder.is_dir() else []):
+            try:
+                d = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if (d.get("project_id") or MY_STUFF) == pid:
+                continue
+            keys |= {_same_file_key(c["src"]) for t in d.get("tracks", []) for c in t.get("clips", []) if c.get("src")}
+    return keys
+
+
 def pack_away(app, pid: str) -> dict:
     """Pack a finished project into one zip on this PC and free the space it took. Nothing is deleted until the
     zip has been read back complete. Unpack brings every file back to where it was."""
@@ -296,10 +325,10 @@ def pack_away(app, pid: str) -> dict:
     if pid == MY_STUFF:
         raise ProjectError("My stuff can't be packed away.")
     files = _files(app, pid)
-    shared_paths = {r["path"] for r in app.db.query(
-        "SELECT f.path FROM item_files f JOIN items i ON i.id=f.item_id WHERE i.deleted=0 AND "
-        "(i.project_id IS NULL OR i.project_id<>?)", (pid,))}
-    files = [f for f in files if str(f) not in shared_paths]   # a file another project also uses stays
+    # a file something else also uses stays where it is: compared in one spelling (the code review of 24 Nov 2026
+    # found paths written two ways slipping through, so a shared file could be packed and removed)
+    elsewhere = _used_elsewhere(app, pid)
+    files = [f for f in files if _same_file_key(f) not in elsewhere]
     safe = "".join(c for c in row["name"] if c.isalnum() or c in " -_")[:40].strip() or "project"
     out = app.paths.backups / "packed" / f"{safe}_{time.strftime('%Y%m%d-%H%M')}.zip"
     out.parent.mkdir(parents=True, exist_ok=True)
