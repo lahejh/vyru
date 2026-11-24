@@ -282,6 +282,10 @@ def route(app, method: str, path: str, query: dict, body: dict, raw: bytes | Non
                                for r in app.db.query("SELECT DISTINCT j.id, j.title, j.state, j.progress FROM jobs j JOIN steps s "
                                                      "ON s.job_id=j.id WHERE j.state IN ('queued','running','waiting','paused') "
                                                      "AND s.params LIKE ? ORDER BY j.created", (f'%"{parts[1]}"%',))]
+            if item["file_counts"].get("video"):   # which model carries it on (the chip beside Carry on)
+                from .modelcards import video_model, video_models
+                item["video_models"] = video_models(app)
+                item["video_model"] = video_model(app, (item.get("recipe") or {}).get("video_model"))
             return item
         if len(parts) == 5 and parts[0] == "library" and parts[2] == "file":
             item = app.library.get(parts[1])
@@ -981,6 +985,9 @@ def carry_on(app, item: dict, body: dict, job) -> dict:
     for k in ("characters", "style"):
         if asked.get(k):
             params[k] = asked[k]
+    # the model: the one you picked beside the box, else the one that made this clip, else your usual one
+    from .modelcards import video_model
+    params["video_model"] = video_model(app, body.get("video_model") or item["recipe"].get("video_model"))
     title = "Carry on the video" + (f" from {vp.clock(at)}" if at is not None else "") + f" ({int(round(seconds))} s)"
     res = job(title, "video.extend", params, "heavy")
     res["note"] = "Carrying on" + (f" from {vp.clock(at)}" if at is not None else "") + f" for {int(round(seconds))} seconds"

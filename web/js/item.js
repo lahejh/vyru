@@ -131,9 +131,11 @@ SCREENS.item = async (c, id) => {
   if (it.kind === "result" && fc.video) {
     const motion = h("input", { class: "grow", "aria-label": "What happens next", placeholder: "What happens next, for example from 3:15 they sit down and order" });
     const length = carryLength();
-    const go = () => carryOn(id, { motion: motion.value.trim(), seconds: length.value() }).then((ok) => { if (ok) motion.value = ""; });
+    let vmodel = it.video_model;
+    const chip = modelChip(it.video_models, vmodel, (m) => { vmodel = m; });
+    const go = () => carryOn(id, { motion: motion.value.trim(), seconds: length.value(), video_model: vmodel }).then((ok) => { if (ok) motion.value = ""; });
     motion.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
-    mainActs.push(h("div", { class: "row grow" }, motion, length.el, h("button", { class: "btn primary", onclick: go }, "Carry on")),
+    mainActs.push(h("div", { class: "row grow" }, motion, length.el, chip, h("button", { class: "btn primary", onclick: go }, "Carry on")),
       h("button", { class: "btn", onclick: () => act("smooth") }, "Smoother"),
       h("button", { class: "btn", onclick: () => toVideos(id) }, "Use in a video"));
   }

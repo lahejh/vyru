@@ -46,7 +46,8 @@ const LABELS = { manhwa: "Manhwa", anime: "Anime", realistic: "Realistic", carto
   matte: "Matte", satin: "Satin", honed: "Honed", polished: "Polished", landscape: "TV / computer", vertical: "Phone", square: "Square post",
   auto: "Automatic", ask: "Ask me first", off: "Off", on: "On", fewer: "Fewer", normal: "Normal", more: "More", cpu: "Processor",
   gpu: "Graphics card", daily: "Daily", weekly: "Weekly", never: "Never", monthly: "Monthly", dark: "Dark", light: "Light",
-  original: "Your video's own sound", model: "The video model's sound", none: "Silence" };
+  original: "Your video's own sound", model: "The video model's sound", none: "Silence",
+  h3: "MiniMax H3 (with sound)", wan22: "Wan 2.2 (sharper, no sound)" };
 const cap = (s) => LABELS[s] || (s ? String(s)[0].toUpperCase() + String(s).slice(1) : "");
 const STYLES = ["manhwa", "anime", "realistic", "cartoon", "painted"];
 const dateText = (t) => t ? new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: new Date(t * 1000).getFullYear() === new Date().getFullYear() ? undefined : "numeric" }) : "";
@@ -123,6 +124,15 @@ function filePicker(label, accept, onPick, multiple = false) {
 }
 
 // a text box that grows with what you type (Enter sends, Shift+Enter starts a new line)
+// the video model chip, like the style chip: tap to switch; hidden when only one model is on this PC
+function modelChip(models, current, onPick) {
+  if (!models || models.length < 2) return null;
+  const sel = h("select", { class: "modelchip", "aria-label": "Video model", title: "Which video model makes the new parts" },
+    models.map((m) => h("option", { value: m.id, selected: m.id === current || null }, LABELS[m.id] || m.name)));
+  sel.addEventListener("change", () => onPick(sel.value));
+  return sel;
+}
+
 function growBox(attrs, onEnter) {
   const box = h("textarea", { rows: 1, class: "growbox", ...attrs });
   const fit = () => { box.style.height = "auto"; const want = box.value ? box.scrollHeight : 44;

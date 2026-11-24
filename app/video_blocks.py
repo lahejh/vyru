@@ -29,6 +29,8 @@ from .engine.watchdog import PlainError
 from .graphs import MOSS_EDIT_NEGATIVE, minimax_i2v, moss_edit
 
 QUALITY = {"draft": 0.25, "normal": 0.4, "high": 0.6}   # megapixels; 0.4 is ComfyUI's example on this model
+WAN22_QUALITY = {"draft": 0.4, "normal": 0.9, "high": 0.9}   # 1280×704 (0.9 MP) is the Wan 2.2 5B example's size
+WAN22_MAX_SECONDS = 5.0   # the example's 121 frames; longer videos are made of pieces
 MAX_SECONDS = 10
 
 
@@ -40,13 +42,14 @@ def _seconds(v) -> float:
     return max(2.0, min(s, MAX_SECONDS))
 
 
-def _size(src: Path, quality: str, shape: str | None = None) -> tuple[int, int]:
+def _size(src: Path, quality: str, shape: str | None = None, sizes: dict | None = None) -> tuple[int, int]:
     w, h = media.image_size(src)
     if shape == "vertical":
         w, h = 9, 16
     elif shape == "landscape":
         w, h = 16, 9
-    return media.fit_size(w, h, QUALITY.get(quality, 0.4), 32)
+    sizes = sizes or QUALITY
+    return media.fit_size(w, h, sizes.get(quality, sizes["normal"]), 32)
 
 
 def _anchor_refs(ctx, params, first: Path) -> tuple[list[dict], list[str]]:
@@ -126,8 +129,19 @@ def _animate(ctx, params, first: Path, prompt: str, last: Path | None = None,
     """check: the caller's own check of a clip (the people of a video); it gets at least two remakes, and a clip
     whose faces were hard to see ("unsure") is made once more before it's kept for your look."""
     seconds = _seconds(params.get("seconds", 5))
-    w, h = _size(first, params.get("quality", "normal"), params.get("shape"))
-    graph = minimax_i2v(seconds, w, h, turbo=params.get("turbo", True), last_frame=bool(last))
+    from .modelcards import video_model
+    model = video_model(ctx.app, params.get("video_model"))
+    if model == "wan22":   # sharper; its own size and length (made for 5 s at 1280×704), no sound of its own
+        from .graphs import wan22_i2v
+        seconds = min(seconds, WAN22_MAX_SECONDS)
+        w, h = _size(first, params.get("quality", "normal"), params.get("shape"), sizes=WAN22_QUALITY)
+        graph = wan22_i2v(seconds, w, h)
+    else:
+        w, h = _size(first, params.get("quality", "normal"), params.get("shape"))
+        graph = minimax_i2v(seconds, w, h, turbo=params.get("turbo", True), last_frame=bool(last))
+    if getattr(ctx.app, "_last_video_model", model) != model:   # the two don't share the 12 GB card: free it first
+        _free_comfy(ctx)
+    ctx.app._last_video_model = model
     redraws = int(params.get("redraws", ctx.app.settings.get("video_redraws")))
     if check is None:
         refs, _ = _anchor_refs(ctx, params, first)
@@ -169,8 +183,9 @@ def _animate(ctx, params, first: Path, prompt: str, last: Path | None = None,
         if i != keep:
             t[0].unlink(missing_ok=True)
     clip, recipe, report = tries[keep]
-    recipe.update({"workflow": "minimax_i2v", "seconds": seconds, "width": w, "height": h, "motion": prompt,
-                   "first_frame": str(first), "tries": len(tries)})
+    recipe.update({"workflow": "wan22_i2v" if model == "wan22" else "minimax_i2v", "video_model": model,
+                   "seconds": seconds, "width": w, "height": h, "motion": prompt, "first_frame": str(first),
+                   "tries": len(tries)})
     return clip, recipe, report
 
 
@@ -420,6 +435,8 @@ def _video_extend(ctx, params):
     work = ctx.app.paths.cache / "video" / f"{int(time.time() * 1000)}"
     work.mkdir(parents=True, exist_ok=True)
     made = _made_recipe(ctx, prev)
+    if not params.get("video_model") and made.get("video_model"):   # a clip carries on with the model that made it
+        params = {**params, "video_model": made["video_model"]}
     style = _style_of(ctx, params)
     chars = ch.resolve_characters(ctx.app, params.get("characters"))
     people, details, source = None, {}, None
@@ -528,6 +545,8 @@ def _video_new_place(ctx, params):
     work = ctx.app.paths.cache / "video" / f"place_{int(time.time() * 1000)}"
     work.mkdir(parents=True, exist_ok=True)
     made = _made_recipe(ctx, prev)
+    if not params.get("video_model") and made.get("video_model"):   # a clip carries on with the model that made it
+        params = {**params, "video_model": made["video_model"]}
     style = _style_of(ctx, params)
     source = params.get("people_from") or made.get("people_from") or {"video": str(prev), "until": None}
     people = vp.people_of_video(ctx.app, media.resolve_file(ctx.app, source["video"], ("video",)), source.get("until"), style)
@@ -616,6 +635,19 @@ def plan_shots(raw: dict, total: float, shot_seconds: float = 5.0) -> list[dict]
     return shots
 
 
+def fit_shots(shots: list[dict], most: float) -> list[dict]:
+    """A new shot longer than the model makes in one go becomes a new shot of that length, then a carry-on for the
+    rest (same motion), so the video keeps its length."""
+    out = []
+    for s in shots:
+        if s["start"] == "new" and s["seconds"] > most + 0.5:
+            out.append({**s, "seconds": most})
+            out.append({**s, "start": "continue", "scene": "", "seconds": round(s["seconds"] - most, 2)})
+        else:
+            out.append(s)
+    return out
+
+
 @register("video.long", "Long video from shots", "Video", "heavy", "comfyui",
           "Gemma splits what you describe into short shots; each starts from a new still (drawn with your "
           "characters' sheets) or carries on from the shot before, anchored to the original look. The clips are "
@@ -651,13 +683,16 @@ def _video_long(ctx, params):
         {"role": "user", "content": json.dumps({"idea": description, "total_seconds": total})}],
         SHOTS_SCHEMA, temperature=0.4)
     shots = plan_shots(raw, total)
+    from .modelcards import video_model
+    if video_model(ctx.app, params.get("video_model")) == "wan22":
+        shots = fit_shots(shots, WAN22_MAX_SECONDS)
     ctx.app.log.write("video_shots", shots=len(shots), seconds=round(sum(s["seconds"] for s in shots)))
     clips, prev, items = [], None, []
     first_image = params.get("image")
     for k, s in enumerate(shots):
         ctx.safe_point()
-        common = {k2: params[k2] for k2 in ("characters", "style", "quality", "shape", "turbo", "poll", "checks", "anchor")
-                  if k2 in params}
+        common = {k2: params[k2] for k2 in ("characters", "style", "quality", "shape", "turbo", "poll", "checks", "anchor",
+                                           "video_model") if k2 in params}
         if s["start"] == "new" or prev is None:
             if k == 0 and first_image:
                 still = str(media.resolve_image(ctx.app, first_image))

@@ -89,6 +89,14 @@ def route(app, method, parts, q, body, raw=None):
             t.data["fit"] = "fill"
             t.save()
             return view(app, t)
+        if op == "model":   # the chip in the bar: which video model makes this video's new parts
+            from .modelcards import VIDEO_MODELS, installed
+            want = str(body.get("model") or "")
+            if want not in VIDEO_MODELS or not installed(app, want):
+                raise Refused(409, "That video model isn't on this PC.")
+            t.data["video_model"] = want
+            t.save()
+            return view(app, t)
         if op == "shorter":   # "Make a shorter version": its own video in progress, linked to this one
             return shorter_version(app, t, float(body.get("seconds") or 0))
         if op == "save":
@@ -192,6 +200,9 @@ def create(app, body: dict) -> dict:
     from .timeline import Timeline
     shape = body.get("shape") if body.get("shape") in SHAPES else "landscape"
     t = Timeline.new(app, str(body.get("name") or "New video").strip()[:80] or "New video", shape, body.get("project") or MY_STUFF)
+    from .modelcards import video_model
+    t.data["video_model"] = video_model(app, body.get("video_model"))   # the video keeps it (its look stays the same)
+    t.save()
     if body.get("add"):
         ids = [str(x) for x in body["add"]][:200]
         first = app.library.get(ids[0]) if ids else None
@@ -258,6 +269,9 @@ def view(app, t) -> dict:
     row = app.db.one("SELECT name, private FROM projects WHERE id=?", (pid,))
     d["project_id"], d["project_name"] = pid, (row["name"] if row else "My stuff")
     d["pending"] = pending(app, d["id"])
+    from .modelcards import video_model, video_models
+    d["video_model"] = video_model(app, d.get("video_model"))
+    d["video_models"] = video_models(app)
     return d
 
 
@@ -447,9 +461,15 @@ def do(app, t, steps: list[dict], body: dict, reply: str = "") -> dict:
     builds: list[dict] = []
     weight = "standard"
 
+    from .modelcards import video_model
+    vmodel = video_model(app, t.data.get("video_model"))   # each video keeps its model, so its look doesn't change
+
     def group(parts: list[dict], place: dict) -> None:
         """Add one part of the request: its making steps, then putting only what they made in the video."""
         first = len(long_steps)
+        for part in parts:
+            if str(part.get("block") or "").startswith("video."):
+                part["params"] = {**part["params"], "video_model": part["params"].get("video_model") or vmodel}
         long_steps.extend(parts)
         long_steps.append({**place, "params": {**place["params"], "from_step": first}})
 

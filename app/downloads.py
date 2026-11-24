@@ -105,6 +105,13 @@ CATALOG += [
          repo="onnx-community/grounding-dino-tiny-ONNX",
          files=("onnx/model.onnx", "tokenizer.json", "config.json", "preprocessor_config.json")),
 ]
+# Approved 24 Nov 2026 (the user, by voice): Wan 2.2 TI2V 5B beside MiniMax H3, to compare and choose.
+CATALOG += [
+    Item(28, "Wan 2.2 TI2V 5B (video)", "comfy", "", "Apache 2.0", repo="Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+         files=("split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors", "split_files/vae/wan2.2_vae.safetensors")),
+    Item(29, "Wan text reader (umT5 XXL, fp8)", "comfy", "", "Apache 2.0", repo="Comfy-Org/Wan_2.1_ComfyUI_repackaged",
+         files=("split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",)),
+]
 # where a repo's own folders map onto ComfyUI's (files kept in ComfyUI's folder of that name)
 COMFY_FOLDERS = {"split_files/diffusion_models": "diffusion_models", "split_files/text_encoders": "text_encoders",
                  "split_files/vae": "vae", "distilled": "unet", "text_encoders": "text_encoders", "vae": "vae"}

@@ -115,7 +115,9 @@ async function videoEditor(c, vid) {
     h("div", { class: "row between" }, h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: () => show("videos") }, "← Your videos"),
         h("button", { class: "chip", title: "Open the project this video is in", onclick: () => { setProject(pid === "mystuff" ? null : pid); show("project", pid); } }, `In: ${t.project_name}`)),
       h("div", { class: "row" }, undoBtn, redoBtn)),
-    title, h("div", { class: "homebar" }, bar, micButton(bar), h("button", { class: "btn primary", onclick: () => send() }, "Go")), reply);
+    title, h("div", { class: "homebar" }, bar, modelChip(t.video_models, t.video_model, async (m) => {
+        const r = await api(`${V}/model`, { model: m }); t = r; toast(`New parts of this video are made with ${LABELS[m] || m}.`); }),
+      micButton(bar), h("button", { class: "btn primary", onclick: () => send() }, "Go")), reply);
 
   async function send(text, steps) {
     text = (text || bar.value).trim();

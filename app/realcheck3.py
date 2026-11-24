@@ -775,6 +775,16 @@ def small_tests(say=print, parts=("home", "books", "videos", "mic", "person")) -
         pass
     except Exception as e:  # noqa: BLE001
         report(False, f"Everyday: {type(e).__name__}: {str(e)[:300]}")
+    # 9. Wan 2.2 beside MiniMax H3 (24 Nov 2026): the same made-up still made into 5 s by each, then a 5 s carry-on
+    #    with Wan; time, size, sharpness at the same screen size, and whether the faces stay the people's
+    try:
+        if "wan" not in parts:
+            raise LookupError
+        _wan_test(app, api, run, files_of, items_of, report, say, out)
+    except LookupError:
+        pass
+    except Exception as e:  # noqa: BLE001
+        report(False, f"Wan 2.2: {type(e).__name__}: {str(e)[:300]}")
     say(f"Files: {out}")
     return 1 if bad else 0
 
@@ -929,3 +939,92 @@ def mpfb_info(say=print) -> int:
     res = blender(app).run(script, {}, timeout=600, factory=False)
     say(json.dumps(res, indent=1)[:12000])
     return 0 if "error" not in res else 1
+
+
+def _wan_test(app, api, run, files_of, items_of, report, say, out) -> None:
+    import shutil
+    from pathlib import Path as _P
+    from PIL import Image
+    from . import media
+    from . import modelcards
+    from . import video_people as vp
+    from .checks.measures import blur_effect
+    if not modelcards.installed(app, "wan22"):
+        raise RuntimeError("Wan 2.2's files aren't in ComfyUI's models folder yet")
+    made = sorted((app.paths.root / "logs").glob("small-tests-*/carry_upload.mp4"))
+    if not made:
+        raise RuntimeError("no made-up upload from an earlier carry-on test")
+    pid = api("POST", "projects", {"name": "Made-up model compare"})["id"]
+    work = app.paths.cache / "wan_test"
+    work.mkdir(parents=True, exist_ok=True)
+    upload = work / "made_up_cafe.mp4"
+    shutil.copyfile(made[-1], upload)
+    iid = app.library.add("result", "Made-up cafe pair", files={"video": [str(upload)]}, recipe={"uploaded": upload.name},
+                          tags=["uploaded", "video"], project_id=pid)
+    still = media.poster(app, upload, work / "made_up_still.png", at=2.0)
+    shutil.copyfile(still, out / "wan_still.png")
+
+    def sharp(clip):   # the blur effect at one screen size (1280 wide), lower is crisper
+        frames = media.sample_frames(app, _P(clip), work / f"frames_{_P(clip).stem}", n=5)
+        vals = []
+        for f in frames:
+            with Image.open(f) as im:
+                vals.append(blur_effect(im.convert("RGB").resize((1280, round(1280 * im.height / im.width)))))
+        return sum(vals) / len(vals), frames
+
+    results = {}
+    for model in ("h3", "wan22"):
+        job, secs = run(app.jobs.create(f"made-up clip ({model})", [{"name": "Animate", "block": "video.animate", "params": {
+            "image": str(still), "motion": "they raise their glasses and laugh together", "seconds": 5,
+            "video_model": model}}], "heavy", project_id=pid, start_now=True), limit=3 * 3600)
+        clip = next((f for f in files_of(job) if f.endswith(".mp4")), None)
+        if job["state"] != "done" or not clip:
+            report(False, f"{modelcards.name_of(model)}: no clip ({job['state']}: {job.get('error_plain')})")
+            continue
+        info = media.probe(app, _P(clip))
+        blur, frames = sharp(clip)
+        item = app.library.get(items_of(job)[0])
+        checks = (item.get("data") or {}).get("checks") or {}
+        results[model] = {"secs": secs, "blur": blur, "ok": checks.get("ok", True), "size": f"{info['width']}x{info['height']}",
+                          "sound": bool(info.get("audio"))}
+        shutil.copyfile(clip, out / f"wan_compare_{model}.mp4")
+        vp.contact_sheet(frames, out / f"wan_compare_{model}_frames.jpg", width=384, columns=5)
+        say(f"INFO  {modelcards.name_of(model)}: 5 s clip in {secs / 60:.1f} min, {results[model]['size']}, "
+            f"blur effect {blur:.3f} (lower is crisper), sound {results[model]['sound']}, face check ok {checks.get('ok')}, "
+            f"tries {checks.get('tries')}")
+    w = results.get("wan22")
+    report(bool(w) and w["ok"], f"Wan 2.2: a 5 s clip from a made-up still, faces kept: {w}")
+    if w and results.get("h3"):
+        report(True, f"Compared at one screen size: Wan blur {w['blur']:.3f} vs H3 {results['h3']['blur']:.3f}; "
+               f"time {w['secs'] / 60:.1f} vs {results['h3']['secs'] / 60:.1f} min")
+    # a carry-on with Wan from the made-up cafe clip
+    r = api("POST", f"library/{iid}/carry_on", {"motion": "from 0:04 they clink their glasses and laugh, for 5 seconds",
+                                               "seconds": 5, "video_model": "wan22"})
+    if "job" not in r:
+        raise RuntimeError(f"asked instead of starting: {r}")
+    job, secs = run(r["job"], limit=3 * 3600)
+    res = (job["steps"][0].get("result") or {})
+    files = res.get("files") or []
+    ok = job["state"] == "done" and len(files) >= 2
+    if ok:
+        item = app.library.get(res["items"][0])
+        checks = (item.get("data") or {}).get("checks") or {}
+        shutil.copyfile(files[1], out / "wan_carry_joined.mp4")
+        frames = media.sample_frames(app, _P(files[1]), work / "carry_frames", n=8)
+        vp.contact_sheet(frames, out / "wan_carry_frames.jpg", width=384, columns=4)
+        ok = "review" not in item["tags"]
+        report(ok, f"Wan 2.2 carry-on: {media.probe(app, _P(files[0]))['duration']:.1f} s new part in {secs / 60:.1f} min, "
+               f"people check ok {checks.get('ok')}, tries {checks.get('tries')}, model {item['recipe'].get('video_model')}")
+    else:
+        report(False, f"Wan 2.2 carry-on didn't finish ({job['state']}: {job.get('error_plain')})")
+    if w:   # its quick test on this PC: Vyru offers it once it passed
+        modelcards.record_test(app, "wan22", bool(w["ok"]) and ok, round(w["secs"]), "made-up still and carry-on")
+        real = modelcards._tests_file(app)
+        from .paths import Paths
+        dest = Path(Paths().data) / "model_tests.json"
+        try:   # the test copy's note goes to your Vyru too, so the chip offers Wan there
+            mine = json.loads(dest.read_text(encoding="utf-8")) if dest.is_file() else {}
+            mine["wan22"] = json.loads(real.read_text(encoding="utf-8"))["wan22"]
+            dest.write_text(json.dumps(mine, indent=1), encoding="utf-8")
+        except (OSError, ValueError, KeyError):
+            pass

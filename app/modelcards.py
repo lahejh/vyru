@@ -91,6 +91,14 @@ CARDS: list[Card] = [
           "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors"),
          {"steps": 8, "cfg": 1.0}, "sentences", "slow", 37.0, "ComfyUI's MiniMax H3 example workflow",
          "MiniMax H3 licence", "Animate, carry on a video, long videos", base=True),
+    Card("wan22", "Wan 2.2 (5B)", ("video",), ("any",),
+         "sharper clips (up to 1280×704) that start exactly on your picture", "no sound of its own; 2–7 s a clip",
+         ("wan2.2_ti2v_5B_fp16.safetensors", "umt5_xxl_fp8_e4m3fn_scaled.safetensors", "wan2.2_vae.safetensors"),
+         {"steps": 20, "cfg": 5.0, "shift": 8.0, "sampler": "uni_pc", "scheduler": "simple"}, "sentences", "fits", 16.9,
+         "ComfyUI's Wan 2.2 5B video example workflow", "Apache 2.0", "Animate, carry on a video, long videos",
+         item=Item(113, "Wan 2.2 TI2V 5B", "comfy", "", "Apache 2.0", repo="Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+                   files=("split_files/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors",
+                          "split_files/vae/wan2.2_vae.safetensors"))),
     Card("ltx23", "LTX-2.3 (talking)", ("lipsync",), ("any",),
          "a still plus a voice recording: the mouth follows that recording, cartoons too", "part runs from memory: slow",
          ("ltx-2.3-22b-distilled-Q4_K_S.gguf", "ltx-2.3-22b-distilled_embeddings_connectors.safetensors",
@@ -125,7 +133,7 @@ RULES = {
     ("picture", "realistic"): ["moss", "zimage", "klein4b"],
     ("picture", "*"): ["moss", "klein4b"],
     ("edit", "*"): ["moss", "klein4b"],
-    ("video", "*"): ["h3"],
+    ("video", "*"): ["h3", "wan22"],   # your usual video model (setting) comes first; see video_model()
     ("lipsync", "*"): ["ltx23"],
     ("sound", "*"): ["sfx"],
 }
@@ -135,7 +143,8 @@ WHY_RULE = {
     "moss": "Follows long descriptions well and does every edit.",
     "zimage": "Realistic photos.",
     "klein4b": "Realistic pictures and edits from reference pictures.",
-    "h3": "The video model on this PC.",
+    "h3": "The video model on this PC, with its own sound.",
+    "wan22": "Sharper clips that start exactly on your picture.",
     "ltx23": "Makes the mouth follow a voice recording.",
     "sfx": "The sound-effect model on this PC.",
 }
@@ -331,3 +340,27 @@ def overview(app) -> list[dict]:
                      "licence": "", "installed": installed(app, ch["id"]), "ready": ready(app, ch["id"]),
                      "test": t.get(ch["id"]), "can_download": False, "chain": [s for s, _ in ch["steps"]]})
     return rows
+
+
+# ------------------------------------------------------------------ which video model (24 Nov 2026)
+
+VIDEO_MODELS = ("h3", "wan22")
+
+
+def video_models(app) -> list[dict]:
+    """The video models you can pick on this PC (installed; Wan 2.2 once it passed its quick test here)."""
+    out = []
+    for cid in VIDEO_MODELS:
+        if installed(app, cid):
+            c = card(cid)
+            out.append({"id": cid, "name": c.name, "ready": ready(app, cid), "good_at": c.good_at, "weak_at": c.weak_at})
+    return out
+
+
+def video_model(app, wanted: str | None = None) -> str:
+    """The model a video job uses: the one asked for (a video keeps its own), else your usual one (Settings),
+    else MiniMax H3. Only a model that is installed counts."""
+    for cid in (wanted, app.settings.get("video_model"), "h3"):
+        if cid in VIDEO_MODELS and installed(app, cid):
+            return cid
+    return "h3"

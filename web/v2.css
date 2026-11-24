@@ -191,3 +191,4 @@ h2.plain{font-size:20px;margin:0}
 .cropstage img{display:block;max-width:min(100%,900px);max-height:65vh}
 .cropbox{position:absolute;border:2px solid #fff;box-shadow:0 0 0 9999px rgba(0,0,0,.45);cursor:move}
 .dlg input.wide,.dlg select.wide{flex:0 0 auto;width:100%}   /* a text box in a dialog: one line, full width (it stretched to 320 px tall) */
+.modelchip{min-height:36px;padding:0 10px;border-radius:999px;border:1px solid var(--accent);background:var(--soft);color:var(--text);font-weight:600;max-width:210px}

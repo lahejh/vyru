@@ -175,6 +175,43 @@ def minimax_i2v(seconds: float = 5, width: int = 832, height: int = 480, turbo: 
     return g
 
 
+# Wan 2.2 TI2V 5B (added 24 Nov 2026, the user's choice): sharper (up to 1280×704), no sound, made beside MiniMax H3.
+# Every setting below is from ComfyUI's own "Wan 2.2 5B video generation" example (video_wan2_2_5B_ti2v).
+WAN22_UNET = "wan2.2_ti2v_5B_fp16.safetensors"
+WAN22_CLIP = "umt5_xxl_fp8_e4m3fn_scaled.safetensors"
+WAN22_VAE = "wan2.2_vae.safetensors"
+WAN22_FPS = 24
+WAN22_NEGATIVE = ("色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，JPEG压缩残留，"
+                  "丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，手指融合，"
+                  "静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走")   # the example's own negative, word for word
+
+
+def wan22_length(seconds: float) -> int:
+    """Frames for Wan 2.2: 24 a second, rounded to 4n + 1 (the example's 121 frames is 5 seconds)."""
+    n = max(1, round(float(seconds) * WAN22_FPS / 4))
+    return 4 * n + 1
+
+
+def wan22_i2v(seconds: float = 5, width: int = 1280, height: int = 704) -> dict:
+    """Wan 2.2 TI2V 5B image to video: the picture is the first frame. No sound (Vyru adds sound itself)."""
+    return {
+        "20": _n("LoadImage", "First frame", image="vyru_first.png"),
+        "1": _n("UNETLoader", unet_name=WAN22_UNET, weight_dtype="default"),
+        "2": _n("ModelSamplingSD3", model=["1", 0], shift=8.0),
+        "3": _n("CLIPLoader", clip_name=WAN22_CLIP, type="wan", device="default"),
+        "4": _n("VAELoader", "Video VAE", vae_name=WAN22_VAE),
+        "5": _n("CLIPTextEncode", "Motion", clip=["3", 0], text=PROMPT),
+        "6": _n("CLIPTextEncode", "Negative", clip=["3", 0], text=WAN22_NEGATIVE),
+        "7": _n("Wan22ImageToVideoLatent", vae=["4", 0], start_image=["20", 0], width=width, height=height,
+                length=wan22_length(seconds), batch_size=1),
+        "8": _n("KSampler", model=["2", 0], positive=["5", 0], negative=["6", 0], latent_image=["7", 0],
+                seed=42, steps=20, cfg=5.0, sampler_name="uni_pc", scheduler="simple", denoise=1.0),
+        "9": _n("VAEDecode", samples=["8", 0], vae=["4", 0]),
+        "10": _n("CreateVideo", images=["9", 0], fps=float(WAN22_FPS)),
+        "11": _n("SaveVideo", video=["10", 0], filename_prefix="video/vyru_clip", **SAVE_VIDEO),
+    }
+
+
 def sound_effect(seconds: float = 4.0, steps: int = 8) -> dict:
     """Stable Audio 3 small (sound effects), as in ComfyUI's example: 8 steps, cfg 1, lcm."""
     g = {

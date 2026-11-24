@@ -42,7 +42,7 @@ LABELS = {
     "mode": "Mode", "theme": "Theme", "text_size": "Text size", "aitoolkit_dir": "AI Toolkit folder",
     "aitoolkit_python": "AI Toolkit's Python", "storyboard_previews": "Storyboard previews",
     "video_redraws": "Automatic video remakes", "video_quality": "Video quality", "smoothing_model": "Smoother video",
-    "audio_python": "Voices and sounds: Python", "comfy_exe": "ComfyUI program", "carry_on_sound": "Sound of carried-on parts", "voice_language": "Voice language", "music_duck_db": "Music under voices (dB)",
+    "audio_python": "Voices and sounds: Python", "comfy_exe": "ComfyUI program", "carry_on_sound": "Sound of carried-on parts", "video_model": "Usual video model", "voice_language": "Voice language", "music_duck_db": "Music under voices (dB)",
 }
 
 
@@ -79,6 +79,8 @@ SETTINGS: list[Setting] = [
     Setting("check_device", "cpu", "Where the quality checks run: the processor keeps the graphics card free for making "
             "pictures between redraws; the graphics card is faster but shares its memory with them.", choices=("cpu", "gpu")),
     # video and audio
+    Setting("video_model", "h3", "Your usual video model: MiniMax H3 (with its own sound) or Wan 2.2 (sharper, no sound "
+            "of its own). Each video keeps the model it was started with.", choices=("h3", "wan22")),
     Setting("carry_on_sound", "original", "What a carried-on part sounds like: your video's own background sound "
             "(speech left out), the video model's own sound, or silence.", choices=("original", "model", "none")),
     Setting("video_redraws", 1, "Times a clip is made again when its faces drift from the reference (video is slow on this graphics card).", minimum=0, maximum=3),
