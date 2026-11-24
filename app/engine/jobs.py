@@ -410,6 +410,7 @@ class Runner:
             while time.monotonic() - t0 < limit:
                 if self._halt.is_set() or jid in self._stop_requests:
                     return False
+                self.tick()   # games and heat are watched while waiting too (it can be 30 minutes)
                 try:
                     if ready():
                         return True

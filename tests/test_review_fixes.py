@@ -124,3 +124,39 @@ class PackAway(AppTestCase):
         self.post(f"projects/{self.pid}/pack")
         self.assertTrue(self.shared.exists())
         self.assertFalse(self.own.exists())
+
+
+class Waiting(AppTestCase):
+    def test_a_long_wait_keeps_watching_games_and_heat(self):
+        """It waited up to 30 minutes without a look at the card; a game started meanwhile went unnoticed."""
+        runner = self.app.runner
+        with mock.patch.object(runner, "tick") as tick:
+            runner._wait_for("made-up-job", lambda: False, "Waiting for a made-up program", limit=0.35, poll=0.05)
+        self.assertGreaterEqual(tick.call_count, 3)
+
+
+class SketchUpAddon(unittest.TestCase):
+    """The add-on read a whole line on SketchUp's own timer: a program that connected and said nothing froze
+    SketchUp. Now it waits two seconds at most. Run with Ruby where there is one (SketchUp's own Ruby isn't)."""
+
+    @unittest.skipUnless(__import__("shutil").which("ruby"), "needs Ruby")
+    def test_a_silent_connection_cant_hold_sketchup_up(self):
+        import subprocess
+        from pathlib import Path
+        main = Path(__file__).resolve().parents[1] / "addons" / "sketchup" / "vyru_addon" / "main.rb"
+        script = f"""
+def file_loaded?(*) true end
+def file_loaded(*) end
+require 'socket'
+load {json.dumps(str(main))}
+srv = TCPServer.new('127.0.0.1', 0); port = srv.addr[1]
+c = TCPSocket.new('127.0.0.1', port); s = srv.accept
+t0 = Time.now; r = Vyru::SketchUpAddon.read_line(s, 0.4)
+puts "silent=#{{r.inspect}} waited=#{{(Time.now - t0).round(1)}}"
+c2 = TCPSocket.new('127.0.0.1', port); s2 = srv.accept
+Thread.new {{ c2.write('{{"cmd":'); sleep 0.1; c2.write("\\"hello\\"}}\\n") }}
+puts "line=#{{Vyru::SketchUpAddon.read_line(s2, 2.0).inspect}}"
+"""
+        out = subprocess.run(["ruby", "-e", script], capture_output=True, text=True, timeout=30)
+        self.assertIn("silent=nil waited=0.4", out.stdout, out.stderr)
+        self.assertIn('line="{\\"cmd\\":\\"hello\\"}\\n"', out.stdout, out.stderr)

@@ -152,7 +152,7 @@ module Vyru
     def self.run(cmd, args)
       case cmd
       when 'hello'
-        { 'sketchup' => Sketchup.version, 'addon' => '1.3', 'units' => 'mm' }
+        { 'sketchup' => Sketchup.version, 'addon' => '1.4', 'units' => 'mm' }
       when 'build'
         model.start_operation('Vyru: build', true)
         begin
@@ -236,7 +236,15 @@ module Vyru
       rescue IO::WaitReadable, Errno::EINTR
         return
       end
-      line = client.gets
+      line = read_line(client, 2.0)
+      unless line   # a program that connects and says nothing can't hold SketchUp up (code review, 24 Nov 2026)
+        begin
+          client.close
+        rescue StandardError
+          nil
+        end
+        return
+      end
       reply =
         begin
           msg = JSON.parse(line || '{}')
@@ -246,6 +254,25 @@ module Vyru
         end
       client.puts(JSON.generate(reply))
       client.close
+    end
+
+    # One line from Vyru, waiting at most `seconds` (SketchUp's own work stops while this runs). nil if nothing
+    # complete came in time or the other side closed without a line. Ruby 2.2 (SketchUp 2017) compatible.
+    def self.read_line(client, seconds)
+      buf = String.new
+      deadline = Time.now + seconds
+      until buf.include?("\n")
+        left = deadline - Time.now
+        return nil if left <= 0 || IO.select([client], nil, nil, left).nil?
+        begin
+          buf << client.read_nonblock(65536)
+        rescue IO::WaitReadable
+          next
+        rescue EOFError
+          return buf.empty? ? nil : buf
+        end
+      end
+      buf
     end
 
     # One line about loading, for Vyru's check (in the Windows temp folder; nothing else is written).
