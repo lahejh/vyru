@@ -54,7 +54,10 @@ SCREENS.item = async (c, id) => {
   else if (fc.image) work.append(h("div", { class: "bigrow" }, Array.from({ length: fc.image }, (_, n) => bigPicture(id, "image", n, it.name))));
   const title = h("input", { class: "titleedit", value: it.name, "aria-label": "Name" });
   title.addEventListener("change", () => title.value.trim() && title.value.trim() !== it.name && act("rename", { name: title.value.trim() }));
-  work.prepend(h("div", { class: "row between" }, title, h("span", { class: "muted small" }, [it.type || "", dateText(it.data.taken || it.created)].filter(Boolean).join(" · "))));
+  work.prepend(h("div", { class: "row between" }, title, h("span", { class: "muted small" }, [it.type || "", dateText(it.data.taken || it.created)].filter(Boolean).join(" · "),
+    it.project_name ? h("button", { class: "projchip", title: "Open the project it's in", onclick: () => { if (it.project_id) { setProject(it.project_id === "mystuff" ? null : it.project_id); show("project", it.project_id); } } }, `In ${it.project_name}`) : null)));
+  if (fc.new_part) work.append(h("div", { class: "row" }, h("span", { class: "muted small" }, `Your video up to ${clock((it.recipe || {}).started_at || 0)}, then ${Math.round((it.recipe || {}).seconds || 0)} new seconds.`),
+    h("button", { class: "btn ghost small", onclick: () => viewerVideo(`/api/library/${id}/file/new_part/0`) }, "Watch only the new part")));
   if (it.description) work.append(h("p", { class: "muted small" }, it.description));
   parts.push(work);
 
@@ -70,12 +73,14 @@ SCREENS.item = async (c, id) => {
   // checks that didn't pass
   const checks = (it.data || {}).checks || {};
   if (it.tags.includes("review")) {
+    const isVideo = !!fc.video;
     const reason = h("input", { class: "grow", "aria-label": "What's not right", placeholder: "What's not right? (optional)" });
-    parts.push(h("section", { class: "card warnbox" }, h("h3", {}, "This one didn't pass its checks"),
-      h("p", {}, (checks.why || []).join(" · ") || "It waits for your look."),
-      h("div", { class: "row" }, h("button", { class: "btn", onclick: () => $("fix-spot")?.click() }, "Fix a spot"),
-        h("button", { class: "btn", onclick: () => act("not_right", { reason: reason.value.trim() }) }, "Draw it again"),
-        h("button", { class: "btn ghost", onclick: async () => { await api(`review/${id}/accept`, {}); toast("Kept."); show("item", id); } }, "Keep it anyway")),
+    parts.push(h("section", { class: "card warnbox" }, h("h3", {}, "Vyru wasn't sure about this one"),
+      h("p", {}, plainWhy(checks.why, isVideo).join(" · ") || "It waits for your look."),
+      h("p", { class: "muted small" }, "If it looks right to you, press Keep it."),
+      h("div", { class: "row" }, h("button", { class: "btn primary", onclick: async () => { await api(`review/${id}/accept`, {}); toast("Kept."); show("item", id); } }, "Keep it"),
+        isVideo ? null : h("button", { class: "btn", onclick: () => $("fix-spot")?.click() }, "Fix a spot"),
+        h("button", { class: "btn", onclick: () => act("not_right", { reason: reason.value.trim() }) }, isVideo ? "Make it again" : "Draw it again")),
       h("div", { class: "row" }, reason)));
   }
 
@@ -92,7 +97,8 @@ SCREENS.item = async (c, id) => {
   // the main actions, in plain words
   const mainActs = [];
   if (isPic) {
-    mainActs.push(h("button", { class: "btn", id: "fix-spot", onclick: () => markSpot(id, it.name, (box, change) => act("fix", { box, change })) }, "Fix a spot"),
+    mainActs.push(h("button", { class: "btn", onclick: () => cropPicture(id, it.name, async (box) => { const r = await api(`library/${id}/crop`, { box }); toast("Cropped. It's a new version; the original is kept.", { action: { label: "See the original", run: () => show("item", id) } }); show("item", r.id); }) }, "Crop"),
+      h("button", { class: "btn", id: "fix-spot", onclick: () => markSpot(id, it.name, (box, change) => act("fix", { box, change })) }, "Fix a spot"),
       h("button", { class: "btn", onclick: () => act("upscale") }, "Sharper and bigger"),
       h("button", { class: "btn", onclick: () => act("cutout") }, "Cut out the subject"),
       h("button", { class: "btn", onclick: () => { state.home = { ...(state.home || {}), reference: { id, name: it.name } }; show("home"); toast("Your next picture is drawn in this style."); } }, "Draw more in this style"),
@@ -204,7 +210,7 @@ async function bringToLife(id, act) {
 
 async function toVideos(id) {
   const v = await api("videos", { name: "New video", project: state.project, add: [id] });
-  state.video = v.id; show("videos");
+  show("videos", { id: v.id });
 }
 
 // draw a box on the picture (mouse, or the arrow keys), say what it should become
@@ -281,4 +287,40 @@ async function carryOn(id, body) {
     (res.question.choices || []).length ? h("div", { class: "row" }, res.question.choices.map((ch) => h("button", { class: "chip", onclick: () => pickIt(ch) }, ch))) : null,
     h("div", { class: "row" }, own, h("button", { class: "btn primary", onclick: () => pickIt(own.value.trim()) }, "Carry on"),
       h("button", { class: "btn ghost", onclick: () => close() }, "Cancel"))), own);
+}
+
+// Crop: drag the frame (or its corners) over the part to keep; shapes like other apps offer
+function cropPicture(id, label, done) {
+  const img = h("img", { src: `/api/library/${id}/file/image/0`, alt: label, draggable: "false" });
+  const box = h("div", { class: "cropbox", tabindex: "0", "aria-label": "The part to keep: drag it; drag a corner to change its size" });
+  const stage = h("div", { class: "cropstage" }, img, box);
+  let r = { x: 0.1, y: 0.1, w: 0.8, h: 0.8 }, ratio = 0;
+  const put = () => { Object.assign(box.style, { left: r.x * 100 + "%", top: r.y * 100 + "%", width: r.w * 100 + "%", height: r.h * 100 + "%" }); };
+  const fit = (want) => { ratio = want; if (!want) return put();
+    const W = img.naturalWidth || 1, H = img.naturalHeight || 1;
+    let w = 0.9, hh = (w * W / want) / H;
+    if (hh > 0.9) { hh = 0.9; w = (hh * H * want) / W; }
+    r = { x: (1 - w) / 2, y: (1 - hh) / 2, w, h: hh }; put(); };
+  img.addEventListener("load", put);
+  let drag = null;
+  stage.addEventListener("pointerdown", (e) => { const b = stage.getBoundingClientRect(); const px = (e.clientX - b.left) / b.width, py = (e.clientY - b.top) / b.height;
+    const near = (a, z) => Math.abs(a - z) < 0.04;
+    const corner = (near(px, r.x + r.w) && near(py, r.y + r.h)) ? "se" : (near(px, r.x) && near(py, r.y)) ? "nw" : null;
+    drag = { px, py, r: { ...r }, corner, inside: px > r.x && px < r.x + r.w && py > r.y && py < r.y + r.h }; stage.setPointerCapture(e.pointerId); });
+  stage.addEventListener("pointermove", (e) => { if (!drag) return; const b = stage.getBoundingClientRect();
+    const dx = (e.clientX - b.left) / b.width - drag.px, dy = (e.clientY - b.top) / b.height - drag.py;
+    const clamp = (v, a, z) => Math.max(a, Math.min(z, v));
+    if (drag.corner === "se") { r.w = clamp(drag.r.w + dx, 0.05, 1 - r.x); r.h = ratio ? r.w * (img.naturalWidth / img.naturalHeight) / ratio : clamp(drag.r.h + dy, 0.05, 1 - r.y); }
+    else if (drag.corner === "nw") { const nx = clamp(drag.r.x + dx, 0, drag.r.x + drag.r.w - 0.05); r.w = drag.r.w + (drag.r.x - nx); r.x = nx;
+      if (ratio) { const nh = r.w * (img.naturalWidth / img.naturalHeight) / ratio; r.y = drag.r.y + drag.r.h - nh; r.h = nh; } else { const ny = clamp(drag.r.y + dy, 0, drag.r.y + drag.r.h - 0.05); r.h = drag.r.h + (drag.r.y - ny); r.y = ny; } }
+    else if (drag.inside) { r.x = clamp(drag.r.x + dx, 0, 1 - r.w); r.y = clamp(drag.r.y + dy, 0, 1 - r.h); }
+    r.h = Math.min(r.h, 1 - r.y); put(); });
+  stage.addEventListener("pointerup", () => { drag = null; });
+  const shapes = h("div", { class: "row" }, [["Free", 0], ["Square", 1], ["16:9", 16 / 9], ["9:16", 9 / 16], ["4:5", 4 / 5]].map(([l, v]) =>
+    h("button", { class: "chip" + (v === 0 ? " on" : ""), onclick: (e) => { shapes.querySelectorAll(".chip").forEach((x) => x.classList.toggle("on", x === e.currentTarget)); fit(v); } }, l)));
+  let close;
+  close = dialog(h("div", { class: "card wide" }, h("h3", {}, "Crop"), h("p", { class: "muted small" }, "Drag the frame over the part to keep; drag its corners to change its size. The original stays."),
+    shapes, stage, h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => { close(); done([r.x, r.y, r.x + r.w, r.y + r.h]); } }, "Crop it"),
+      h("button", { class: "btn ghost", onclick: () => close() }, "Cancel"))), box);
+  put();
 }

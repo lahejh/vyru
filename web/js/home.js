@@ -26,8 +26,8 @@ SCREENS.home = (c) => {
   const st = state.home || (state.home = { chosen: {}, starting: null });
   const typeKey = st.type || state.type;
   const T = TYPES.find((t) => t.key === typeKey) || TYPES[0];
-  const input = h("input", { id: "cmd", "aria-label": `Describe ${T.line}`, autocomplete: "off",
-    placeholder: st.starting ? `Say what to change in ${st.starting.name}` : `Describe ${T.line}, in your own words` });
+  const input = growBox({ id: "cmd", "aria-label": `Describe ${T.line}`, autocomplete: "off",
+    placeholder: st.starting ? `Say what to change in ${st.starting.name}` : `Describe ${T.line}, in your own words` }, () => submit());
   const tag = h("button", { class: "typetag", "aria-haspopup": "true", title: "What you're making (click to change)" }, T.key, " ▾");
   const typeMenu = h("div", { class: "menubody card hidden", role: "menu" }, TYPES.map((t) => h("button", { class: "btn ghost", role: "menuitem",
     onclick: () => { st.type = t.key; st.typeChosen = true; state.type = t.key; try { localStorage.setItem("vyru.type", t.key); } catch (e) { /* private */ } st.chosen = {}; show("home"); } }, t.key, h("span", { class: "muted small" }, ` — ${t.line}`))));
@@ -35,7 +35,7 @@ SCREENS.home = (c) => {
   const clip = filePicker("📎", "image/*,video/*,audio/*", async (files) => {
     const got = await uploadFiles(files);
     const pic = got.find((g) => g.item);
-    if (pic) { st.starting = { id: pic.item, name: pic.name }; show("home"); toast("Added. Say what to make from it, or what to change."); }
+    if (pic) { st.starting = { id: pic.item, name: pic.name, fresh: true }; show("home"); toast("Added. Say what to make from it, or what to change."); }
   }, true);
   clip.querySelector("button").setAttribute("aria-label", "Add pictures, videos or sounds");
   clip.querySelector("button").classList.add("icon");
@@ -45,9 +45,14 @@ SCREENS.home = (c) => {
   const bar = h("div", { class: "homebar", id: "homebar" }, plus, tag, input, mic, clip, go);
   // up-arrow brings back what you typed before (per project; a private project's words stay out)
   let back = -1;
+  const dropAttachment = () => {   // × on a picture you attached and didn't use: it isn't kept
+    const s0 = st.starting; st.starting = null;
+    if (s0 && s0.fresh) api("library/delete", { ids: [s0.id] }, { quiet: true }).then(() => toast("Taken off; the picture is in Recently deleted.",
+      { undo: true, action: { label: "Undo", run: async () => { await api("library/restore", { ids: [s0.id] }); st.starting = { ...s0 }; show("home"); } } })).catch(() => {});
+  };
   input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { e.preventDefault(); submit(); }
-    else if (e.key === "Escape") { input.value = ""; st.starting = null; $("plan-home")?.replaceChildren(); }
+    if (e.key === "Escape") { input.value = ""; input.fit(); dropAttachment(); $("plan-home")?.replaceChildren(); }
+    else if (input.value.includes("\n")) { /* several lines: the arrows move in the text */ }
     else if (e.key === "ArrowUp") { const hist = promptHistory(); if (!hist.length) return; e.preventDefault(); back = Math.min(back + 1, hist.length - 1); input.value = hist[back]; }
     else if (e.key === "ArrowDown") { const hist = promptHistory(); if (back <= 0) { back = -1; input.value = ""; return; } e.preventDefault(); back -= 1; input.value = hist[back]; }
   });
@@ -73,7 +78,7 @@ SCREENS.home = (c) => {
       });
       return sel;
     }), st.starting ? h("span", { class: "chip on" }, h("img", { class: "mini", src: `/api/library/${st.starting.id}/image`, alt: "" }), `Starting from: ${shortValue(st.starting.name, 30)}`,
-      h("button", { class: "linkbtn", "aria-label": "Don't start from it", onclick: () => { st.starting = null; show("home"); } }, " ×")) : null,
+      h("button", { class: "btn ghost small", "aria-label": "Don't start from it", title: "Take this picture off", onclick: () => { dropAttachment(); show("home"); } }, "✕ Remove")) : null,
     st.reference ? h("span", { class: "chip on" }, `In the style of: ${shortValue(st.reference.name, 30)}`,
       h("button", { class: "linkbtn", "aria-label": "Stop using it as the style", onclick: () => { st.reference = null; show("home"); } }, " ×")) : null);
     st.words = Object.fromEntries(groups.map(([l, , w]) => [l, w]));
@@ -97,8 +102,9 @@ SCREENS.home = (c) => {
     if (!text) return input.focus();
     rememberPrompt(text);
     if (st.starting) {   // say what to change in the picture you started from
+      st.starting.fresh = false;   // used: it's kept
       const res = await api(`library/${st.starting.id}/change`, { change: text, project: state.project });
-      input.value = ""; st.starting = null; started(res, "Changing it"); show("home"); return;
+      input.value = ""; st.starting = null; started(res, "Changing it — it shows under Just made when it's ready"); show("home"); return;
     }
     const looksLikeQuestion = /\?\s*$/.test(text) && !st.typeChosen;
     if (T.key === "Question" || looksLikeQuestion) return answerQuestion(text);
@@ -236,9 +242,10 @@ async function homeLists(box) {
       h("div", { class: "row" }, TYPES.slice(0, 3).map((t) => h("button", { class: "chip", onclick: () => { st.type = t.key; st.typeChosen = true; state.type = t.key; show("home"); setTimeout(() => { $("cmd").value = t.ex; $("cmd").focus(); }, 0); } }, t.ex)))));
   }
   if (d.left_off.length) parts.push(h("div", { class: "leftoff" }, h("span", { class: "muted small" }, "Pick up where you left off:"),
-    d.left_off.map((l) => h("button", { class: "chip", onclick: () => { if (l.project) { setProject(l.project); show("book", l.project); } else { state.video = l.video; show("videos"); } } }, `${l.what} · ${l.name}`))));
+    d.left_off.map((l) => h("button", { class: "chip", onclick: () => { if (l.project) { setProject(l.project); show("book", l.project); } else { show("videos", { id: l.video }); } } },
+      l.cover ? h("img", { src: l.cover, alt: "", draggable: "false" }) : null, `${l.what}: ${l.name}`))));
   if (d.to_look_at) parts.push(h("button", { class: "lookat", onclick: () => show("review", { ids: d.look_ids }) },
-    h("strong", {}, `${d.to_look_at} to look at`), h("span", { class: "muted small" }, " — pictures that didn't pass their checks after the automatic redraws")));
+    h("strong", {}, lookWords(d.look_kinds, d.to_look_at)), h("span", { class: "muted small" }, " — Vyru wasn't sure about them. Open them to keep them or make them again.")));
   const tiles = [...running.map((j) => h("div", { class: "tile working", role: "status" }, h("span", { class: "tpic" }, h("span", { class: "ticon" }, "…")),
       h("span", { class: "tname" }, j.title), h("span", { class: "muted small live-timer", "data-started": j.started || Date.now() / 1000, "data-progress": j.progress || 0 }, j.state === "queued" ? "up next" : ""),
       j.note ? h("span", { class: "small warn" }, friendly(j.note)) : null)),
@@ -247,6 +254,18 @@ async function homeLists(box) {
     h("button", { class: "btn ghost", onclick: () => state.project ? show("project", state.project) : show("project", "mystuff") }, "See everything")),
     h("div", { class: "onerow" }, tiles)));
   box.replaceChildren(...parts);
+}
+
+// "2 videos to look at", "1 picture and 1 video to look at" (it said "pictures" for videos)
+function lookWords(k, n) {
+  k = k || {};
+  const parts = [k.picture ? plural(k.picture, "picture", "pictures") : "", k.video ? plural(k.video, "video", "videos") : ""].filter(Boolean);
+  return `${parts.length ? parts.join(" and ") : plural(n, "thing", "things")} to look at`;
+}
+
+// plain words for an older check's technical reason
+function plainWhy(why, isVideo) {
+  return (why || []).map((w) => /^Faces drift from the reference/.test(w) ? (isVideo ? "Vyru thinks a face may have changed in this clip." : "Vyru thinks a face may have changed.") : w);
 }
 
 // a result with three actions: Again, Change, More
@@ -315,17 +334,22 @@ SCREENS.review = async (c, arg) => {
       h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => show("home") }, "Back to Home")))); return; }
     const it = await api(`library/${ids[k]}`).catch(() => null);
     if (!it) { ids.splice(k, 1); return draw(); }
-    const why = ((it.data || {}).checks || {}).why || [];
-    const reason = h("input", { class: "grow", "aria-label": "What's not right", placeholder: "What's not right? (optional, it's used for the redraw)" });
+    const isVideo = !!(it.file_counts || {}).video;
+    const why = plainWhy(((it.data || {}).checks || {}).why, isVideo);
+    const reason = h("input", { class: "grow", "aria-label": "What's not right", placeholder: "What's not right? (optional, it's used when it's made again)" });
     const next = () => { k += 1; draw(); };
     box.replaceChildren(h("section", { class: "card review" },
-      h("div", { class: "row between" }, h("span", { class: "muted" }, `${k + 1} of ${ids.length}`), h("button", { class: "btn ghost", onclick: () => show("home") }, "Stop looking")),
-      h("button", { class: "bigpic", onclick: () => viewer(`/api/library/${it.id}/image`, it.name) }, h("img", { src: `/api/library/${it.id}/image`, alt: it.name })),
+      h("div", { class: "row between" }, h("span", { class: "muted" }, `${k + 1} of ${ids.length}${it.project_name ? ` · in ${it.project_name}` : ""}`), h("button", { class: "btn ghost", onclick: () => show("home") }, "Stop looking")),
+      h("h3", {}, it.name),
+      isVideo ? h("video", { controls: true, preload: "metadata", class: "player", src: `/api/library/${it.id}/file/video/0`, "aria-label": it.name })
+        : h("button", { class: "bigpic", onclick: () => viewer(`/api/library/${it.id}/image`, it.name) }, h("img", { src: `/api/library/${it.id}/image`, alt: it.name })),
       h("p", {}, why.length ? why.join(" · ") : "It waits for your look."),
+      h("p", { class: "muted small" }, "If it looks right to you, press Keep it."),
       h("div", { class: "row" },
         h("button", { class: "btn primary", onclick: async () => { await api(`review/${it.id}/accept`, {}); next(); } }, "Keep it"),
-        h("button", { class: "btn", onclick: () => { state.autoFix = it.id; openItem(it.id); } }, "Fix a spot"),
-        h("button", { class: "btn", onclick: async () => { started(await api(`library/${it.id}/not_right`, { reason: reason.value.trim() }), "Drawing it again"); next(); } }, "Draw it again"),
+        isVideo ? null : h("button", { class: "btn", onclick: () => { state.autoFix = it.id; openItem(it.id); } }, "Fix a spot"),
+        h("button", { class: "btn", onclick: async () => { started(await api(`library/${it.id}/not_right`, { reason: reason.value.trim() }), isVideo ? "Making it again" : "Drawing it again"); next(); } }, isVideo ? "Make it again" : "Draw it again"),
+        h("button", { class: "btn ghost", onclick: () => openItem(it.id) }, "Open it"),
         h("button", { class: "btn ghost", onclick: next }, "Skip")),
       h("div", { class: "row" }, reason)));
     box.querySelector(".btn.primary").focus();

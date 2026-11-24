@@ -39,6 +39,7 @@ SCREENS.projects = async (c) => {
 
 // one project: its things, grouped the way they were made; select, move, tag, delete; private; pack away; delete
 SCREENS.project = async (c, pid) => {
+  await state.leaving;
   pid = pid || state.project || "mystuff";
   let p;
   try { p = await api(`projects/${pid}`); } catch (e) { show("projects"); return; }
@@ -80,9 +81,16 @@ SCREENS.project = async (c, pid) => {
           h("button", { class: "btn ghost", onclick: () => useFromOther(pid, reload) }, "Use from another project…"),
           !p.my_stuff ? h("button", { class: "btn ghost", onclick: pack }, "Pack away (free its space)") : null,
           !p.my_stuff ? h("button", { class: "btn danger-ghost", onclick: del }, "Delete the project…") : null)))),
-    p.my_stuff ? h("h3", {}, "My stuff") : h("div", { class: "row" }, rename, h("label", { class: "row small" }, priv, "Private")),
+    p.my_stuff ? h("div", { class: "row" }, h("h3", { class: "grow" }, "My stuff"), h("label", { class: "row small", title: "Keeps what's in My stuff out of Home, search, covers and typing history" }, priv, "Private"))
+      : h("div", { class: "row" }, rename, h("label", { class: "row small" }, priv, "Private")),
     h("p", { class: "muted small" }, [plural(p.items, "thing", "things"), gb(p.bytes), p.my_stuff ? "what you make with no project open lands here" : ""].filter(Boolean).join(" · ")),
-    p.to_look_at ? h("button", { class: "lookat", onclick: () => show("review") }, h("strong", {}, `${p.to_look_at} to look at`)) : null);
+    p.to_look_at ? h("button", { class: "lookat", onclick: () => show("review") }, h("strong", {}, lookWords(p.look_kinds, p.to_look_at)),
+      h("span", { class: "muted small" }, " — Vyru wasn't sure about them. Open them to keep them or make them again.")) : null);
+  // this project's videos first: open one to keep working on it, or start a new one here
+  head.after(h("section", { class: "card" }, h("div", { class: "row between" }, h("h4", {}, "Videos"),
+      h("button", { class: "btn", onclick: () => newVideoDialog({ project: pid }) }, "New video")),
+    (p.videos || []).length ? h("div", { class: "pgrid" }, p.videos.map((v) => videoCard({ ...v, project_name: p.name, cover: v.has_cover ? `/api/videos/${v.id}/cover?v=${Math.round(v.updated)}` : null }, reload)))
+      : h("p", { class: "muted small" }, "No videos in this project yet.")));
 
   const items = await api(`projects/${pid}/items?limit=2000`);
   const q = h("input", { "aria-label": "Find in this project", placeholder: "Find in this project (words, who's in it)" });

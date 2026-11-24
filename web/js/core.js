@@ -34,17 +34,19 @@ async function api(path, body, opts = {}) {
 }
 
 // plain words for the programs behind Vyru (beginners' test, 23 Nov 2026)
+// (24 Nov 2026: "the part of Vyru that makes pictures and videos" confused more than "ComfyUI"; the messages now name
+// the program and say what it is themselves)
 function friendly(text) {
   if (!text) return text;
-  return String(text).replace(/ComfyUI|Comfy Desktop/g, "the part of Vyru that makes pictures and videos")
-    .replace(/Ollama/g, "the part of Vyru that runs Gemma").replace(/the graphics card/g, "your computer's full power");
+  return String(text).replace(/Comfy Desktop/g, "ComfyUI").replace(/the graphics card/g, "your computer's full power");
 }
 
 // ------------------------------------------------------------------ words and times (in this PC's own format)
 const LABELS = { manhwa: "Manhwa", anime: "Anime", realistic: "Realistic", cartoon: "Cartoon", painted: "Painted",
   matte: "Matte", satin: "Satin", honed: "Honed", polished: "Polished", landscape: "TV / computer", vertical: "Phone", square: "Square post",
   auto: "Automatic", ask: "Ask me first", off: "Off", on: "On", fewer: "Fewer", normal: "Normal", more: "More", cpu: "Processor",
-  gpu: "Graphics card", daily: "Daily", weekly: "Weekly", never: "Never", monthly: "Monthly", dark: "Dark", light: "Light" };
+  gpu: "Graphics card", daily: "Daily", weekly: "Weekly", never: "Never", monthly: "Monthly", dark: "Dark", light: "Light",
+  original: "Your video's own sound", model: "The video model's sound", none: "Silence" };
 const cap = (s) => LABELS[s] || (s ? String(s)[0].toUpperCase() + String(s).slice(1) : "");
 const STYLES = ["manhwa", "anime", "realistic", "cartoon", "painted"];
 const dateText = (t) => t ? new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: new Date(t * 1000).getFullYear() === new Date().getFullYear() ? undefined : "numeric" }) : "";
@@ -86,7 +88,7 @@ document.addEventListener("pointerdown", (e) => { if (toastSticky && !toastStick
 
 // "Start it" for the part of Vyru that makes pictures (Comfy Desktop) or runs Gemma (Ollama), when it can be found
 function startButton(text) {
-  const which = /pictures and videos/.test(text) ? "comfyui" : /Gemma/.test(text) ? "ollama" : null;
+  const which = /ComfyUI|picture and video maker|pictures and videos/.test(text) ? "comfyui" : /Ollama|Gemma/.test(text) ? "ollama" : null;
   if (!which) return null;
   return h("button", { class: "btn", onclick: async () => { const r = await api("services/start", { name: which });
     toast(r.started ? "Starting it — this can take a minute. Then try again." : r.note); } }, "Start it");
@@ -118,6 +120,16 @@ function filePicker(label, accept, onPick, multiple = false) {
   const wrap = h("span", { class: "filepick" }, h("button", { class: "btn", type: "button", onclick: () => input.click() }, label), input);
   wrap.input = input;
   return wrap;
+}
+
+// a text box that grows with what you type (Enter sends, Shift+Enter starts a new line)
+function growBox(attrs, onEnter) {
+  const box = h("textarea", { rows: 1, class: "growbox", ...attrs });
+  const fit = () => { box.style.height = "auto"; box.style.height = Math.min(box.scrollHeight, 220) + "px"; };
+  box.addEventListener("input", fit);
+  box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); onEnter(); } });
+  box.fit = fit;
+  return box;
 }
 
 // dialogs keep the keyboard inside until they close, then give it back
@@ -240,7 +252,7 @@ function progressToast(label) {
 function pictureSrc(i) { return `/api/library/${i.id}/image`; }
 function tile(i, opts = {}) {
   const pic = h("span", { class: "tpic" }, h("span", { class: "ticon", "aria-hidden": "true" }, TYPE_ICON[i.type] || "▣"));
-  if (i.picture !== false) { const img = h("img", { src: pictureSrc(i), alt: "", loading: "lazy", onerror: () => img.remove() }); pic.prepend(img); }
+  if (i.picture !== false) { const img = h("img", { src: pictureSrc(i), alt: "", loading: "lazy", draggable: "false", onerror: () => img.remove() }); pic.prepend(img); }
   const badges = [i.versions > 1 ? `${i.versions} versions` : "", i.review ? "to look at" : "", i.locked ? "protected" : "", i.builtin ? "comes with Vyru" : ""].filter(Boolean);
   const meta = opts.meta !== undefined ? opts.meta : [i.type, dateText(i.taken || i.created)].filter(Boolean).join(" · ");
   const sel = state.select;
@@ -399,6 +411,13 @@ const RAIL_OF = { project: "projects", book: "books", item: "library", search: "
 const SCREENS = {};
 
 function show(screen, arg = null) {
+  // leaving a screen: an empty new video isn't kept; a picture attached on Home but never used goes to Recently deleted
+  if (state.leave) { const f = state.leave; state.leave = null; try { state.leaving = Promise.resolve(f()).catch(() => {}); } catch (e) { /* only tidying */ } }
+  if (screen !== "home" && state.home && state.home.starting && state.home.starting.fresh) {
+    const s0 = state.home.starting; state.home.starting = null;
+    api("library/delete", { ids: [s0.id] }, { quiet: true }).then(() => toast(`The picture you attached (${s0.name}) wasn't used, so it's in Recently deleted.`,
+      { undo: true, action: { label: "Undo", run: async () => { await api("library/restore", { ids: [s0.id] }); toast("Brought back."); } } })).catch(() => {});
+  }
   state.screen = screen; state.arg = arg; state.select = null;
   const railOn = RAIL_OF[screen] !== undefined ? RAIL_OF[screen] : screen;
   document.querySelectorAll(".ri[data-screen]").forEach((b) => {
@@ -491,9 +510,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     if ($("pause-all").dataset.paused) { await api("resume-all", {}); await refreshStatus(); toast(state.status.paused.length ? pauseText(state.status) + "." : "Carrying on."); }
     else { await api("pause-all", {}); refreshStatus(); toast("Everything is paused, and your computer's full power is free."); }
   });
-  // drop files anywhere: they go into the open project
+  // drop files from your PC anywhere: they go into the open project. Dragging Vyru's own pictures never makes a copy
+  // (a real report, 24 Nov 2026: three copies called "image" appeared after dragging thumbnails around)
+  let innerDrag = false;
+  document.addEventListener("dragstart", () => { innerDrag = true; }, true);
+  document.addEventListener("dragend", () => { innerDrag = false; }, true);
   document.addEventListener("dragover", (e) => { if (e.dataTransfer && [...e.dataTransfer.types].includes("Files")) e.preventDefault(); });
   document.addEventListener("drop", async (e) => {
+    if (innerDrag || (e.dataTransfer && [...e.dataTransfer.types].includes("application/x-vyru-items"))) { innerDrag = false; if (!e.defaultPrevented) e.preventDefault(); return; }
     if (!e.dataTransfer || !e.dataTransfer.files.length || e.defaultPrevented) return;
     e.preventDefault();
     const got = await uploadFiles([...e.dataTransfer.files]);

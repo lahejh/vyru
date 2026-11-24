@@ -220,7 +220,21 @@ def transcribe(job: dict) -> dict:
     raise RuntimeError(first_error)
 
 
-TASKS = {"voice": voice, "transcribe": transcribe}
+def speech_spans(job: dict) -> dict:
+    """Where people speak in a sound (faster-whisper's own voice finder, on the processor; no speech model needed).
+    Carry-on uses the rest as the video's background sound."""
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+    audio = read_wav16k(job["audio"])
+    opts = VadOptions(min_silence_duration_ms=300, speech_pad_ms=200)
+    try:
+        found = get_speech_timestamps(audio, opts)
+    except TypeError:   # older faster-whisper: options as words
+        found = get_speech_timestamps(audio, vad_options=opts)
+    return {"ok": True, "spans": [[round(t["start"] / 16000, 3), round(t["end"] / 16000, 3)] for t in found],
+            "seconds": round(len(audio) / 16000, 3)}
+
+
+TASKS = {"voice": voice, "transcribe": transcribe, "speech_spans": speech_spans}
 
 
 def serve_speech(model_dir: str) -> int:

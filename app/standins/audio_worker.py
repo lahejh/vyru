@@ -11,6 +11,11 @@ def main(path):
     job = json.loads(Path(path).read_text(encoding="utf-8"))
     if job.get("text") == "FAIL":
         result = {"ok": False, "error": "RuntimeError: made-up failure"}
+    elif job["task"] == "speech_spans":   # made-up: speech in the first half of whatever it's given
+        import wave
+        with wave.open(job["audio"], "rb") as w:
+            secs = w.getnframes() / float(w.getframerate())
+        result = {"ok": True, "spans": [[0.0, round(secs / 2, 3)]], "seconds": round(secs, 3)}
     elif job["task"] == "voice":
         Path(job["out"]).write_bytes(sample_wav(1.0 + len(job["text"]) / 40, 24000))
         result = {"ok": True, "file": job["out"], "seconds": 1.0, "device": "standin", "sample": job.get("sample", ""),

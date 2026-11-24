@@ -148,26 +148,50 @@ def do_next(app, jid: str) -> dict:
 
 # ------------------------------------------------------------------ starting Comfy Desktop or Ollama ("Start it")
 
-def _candidates(name: str) -> list[Path]:
+def _candidates(name: str, app=None) -> list[Path]:
+    """Where the program may be: your own setting first, the usual install folders, any program folder whose name has
+    it in it, then its Start-menu shortcut (a real case, 24 Nov 2026: Comfy Desktop wasn't in the folders listed
+    before, so "Start it" found nothing)."""
     local = Path(os.environ.get("LOCALAPPDATA", ""))
+    roaming = Path(os.environ.get("APPDATA", ""))
     prog = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+    common = Path(os.environ.get("ProgramData", r"C:\ProgramData"))
+    out: list[Path] = []
+    own = str((app.settings.get("comfy_exe") if app is not None and name == "comfyui" else "") or "")
+    if own:
+        out.append(Path(own))
     if name == "comfyui":
-        return [local / "Programs" / "@comfyorgcomfyui-electron" / "ComfyUI.exe", local / "Programs" / "comfyui-electron" / "ComfyUI.exe",
-                local / "Programs" / "ComfyUI" / "ComfyUI.exe", prog / "ComfyUI" / "ComfyUI.exe"]
+        out += [local / "Programs" / "@comfyorgcomfyui-electron" / "ComfyUI.exe", local / "Programs" / "comfyui-electron" / "ComfyUI.exe",
+                local / "Programs" / "ComfyUI" / "ComfyUI.exe", local / "Programs" / "Comfy Desktop" / "Comfy Desktop.exe",
+                local / "Programs" / "comfy-desktop" / "Comfy Desktop.exe", prog / "ComfyUI" / "ComfyUI.exe"]
+        for base in (local / "Programs", prog):
+            try:
+                for d in base.glob("*omfy*"):
+                    out += [x for x in d.glob("*.exe") if "omfy" in x.name and "nins" not in x.name.lower()]
+            except OSError:
+                pass
+        for menu in (roaming / "Microsoft" / "Windows" / "Start Menu" / "Programs", common / "Microsoft" / "Windows" / "Start Menu" / "Programs"):
+            try:
+                out += sorted(menu.rglob("*omfy*.lnk"))
+            except OSError:
+                pass
     if name == "ollama":
-        return [local / "Programs" / "Ollama" / "ollama app.exe", prog / "Ollama" / "ollama app.exe"]
-    return []
+        out += [local / "Programs" / "Ollama" / "ollama app.exe", prog / "Ollama" / "ollama app.exe"]
+    return out
 
 
 def start_service(app, name: str) -> dict:
-    words = {"comfyui": "the part of Vyru that makes pictures and videos (Comfy Desktop)", "ollama": "the part that runs Gemma (Ollama)"}
+    words = {"comfyui": "ComfyUI (the picture and video maker)", "ollama": "Ollama (where Gemma runs)"}
     if name not in words:
         raise Refused(400, "Vyru doesn't know that program.")
-    exe = next((p for p in _candidates(name) if p.is_file()), None)
+    exe = next((p for p in _candidates(name, app) if p.is_file()), None)
     if os.name != "nt" or not exe:
         return {"started": False, "note": f"Vyru couldn't find {words[name]} to start it. Open it from the Start menu."}
-    subprocess.Popen([str(exe)], cwd=str(exe.parent), creationflags=0x00000008 | 0x00000200)   # detached, own group
-    app.log.write("service_started", name=name)
+    if exe.suffix.lower() == ".lnk":
+        os.startfile(str(exe))   # noqa: S606 - the program's own Start-menu shortcut
+    else:
+        subprocess.Popen([str(exe)], cwd=str(exe.parent), creationflags=0x00000008 | 0x00000200)   # detached, own group
+    app.log.write("service_started", name=name, how=exe.suffix.lower())
     return {"started": True}
 
 

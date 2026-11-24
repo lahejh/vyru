@@ -24,18 +24,48 @@ def _chapters_bin(app, pid: str) -> Path | None:
     return (folder / "story" / "deleted") if folder else None
 
 
-def delete_video(app, tid: str) -> None:
-    """A video in progress into Recently deleted (its clips stay where they are)."""
+def delete_video(app, tid: str, with_project: str | None = None) -> None:
+    """A video in progress into Recently deleted (its clips stay where they are). with_project: it went with its
+    project, so it's shown with the project and comes back with it."""
     tid = "".join(c for c in str(tid) if c.isalnum())
     folder = app.paths.data / "timelines"
     src = folder / f"{tid}.json"
     if not src.is_file():
         raise KeyError(tid)
+    from .videos import pending   # what was still being made for it stops too (deleted means deleted)
+    for p in pending(app, tid):
+        app.runner.stop_job(p["job"])
     dest = _videos_bin(app)
     dest.mkdir(parents=True, exist_ok=True)
     for f in folder.glob(f"{tid}*"):
         shutil.move(str(f), str(dest / f.name))
     (dest / f"{tid}.deleted").write_text(str(time.time()), encoding="utf-8")
+    if with_project:
+        (dest / f"{tid}.project").write_text(with_project, encoding="utf-8")
+
+
+def _with_project(app, tid: str) -> str | None:
+    f = _videos_bin(app) / f"{tid}.project"
+    return f.read_text(encoding="utf-8").strip() if f.is_file() else None
+
+
+def restore_project_videos(app, pid: str) -> int:
+    d = _videos_bin(app)
+    n = 0
+    for mark in (d.glob("*.project") if d.is_dir() else []):
+        if mark.read_text(encoding="utf-8").strip() == pid:
+            mark.unlink(missing_ok=True)
+            n += _restore_video(app, mark.stem)
+    return n
+
+
+def forget_project_videos(app, pid: str) -> int:
+    d = _videos_bin(app)
+    n = 0
+    for mark in (list(d.glob("*.project")) if d.is_dir() else []):
+        if mark.read_text(encoding="utf-8").strip() == pid:
+            n += _forget_video(app, mark.stem)
+    return n
 
 
 def _deleted_videos(app) -> list[dict]:
@@ -50,6 +80,8 @@ def _deleted_videos(app) -> list[dict]:
             when = float(mark.read_text(encoding="utf-8") or 0)
         except (OSError, ValueError):
             continue
+        if _with_project(app, tid):
+            continue   # shown (and brought back) with its project
         out.append({"id": tid, "name": data.get("name", "Video"), "deleted_at": when, "project_id": data.get("project_id")})
     return sorted(out, key=lambda x: -x["deleted_at"])
 

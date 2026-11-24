@@ -274,6 +274,8 @@ def route(app, method: str, path: str, query: dict, body: dict, raw: bytes | Non
             asked = (item.get("recipe") or {}).get("asked") or {}
             words = asked.get("prompt") or asked.get("change") or asked.get("motion") or ""
             item["description"] = f"Asked for: {words}" if isinstance(words, str) and words else ""
+            prow = app.db.one("SELECT name FROM projects WHERE id=?", (item.get("project_id") or "",)) if item.get("project_id") else None
+            item["project_name"] = prow["name"] if prow else ("Shared" if item.get("shared") else None)
             return item
         if len(parts) == 5 and parts[0] == "library" and parts[2] == "file":
             item = app.library.get(parts[1])
@@ -690,14 +692,32 @@ def _timeline_get(app, tid, rest):
         _, c = t.find(rest[1])
         if not c.get("src"):
             raise ApiError(404, "That clip is text.")
+        if c.get("item") and not app.library.get(c["item"]) and app.library.get(c["item"], deleted=True):
+            raise ApiError(404, "That clip was deleted.")
         return FileReply(Path(c["src"]))
     raise ApiError(404, "Unknown address.")
+
+
+def _name_after_first(app, t, name: str) -> None:
+    """A video still called "New video" takes the name of the first thing put in it (a real report, 24 Nov 2026:
+    every video in the list was called New video)."""
+    if t.data.get("name") in ("New video", "", None) and name:
+        t.data["name"] = str(name)[:60]
+        t.save()
 
 
 def _timeline_post(app, tid, op, body):
     from .timeline import Timeline
     t = Timeline.load(app, tid)
     num = lambda k, d=None: float(body[k]) if body.get(k) not in (None, "") else d  # noqa: E731
+    t.doing = {"add": "add", "text": "add text", "move": "move", "trim": "trim", "split": "split", "remove": "remove",
+               "set": "change", "shape": "change the shape", "fit": "change the fit"}.get(op, "")
+    if op in ("move", "trim", "split", "remove", "set") and body.get("clip"):
+        try:
+            _, c = t.find(str(body["clip"]))
+            t.doing += " " + (c.get("text") or _clip_name(app, c))[:30]
+        except Exception:  # noqa: BLE001 - the label is only words
+            pass
     if op == "add":
         src = body.get("path")
         item = app.library.get(str(body.get("item") or "")) if body.get("item") else None
@@ -713,7 +733,9 @@ def _timeline_post(app, tid, op, body):
             suffix = Path(src).suffix.lower()
             track = "video" if suffix in (".mp4", ".mov", ".webm", ".mkv", ".png", ".jpg", ".jpeg", ".webp") else (
                 "voice" if item and "voice" in item["tags"] else "effects" if item and "effects" in item["tags"] else "music")
+        t.doing = "add " + (item["name"][:30] if item else Path(src).stem[:30])
         t.add_clip(track, src, num("start"), num("seconds"), item=item["id"] if item else None)
+        _name_after_first(app, t, item["name"] if item else Path(src).stem)
     elif op == "text":
         t.add_text(body.get("track", "titles"), str(body.get("text", "")), num("start", 0.0), num("end", 3.0),
                    body.get("position", "bottom"))
@@ -778,8 +800,9 @@ def _timeline_post(app, tid, op, body):
                 "burn_subtitles": body.get("burn_subtitles", True)}}]
             weight = "heavy"
         tonight = bool(body.get("overnight")) and weight == "heavy"
-        jid = app.jobs.create({"preview": "Timeline preview", "render": "Timeline render",
-                               "transcribe": "Subtitles from voice"}[op], steps, weight,
+        name = t.data.get("name") or "the video"
+        jid = app.jobs.create({"preview": f"Exact version of {name}", "render": f"Saving {name}",
+                               "transcribe": f"Subtitles for {name}"}[op][:80], steps, weight,
                               project_id=t.data.get("project_id"), start_now=not tonight, overnight=tonight)
         app.runner.publish_job(jid)
         return {"job": jid, "tonight": tonight}
@@ -790,7 +813,7 @@ def _timeline_post(app, tid, op, body):
 
 LIBRARY_ACTIONS = ("pick", "lock", "unlock", "favourite", "export", "again", "variations", "rename", "change", "not_right",
                    "lora_package", "test_grid", "try_again", "remove", "fix", "extend", "restyle", "outfit", "voice",
-                   "animate", "carry_on", "smooth", "card", "more_options", "test_line", "upscale", "cutout")
+                   "animate", "carry_on", "smooth", "card", "more_options", "test_line", "upscale", "cutout", "crop")
 
 
 def _plain_error(e: Exception) -> str:
@@ -853,6 +876,36 @@ def _item_picture(item) -> str | None:
             if Path(f).suffix.lower() in PICTURE_EXT and Path(f).is_file():
                 return f
     return None
+
+
+def crop_picture(app, item: dict, box) -> str:
+    """A crop as a new version of the picture (stacked under it, like other apps keep an edited copy)."""
+    from PIL import Image
+    if item["files"].get("video") or not item["files"].get("image"):
+        raise ApiError(409, "Cropping works on pictures. For a clip, trim it in Videos.")
+    try:
+        x0, y0, x1, y1 = [min(max(float(v), 0.0), 1.0) for v in box]
+    except (TypeError, ValueError):
+        raise ApiError(400, "Drag over the part of the picture to keep.") from None
+    if x1 - x0 < 0.02 or y1 - y0 < 0.02:
+        raise ApiError(400, "That part is too small. Drag over the part of the picture to keep.")
+    src = Path(item["files"]["image"][0])
+    folder = app.project_folder(item.get("project_id") or "mystuff") or src.parent
+    folder = Path(folder) / "results"
+    folder.mkdir(parents=True, exist_ok=True)
+    out = folder / f"{src.stem}_crop.png"
+    n = 1
+    while out.exists():
+        out = folder / f"{src.stem}_crop{n}.png"
+        n += 1
+    with Image.open(src) as im:
+        w, h = im.size
+        im.crop((round(x0 * w), round(y0 * h), round(x1 * w), round(y1 * h))).save(out)
+    iid = app.library.add("result", f"{item['name']} (cropped)"[:80], recipe={"edit": "crop", "source": str(src),
+                          "asked": {"image": item["id"], "box": [x0, y0, x1, y1]}}, files={"image": [str(out)]},
+                          tags=["made", "edit", "crop"], stack_of=item["id"], project_id=item.get("project_id"))
+    app.log.write("cropped")
+    return iid
 
 
 def _item_links(app, item) -> tuple[dict | None, list[dict]]:
@@ -933,6 +986,8 @@ def _jobs_view(app) -> list[dict]:
     for s in app.db.query(f"SELECT job_id, idx, name, state, result, started, finished FROM steps WHERE job_id IN ({marks}) "
                           "ORDER BY job_id, idx", ids):
         steps.setdefault(s["job_id"], []).append(s)
+    videos = {r["job_id"]: r["params"] for r in app.db.query(   # a video's jobs show the video's picture
+        f"SELECT job_id, params FROM steps WHERE job_id IN ({marks}) AND params LIKE '%\"timeline\"%'", ids)}
     for j in jobs:
         st = steps.get(j["id"], [])
         j["steps_total"] = len(st)
@@ -954,9 +1009,23 @@ def _jobs_view(app) -> list[dict]:
     if every:
         marks = ",".join("?" * len(every))
         gone = {r["id"] for r in app.db.query(f"SELECT id FROM items WHERE deleted=1 AND id IN ({marks})", tuple(every))}
+    names = {r["id"]: (r["name"], r["private"], r["deleted_at"]) for r in app.db.query("SELECT id, name, private, deleted_at FROM projects")}
     for j in jobs:
+        had = bool(j["items"])
         j["items"] = [i for i in j["items"] if i not in gone]
+        j["made_gone"] = had and not j["items"]   # what it made was deleted
         j["note"] = app.runner.notes.get(j["id"], "")   # what a running job waits for
+        pid = j.get("project_id") or "mystuff"
+        name, private, deleted_at = names.get(pid, ("My stuff", 0, 0))
+        j["project_id"], j["project_name"], j["project_gone"] = pid, name, bool(deleted_at)
+        j["cover"] = f"/api/library/{j['items'][-1]}/image" if j["items"] else None
+        if not j["cover"] and j["id"] in videos:
+            try:
+                tid = json.loads(videos[j["id"]]).get("timeline")
+            except ValueError:
+                tid = None
+            if tid and (app.paths.data / "timelines" / f"{tid}.json").is_file():
+                j["cover"] = f"/api/videos/{tid}/cover"
     return jobs
 
 
@@ -1078,10 +1147,19 @@ def _library_action(app, iid, action, body):
             params["prompt"] = (str(params.get("prompt") or "").rstrip(". ") + f". This time: {reason}").strip(". ")
         params["stack_of"] = iid
         app.library.retag(iid, add=["not_right"], remove=["review"])
+        edit = item["recipe"].get("edit")
         block = "video.extend" if item["recipe"].get("carried_on_from") else (
-            "video.animate" if item["recipe"].get("workflow") == "minimax_i2v" else "image.draw")
+            "video.animate" if item["recipe"].get("workflow") == "minimax_i2v" else
+            {"change": "edit.change", "fix_spot": "edit.fix_spot", "extend": "edit.extend", "restyle": "edit.restyle",
+             "outfit_swap": "edit.outfit_swap"}.get(edit, "image.draw"))
+        if reason:   # your reason goes where that kind of thing takes its words (a clip's motion, an edit's change)
+            key = "motion" if block.startswith("video.") else "change" if block.startswith("edit.") and asked.get("change") else None
+            if key:
+                if not asked.get("prompt"):
+                    params.pop("prompt", None)
+                params[key] = (str(asked.get(key) or "").rstrip(". ") + f". This time: {reason}").strip(". ")
         return job("Draw it again" if block == "image.draw" else "Make it again", block, params,
-                   "heavy" if block != "image.draw" else "standard")
+                   "heavy" if block.startswith("video.") else "standard")
     if action in ("again", "variations"):
         asked = dict(item["recipe"].get("asked") or {})
         if not asked:
@@ -1104,6 +1182,8 @@ def _library_action(app, iid, action, body):
         if block != "image.draw":
             params.pop("count", None)
         return job("Make again" if action == "again" else "Variations", block, params)
+    if action == "crop":   # keep part of a picture: made as a new version, the original stays
+        return {"id": crop_picture(app, item, body.get("box"))}
     if action in ("upscale", "cutout"):
         block, title = ("edit.upscale", "Upscale") if action == "upscale" else ("edit.remove_background", "Remove the background")
         return job(f"{title}: {name}"[:80], block, {"images": [iid], "style": (item["recipe"].get("asked") or {}).get("style")})

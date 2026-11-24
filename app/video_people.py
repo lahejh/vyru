@@ -808,3 +808,92 @@ def quick_typical(app, video: Path, duration: float, folder: Path, n: int = 6) -
         if f.is_file():
             stats.append(frame_stats(load_rgb(f)))
     return typical_stats(stats)
+
+
+# ------------------------------------------------------------------ the video's own background sound
+
+def _speech_spans(app, wav16: Path) -> list[list[float]] | None:
+    """Where people speak, from the audio helper (processor only, so the card isn't touched). None if it can't say."""
+    import subprocess
+    import tempfile
+    from .audio_blocks import audio_command
+    try:
+        cmd = audio_command(app)
+    except Exception:  # noqa: BLE001 - no audio environment
+        return None
+    with tempfile.TemporaryDirectory(prefix="vyru-vad-") as tmp:
+        job, res = Path(tmp) / "job.json", Path(tmp) / "result.json"
+        job.write_text(json.dumps({"task": "speech_spans", "audio": str(wav16), "result_file": str(res)}), encoding="utf-8")
+        try:
+            subprocess.run([*cmd, str(job)], capture_output=True, text=True, timeout=600, creationflags=media.NO_WINDOW)
+            out = json.loads(res.read_text(encoding="utf-8"))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+    return out.get("spans") if out.get("ok") else None
+
+
+def quiet_parts(spans: list[list[float]], length: float, pad: float = 0.25, least: float = 0.6) -> list[tuple[float, float]]:
+    """The stretches with nobody speaking, newest first (each at least `least` seconds)."""
+    talk = sorted((max(0.0, a - pad), min(length, b + pad)) for a, b in spans)
+    out, at = [], 0.0
+    for a, b in talk:
+        if a - at >= least:
+            out.append((at, a))
+        at = max(at, b)
+    if length - at >= least:
+        out.append((at, length))
+    return sorted(out, key=lambda x: -x[1])
+
+
+def background_sound(app, video: Path, until: float, seconds: float, folder: Path) -> Path | None:
+    """The video's own background sound for a new part of `seconds`: the stretches without speech from the minute
+    and a half before `until`, newest first, joined and looped with soft edges. None when the video has no sound or
+    nothing but speech (the new part is silent then: Vyru can't make new speech in the people's own voices).
+    Decided 24 Nov 2026: carried-on parts use the original sound, not the video model's made-up sound or music."""
+    video = Path(video)
+    if not media.has_audio(app, video):
+        return None
+    folder.mkdir(parents=True, exist_ok=True)
+    start = max(0.0, float(until) - 90.0)
+    length = max(0.0, float(until) - start)
+    if length < 0.6:
+        return None
+    wav16, full = folder / "bg16k.wav", folder / "bg.wav"
+    media.run_ffmpeg(app, ["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(video), "-vn", "-ac", "1", "-ar", "16000",
+                           "-c:a", "pcm_s16le", str(wav16)])
+    media.run_ffmpeg(app, ["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", str(video), "-vn", "-ac", "2", "-ar", "48000",
+                           "-c:a", "pcm_s16le", str(full)])
+    spans = _speech_spans(app, wav16)
+    if spans is None:
+        app.log.write("background_sound", found=False, why="no_voice_finder")
+        return None
+    parts, total = [], 0.0
+    for a, b in quiet_parts(spans, length):
+        parts.append((a, b))
+        total += b - a
+        if total >= seconds + 1:
+            break
+    if total < 1.0:
+        app.log.write("background_sound", found=False, why="all_speech")
+        return None
+    pieces = []
+    for k, (a, b) in enumerate(sorted(parts)):
+        f = folder / f"quiet_{k:02d}.wav"
+        fade = min(0.15, (b - a) / 4)
+        media.run_ffmpeg(app, ["-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(full), "-af",
+                               f"afade=t=in:d={fade:.3f},afade=t=out:st={max(0.0, b - a - fade):.3f}:d={fade:.3f}",
+                               "-c:a", "pcm_s16le", str(f)])
+        if f.is_file():
+            pieces.append(f)
+    if not pieces:
+        return None
+    listing = folder / "quiet.txt"
+    listing.write_text("".join(f"file '{p.as_posix()}'\n" for p in pieces), encoding="utf-8")
+    joined = folder / "quiet_joined.wav"
+    media.run_ffmpeg(app, ["-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(joined)])
+    out = folder / "background.wav"
+    media.run_ffmpeg(app, ["-stream_loop", "-1", "-i", str(joined), "-t", f"{seconds:.3f}", "-af",
+                           f"afade=t=in:d=0.3,afade=t=out:st={max(0.0, seconds - 0.6):.3f}:d=0.6", "-c:a", "pcm_s16le", str(out)])
+    app.log.write("background_sound", found=True, quiet_s=round(total, 1), pieces=len(pieces))
+    return out if out.is_file() else None
+

@@ -84,9 +84,14 @@ class StartingPoint(Base):
         self.assertAlmostEqual(res["started_at"], 2.0, delta=0.1)
         joined = media.probe(self.app, Path(res["files"][1]))["duration"]
         self.assertAlmostEqual(joined, 2.0 + 1.0, delta=0.3)   # the stand-in's new part is one second
+        self.assertEqual(len(res["items"]), 1)                       # one card: the whole video, the new part inside
         item = self.app.library.get(res["items"][0])
-        self.assertTrue(item["name"].startswith("Carried on from 0:02"))
+        self.assertEqual(item["name"], "made-up upload + 5 s")
+        self.assertEqual(item["files"]["video"], [res["files"][1]])
+        self.assertEqual(item["files"]["new_part"], [res["files"][0]])
+        self.assertIn("joined", item["tags"])
         self.assertEqual(item["recipe"]["people_from"]["until"], 2.0)
+        self.assertEqual(item["recipe"]["continues"], iid)
         prompt = list(self.comfy.prompts.values())[-1]["10"]["inputs"]["prompt"]
         self.assertIn("the made-up pattern spins", prompt)
 
@@ -117,7 +122,7 @@ class Pieces(Base):
             self.assertIn(beat, prompts[k])
         self.assertTrue(any(name.endswith("end_0.png") for name in self.comfy.uploads))   # piece 2 from piece 1's end
         self.assertTrue(any(name.endswith("end_1.png") for name in self.comfy.uploads))
-        self.assertEqual(len(res["items"]), 2)                         # the new part (one item) and the joined video
+        self.assertEqual(len(res["items"]), 1)                         # one card: the joined video, the new part inside
         new = media.probe(self.app, Path(res["files"][0]))["duration"]
         self.assertAlmostEqual(new, 3.0, delta=0.4)                    # three one-second stand-in pieces
         self.assertEqual(self.app.library.get(res["items"][0])["recipe"]["pieces"], 3)

@@ -333,7 +333,7 @@ class WaitInsteadOfFailTests(AppTestCase):
                     self.app.runner.run_next()
         self.assertEqual(self.app.jobs.get(jid)["state"], "done")
         self.assertEqual(calls["n"], 2)
-        self.assertIn("Waiting for ComfyUI", list(seen[0].values())[0])
+        self.assertIn("carries on by itself", list(seen[0].values())[0])
         self.assertEqual(self.app.runner.notes, {})
 
     def test_gives_up_with_a_clear_message(self):

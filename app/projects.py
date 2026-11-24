@@ -222,8 +222,23 @@ def delete(app, pid: str, typed: str) -> dict:
         app.db.execute("DELETE FROM items_fts WHERE id=?", (r["id"],))
         n += 1
     app.db.execute("UPDATE projects SET deleted_at=? WHERE id=?", (now, pid))
-    app.log.write("project_to_bin", items=n)
-    return {"items": n, "name": row["name"]}
+    # its videos in progress go with it (a real report, 24 Nov 2026: a video of a deleted project still played)
+    from .bin import delete_video
+    from .timeline import Timeline
+    videos = 0
+    for v in Timeline.all(app, pid, with_deleted_projects=True):
+        try:
+            delete_video(app, v["id"], with_project=pid)
+            videos += 1
+        except KeyError:
+            continue
+    # and what was still being made for it stops (it would land in a project that's gone)
+    stopped = 0
+    for r in app.db.query("SELECT id FROM jobs WHERE project_id=? AND state IN ('queued','running','waiting','paused')", (pid,)):
+        app.runner.stop_job(r["id"])
+        stopped += 1
+    app.log.write("project_to_bin", items=n, videos=videos, jobs_stopped=stopped)
+    return {"items": n, "name": row["name"], "videos": videos, "jobs": stopped}
 
 
 def restore(app, pid: str) -> bool:
@@ -237,6 +252,8 @@ def restore(app, pid: str) -> bool:
         with app.db.transaction() as db:
             app.library._reindex(db, item["id"], item["name"], item["tags"], item["data"], item["recipe"])
     app.db.execute("UPDATE projects SET deleted_at=0, updated=? WHERE id=?", (time.time(), pid))
+    from .bin import restore_project_videos
+    restore_project_videos(app, pid)
     return True
 
 
@@ -258,6 +275,8 @@ def forget(app, pid: str) -> int:
         shutil.rmtree(folder, ignore_errors=True)
     app.db.execute("DELETE FROM item_usage WHERE project_id=?", (pid,))
     app.db.execute("DELETE FROM projects WHERE id=?", (pid,))
+    from .bin import forget_project_videos
+    files += forget_project_videos(app, pid)
     app.log.write("project_deleted", files=files)
     return files
 

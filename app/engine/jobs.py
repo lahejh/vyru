@@ -368,6 +368,22 @@ class Runner:
             self.current_job = None
             self.publish_job(jid)
 
+    def _start_service(self, name: str) -> bool:
+        """Start ComfyUI or Ollama when it isn't answering (once a minute at most). True if it was started."""
+        last = getattr(self, "_started_at", {})
+        self._started_at = last
+        if time.monotonic() - last.get(name, -1e9) < 60:
+            return True   # started a moment ago for another job: just wait for it
+        try:
+            from ..api3 import start_service
+            ok = bool(start_service(self.app, name).get("started"))
+        except Exception as e:  # noqa: BLE001 - starting is a convenience; waiting still works
+            self.log.write("service_start_failed", name=name, error=type(e).__name__)
+            ok = False
+        if ok:
+            last[name] = time.monotonic()
+        return ok
+
     def _wait_for(self, jid: str, ready, note: str, limit: float, poll: float = 15.0) -> bool:
         """Wait (the job stays running, the Queue says why) until ready() or the limit; False if it never got ready
         or the job was stopped meanwhile."""
@@ -431,16 +447,22 @@ class Runner:
                 if problem.code in ("comfy_down", "ollama_down") and not waited_service:
                     waited_service = True
                     client, name = (self.app.comfy, "ComfyUI") if problem.code == "comfy_down" else (self.app.ollama, "Ollama")
+                    what = "the picture and video maker" if name == "ComfyUI" else "where Gemma runs"
                     self.store.set_step(jid, idx, state="running")
-                    if self._wait_for(jid, client.alive, f"Waiting for {name} to answer (it may be starting or "
-                                      "restarting) — this carries on by itself.", self.wait_service_s,
+                    # start it ourselves instead of waiting for you to notice (a real case, 24 Nov 2026: two video
+                    # jobs each waited 10 minutes for a ComfyUI that wasn't open, then failed)
+                    started = self._start_service("comfyui" if name == "ComfyUI" else "ollama")
+                    note = (f"Starting {name} ({what}) — about a minute. This carries on by itself." if started else
+                            f"{name} ({what}) isn't open and Vyru couldn't find it to start it. Open {name} from the "
+                            "Start menu; this carries on by itself as soon as it answers.")
+                    if self._wait_for(jid, client.alive, note, self.wait_service_s,
                                       poll=min(15.0, max(0.01, self.wait_service_s / 4))):
                         attempts -= 1
                         continue
                     self.store.set_step(jid, idx, state="failed", finished=time.time())
-                    raise PlainError(f"{name} didn't answer for {max(1, round(self.wait_service_s / 60))} minutes. "
-                                     + ("Open Comfy Desktop (or let it finish starting)" if name == "ComfyUI"
-                                        else "Start Ollama") + ", then press Try again.",
+                    mins = max(1, round(self.wait_service_s / 60))
+                    raise PlainError(f"{name} ({what}) didn't answer for {mins} minute{'s' if mins != 1 else ''}. "
+                                     f"Open {name} from the Start menu, then press Try again.",
                                      problem.code, problem.fix) from e
                 self.store.set_step(jid, idx, state="failed", finished=time.time())
                 if problem.retry_lighter and attempts == 1:

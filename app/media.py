@@ -304,3 +304,21 @@ def ffmpeg_major(app=None) -> int:
 
 def filter_script_args(app, path: Path) -> list[str]:
     return ["-/filter_complex", str(path)] if ffmpeg_major(app) >= 7 else ["-filter_complex_script", str(path)]
+
+
+def has_audio(app, path: Path) -> bool:
+    try:
+        return bool(probe(app, path).get("audio"))
+    except PlainError:
+        return False
+
+
+def replace_audio(app, video: Path, audio: Path | None, out: Path) -> Path:
+    """The same picture with another sound under it (None: no sound)."""
+    if audio is None:
+        run_ffmpeg(app, ["-i", str(video), "-map", "0:v:0", "-c:v", "copy", "-an", str(out)])
+    else:
+        run_ffmpeg(app, ["-i", str(video), "-i", str(audio), "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+                         "-c:a", "aac", "-ar", "48000", "-ac", "2", "-shortest", str(out)])
+    return out
+

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import time
 from pathlib import Path
 
@@ -173,17 +174,17 @@ def _animate(ctx, params, first: Path, prompt: str, last: Path | None = None,
     return clip, recipe, report
 
 
-def _keep_clip(ctx, clip: Path, recipe: dict, report: dict | None, name: str, params: dict) -> str:
+def _keep_clip(ctx, clip: Path, recipe: dict, report: dict | None, name: str, params: dict,
+               more_files: dict | None = None, more_tags=()) -> str:
+    """One library card for a clip. It lands in the job's project (no extra "used here" link: that listed every
+    carry-on twice in its project, a real report of 24 Nov 2026)."""
     still = media.poster(ctx.app, clip, clip.with_suffix(".jpg"), at=0.0)
     recipe["asked"] = {k: v for k, v in params.items() if k != "poll"}
-    tags = ["made", "video"] + (["review"] if report and (not report["ok"] or report.get("unsure")) else [])
+    tags = ["made", "video", *more_tags] + (["review"] if report and (not report["ok"] or report.get("unsure")) else [])
     data = {"checks": {"ok": report["ok"], "why": report["why"], "tries": recipe.get("tries", 1),
                        "scores": report["scores"]}} if report else None
-    iid = ctx.app.library.add("result", name[:80], recipe=recipe, files={"video": [str(clip)], "image": [str(still)]},
-                              tags=tags, data=data)
-    if ctx.job.get("project_id"):
-        ctx.app.library.use(iid, ctx.job["project_id"])
-    return iid
+    files = {"video": [str(clip)], "image": [str(still)], **(more_files or {})}
+    return ctx.app.library.add("result", name[:80], recipe=recipe, files=files, tags=tags, data=data)
 
 
 def motion_prompt(motion: str, camera: str = "", people: bool = False) -> str:
@@ -253,6 +254,39 @@ def _made_recipe(ctx, video: Path) -> dict:
     iid = ctx.app.library.find_by_file(str(video))
     item = ctx.app.library.get(iid) if iid else None
     return dict((item or {}).get("recipe") or {})
+
+
+def _source_item(ctx, video: Path, given=None) -> dict | None:
+    item = ctx.app.library.get(str(given)) if given and not Path(str(given)).is_file() else None
+    if item and (item.get("files") or {}).get("video"):
+        return item
+    iid = ctx.app.library.find_by_file(str(video))
+    return ctx.app.library.get(iid) if iid else None
+
+
+def carried_name(source: str, seconds: float) -> str:
+    """'Beach walk + 30 s'; carrying on again adds up ('Beach walk + 45 s') instead of growing a chain."""
+    m = re.match(r"^(.*) \+ (\d+) s$", source or "")
+    base, before = (m.group(1), int(m.group(2))) if m else ((source or "Video").strip(), 0)
+    return f"{base} + {before + int(round(seconds))} s"[:80]
+
+
+def _sound_for(ctx, clip: Path, source: dict | None, prev: Path, until: float, seconds: float, work: Path,
+               how: str | None = None) -> Path:
+    """A carried-on part's sound (decided 24 Nov 2026): the original video's background sound by default, not the
+    video model's made-up sound or music; or the model's own sound, or silence (Settings). A video made from words
+    has no original sound, so its shots keep the model's own (how="model")."""
+    how = how or ctx.app.settings.get("carry_on_sound") or "original"
+    if how == "model":
+        return clip
+    bg = None
+    if how == "original":
+        src = media.resolve_file(ctx.app, (source or {}).get("video") or str(prev), ("video",))
+        at = (source or {}).get("until")
+        bg = vp.background_sound(ctx.app, src, float(at if at not in (None, "") else until), seconds, work / "sound")
+    out = media.replace_audio(ctx.app, clip, bg, clip.with_name(f"{clip.stem}_s{clip.suffix}"))
+    clip.unlink(missing_ok=True)
+    return out
 
 
 def _earlier_video(ctx) -> str | None:
@@ -397,7 +431,10 @@ def _video_extend(ctx, params):
     beats = _beats(ctx, what, details, n, piece)
     check = _people_check(ctx, people, start_count, style, work) if people and people["people"] else None
     # a frame of your own video is the truth; a frame Vyru made may have drifted
-    real_start = not (made.get("workflow") or (made.get("made_from") is not None and t0 > made["made_from"] + 0.05))
+    if made.get("made_from") is not None:   # a joined video: yours up to made_from, Vyru's after it
+        real_start = t0 <= float(made["made_from"]) + 0.05
+    else:
+        real_start = not made.get("workflow")
     frame = start
     clips, lengths, reports, recipe = [], [], [], {}
     for k in range(n):
@@ -427,32 +464,35 @@ def _video_extend(ctx, params):
                                lengths=lengths)
         for c in clips:
             c.unlink(missing_ok=True)
+    new = _sound_for(ctx, new, source, prev, t0, total, work, params.get("sound"))
     report = _join_reports(reports)
     recipe.update({"carried_on_from": str(prev), "started_at": t0, "seconds": total, "pieces": n, "beats": beats,
-                   "first_frame": str(start), "motion": carry_prompt(what, details, params.get("camera", ""), present)})
+                   "first_frame": str(start), "motion": carry_prompt(what, details, params.get("camera", ""), present),
+                   "sound": ctx.app.settings.get("carry_on_sound") or "original"})
     if source:
         recipe.update({"people_from": source, "details": details})
     if params.get("anchor"):
         recipe["anchor"] = str(media.resolve_image(ctx.app, params["anchor"]))
+    src_item = _source_item(ctx, prev, params.get("video"))
+    if src_item:
+        recipe["continues"] = src_item["id"]
     files = [str(new)]
     if params.get("join", True):
+        # one card: the whole video (yours up to the start, then the new part), with the new part inside it
         keep = t0 if t0 < dur - 0.05 else None   # carried on from a point before the end: the rest isn't used
         joined = media.join_clips(ctx.app, [prev, new], new.with_name(f"joined_{new.stem}.mp4"), work / "join",
                                   lengths=[keep, None])
         files.append(str(joined))
-    label = f"Carried on from {vp.clock(t0)}: " if t0 < dur - 0.05 else "Carried on: "
-    iid = _keep_clip(ctx, new, recipe, report, label + str(params.get("motion") or "")[:50], params)
-    items = [iid]
-    if len(files) > 1:
-        jrec = {"clips": [str(prev), str(new)], "started_at": t0, "made_from": t0}   # Vyru's part starts at t0
-        if source:
-            jrec.update({"people_from": source, "details": details})
-        items.append(ctx.app.library.add("result", "Joined video", recipe=jrec, files={"video": [files[1]]},
-                                         tags=["made", "video", "joined"]))
-        if ctx.job.get("project_id"):
-            ctx.app.library.use(items[-1], ctx.job["project_id"])
+        recipe.update({"made_from": t0, "clips": [str(prev), str(new)]})   # Vyru's part starts at t0
+        name = carried_name((src_item or {}).get("name") or prev.stem, total)
+        iid = _keep_clip(ctx, joined, recipe, report, name, params, more_files={"new_part": [str(new)]},
+                         more_tags=["joined", "carried"])
+    else:
+        label = f"Carried on from {vp.clock(t0)}: " if t0 < dur - 0.05 else "Carried on: "
+        iid = _keep_clip(ctx, new, recipe, report, label + str(params.get("motion") or "")[:50], params,
+                         more_tags=["carried"])
     ctx.progress(1.0)
-    return {"files": files, "items": items, "checks": [report] if report else [], "started_at": t0}
+    return {"files": files, "items": [iid], "checks": [report] if report else [], "started_at": t0}
 
 
 @register("video.new_place", "Same people, new place", "Video", "heavy", "comfyui",
@@ -519,6 +559,8 @@ def _video_new_place(ctx, params):
     clip, recipe, report = _animate(ctx, {**params, "style": style, "seconds": params.get("seconds") or vp.PIECE}, still,
                                     carry_prompt(what or "The scene carries on naturally", details,
                                                  params.get("camera", ""), True), people_from=still, check=check)
+    clip = _sound_for(ctx, clip, source, prev, float(source.get("until") or 0) or media.probe(ctx.app, prev)["duration"],
+                      float(params.get("seconds") or vp.PIECE), work)
     still_report = tries[best][1]
     if not (still_report["ok"] and still_report["matched_frames"]):
         report = _join_reports([report, {**still_report, "ok": still_report["ok"], "unsure": not still_report["matched_frames"],
@@ -610,7 +652,7 @@ def _video_long(ctx, params):
                                        "seconds": s["seconds"]})
         else:
             res = _video_extend(ctx, {**common, "video": str(prev), "motion": s["motion"], "camera": s["camera"],
-                                      "seconds": s["seconds"], "join": False, "details": {}})
+                                      "seconds": s["seconds"], "join": False, "details": {}, "sound": "model"})
         prev = Path(res["files"][0])
         clips.append(prev)
         items += res["items"]

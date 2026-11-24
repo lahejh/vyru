@@ -42,7 +42,7 @@ LABELS = {
     "mode": "Mode", "theme": "Theme", "text_size": "Text size", "aitoolkit_dir": "AI Toolkit folder",
     "aitoolkit_python": "AI Toolkit's Python", "storyboard_previews": "Storyboard previews",
     "video_redraws": "Automatic video remakes", "video_quality": "Video quality", "smoothing_model": "Smoother video",
-    "audio_python": "Voices and sounds: Python", "voice_language": "Voice language", "music_duck_db": "Music under voices (dB)",
+    "audio_python": "Voices and sounds: Python", "comfy_exe": "ComfyUI program", "carry_on_sound": "Sound of carried-on parts", "voice_language": "Voice language", "music_duck_db": "Music under voices (dB)",
 }
 
 
@@ -52,6 +52,7 @@ SETTINGS: list[Setting] = [
     Setting("comfy_url", "http://127.0.0.1:8188", "Where the part of Vyru that makes pictures and videos (Comfy Desktop) answers on this PC."),
     Setting("comfy_output_dir", "", "ComfyUI's output folder; Vyru deletes ComfyUI's own copies after saving."),
     Setting("comfy_models_dir", "", "ComfyUI's models folder, used to check and install models."),
+    Setting("comfy_exe", "", "ComfyUI's program or its shortcut, when Vyru can't find it to start it by itself."),
     Setting("blender_exe", "", "Path to blender.exe, run in the background without its window."),
     Setting("sketchup_port", 8791, "Port the Vyru add-on inside SketchUp listens on (this PC only).", minimum=1024, maximum=65535),
     Setting("guide_model", "", "Local model that guides you. Empty means the Gemma model Ollama has."),
@@ -78,6 +79,8 @@ SETTINGS: list[Setting] = [
     Setting("check_device", "cpu", "Where the quality checks run: the processor keeps the graphics card free for making "
             "pictures between redraws; the graphics card is faster but shares its memory with them.", choices=("cpu", "gpu")),
     # video and audio
+    Setting("carry_on_sound", "original", "What a carried-on part sounds like: your video's own background sound "
+            "(speech left out), the video model's own sound, or silence.", choices=("original", "model", "none")),
     Setting("video_redraws", 1, "Times a clip is made again when its faces drift from the reference (video is slow on this graphics card).", minimum=0, maximum=3),
     Setting("video_quality", "normal", "Video size: draft (fast), normal or high (slow on this graphics card).", choices=("draft", "normal", "high")),
     Setting("smoothing_model", "", "Adds in-between frames for smoother video (get it under Models)."),

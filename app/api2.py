@@ -42,7 +42,7 @@ def tile(item: dict) -> dict:
     return {"id": item["id"], "name": item["name"], "kind": item["kind"], "type": kind_word(item),
             "tags": item.get("tags") or [], "updated": item["updated"], "created": item["created"],
             "project_id": item.get("project_id"), "locked": item.get("locked", False), "builtin": item.get("builtin", False),
-            "shared": item.get("shared", False), "versions": item.get("stack_size", 1),
+            "shared": item.get("shared", False), "versions": item.get("stack_size", 1), "stack": item.get("stack") or item["id"],
             "picture": any(files.get(r) for r in PICTURE_ROLES), "video": bool(files.get("video")),
             "audio": bool(files.get("audio")), "review": "review" in (item.get("tags") or []),
             "taken": (item.get("data") or {}).get("taken"), "batch": (item.get("data") or {}).get("batch"),
@@ -61,6 +61,16 @@ def route(app, method: str, parts: list[str], q, body: dict, raw: bytes | None =
 
 # ------------------------------------------------------------------ GET
 
+def _look_kinds(app, tray) -> dict:
+    """How many pictures and how many videos wait for a look (the banner said "pictures" for videos)."""
+    out = {"picture": 0, "video": 0}
+    for i in tray:
+        iid = i["id"] if isinstance(i, dict) else i
+        item = app.library.get(iid) if isinstance(iid, str) else None
+        out["video" if item and (item.get("files") or {}).get("video") else "picture"] += 1
+    return out
+
+
 def _get(app, parts, q):
     if parts == ["projects"]:
         packed = q("packed") == "1"
@@ -70,9 +80,15 @@ def _get(app, parts, q):
             c = P.card(app, parts[1])
         except P.ProjectError as e:
             raise Refused(404, str(e)) from None
+        # things of other projects (or the Shared area) used here; never what already lives here (a real report,
+        # 24 Nov 2026: every carry-on showed twice in its own project)
         c["shared_used"] = [tile(i) for i in (app.library.get(r["item_id"]) for r in app.db.query(
-            "SELECT item_id FROM item_usage WHERE project_id=?", (parts[1],))) if i]
-        c["to_look_at"] = len(app.library.review_tray(parts[1]))
+            "SELECT item_id FROM item_usage WHERE project_id=?", (parts[1],))) if i and i.get("project_id") != parts[1]]
+        tray = app.library.review_tray(parts[1])
+        c["to_look_at"] = len(tray)
+        c["look_kinds"] = _look_kinds(app, tray)
+        from .timeline import Timeline
+        c["videos"] = [v for v in Timeline.all(app, parts[1]) if v["clips"] or v["name"] != "New video"]
         return c
     if len(parts) == 3 and parts[0] == "projects" and parts[2] == "items":
         try:
@@ -151,13 +167,14 @@ def home(app, project: str | None) -> dict:
                 left_off.append({"project": r["id"], "name": r["name"], "what": what, "go": "books"})
     from .timeline import Timeline
     try:
-        vids = [v for v in Timeline.all(app) if v.get("project_id") not in private][:1]
+        vids = [v for v in Timeline.all(app) if v.get("project_id") not in private and v.get("clips")][:1]
     except Exception:  # noqa: BLE001
         vids = []
     for v in vids:
-        left_off.append({"video": v["id"], "name": v["name"], "what": f"Carry on with {v['name']}", "go": "videos"})
+        left_off.append({"video": v["id"], "name": v["name"], "what": "Keep editing", "go": "videos",
+                         "project_id": v.get("project_id"), "cover": f"/api/videos/{v['id']}/cover" if v.get("has_cover") else None})
     first_run = not app.db.one("SELECT 1 FROM jobs LIMIT 1") and not app.db.one("SELECT 1 FROM items WHERE kind='result' LIMIT 1")
-    return {"recent": [tile(i) for i in recent], "to_look_at": len(look),
+    return {"recent": [tile(i) for i in recent], "to_look_at": len(look), "look_kinds": _look_kinds(app, look),
             "look_ids": [i["id"] for i in look][:200], "left_off": left_off[:2], "first_run": first_run}
 
 

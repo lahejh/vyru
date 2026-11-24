@@ -17,6 +17,7 @@ function jobRow(j) {
   if (running && j.weight === "heavy") b.push(h("button", { class: "btn ghost", onclick: act("tonight"), title: "Stops at the next safe point and carries on overnight" }, "Move to overnight"));
   if (["running", "queued", "waiting", "paused"].includes(j.state)) b.push(h("button", { class: "btn ghost", onclick: act("stop") }, "Cancel"));
   if (j.state === "done" && (j.items || []).length) b.push(h("button", { class: "btn", onclick: () => openItem(j.items[j.items.length - 1]) }, j.items.length > 1 ? "See the results" : "See the result"));
+  if (j.state === "done" && j.made_gone) b.push(h("span", { class: "muted small" }, "You deleted what it made"));
   const status = { running: ["good", "Running"], queued: ["", "Up next"], waiting: ["warn", tonight ? "Overnight" : "Needs a yes"], paused: ["warn", "Paused"],
     failed: ["bad", "Didn't finish"], stopped: ["", "Cancelled"], done: ["good", "Done"], dismissed: ["", "Dismissed"] }[j.state] || ["", j.state];
   const meta = [];
@@ -25,19 +26,20 @@ function jobRow(j) {
   if (tonight) meta.push(`starts at ${tonightAt()}, stops by ${hhmm(state.status && state.status.overnight ? state.status.overnight[1] : "07:00")}`);
   if (j.state === "waiting" && !tonight) meta.push("a long job: it starts when you say so");
   if (j.state === "done") meta.push(`finished ${timeText(j.updated)}`);
+  const thumb = j.cover ? h("img", { class: "jobthumb", src: j.cover, alt: "", loading: "lazy", draggable: "false", onerror: (e) => e.target.replaceWith(h("span", { class: "jobthumb" })) }) : h("span", { class: "jobthumb" });
   return h("li", { "data-id": j.id, "data-sig": `${j.note || ""}${j.state}|${Math.round((j.progress || 0) * 100)}|${j.step_name}|${(j.items || []).length}|${j.error_plain || ""}` },
     h("span", { class: "status " + status[0] }, status[1]),
-    h("div", { class: "grow" }, h("div", {}, j.title), meta.length || (running && j.started) ? h("div", { class: "muted small" }, meta.join(" · "),
+    h("div", { class: "grow row" }, thumb, h("div", { class: "grow" }, h("div", {}, j.title, j.project_name ? h("span", { class: "projchip" }, j.project_name) : null), meta.length || (running && j.started) ? h("div", { class: "muted small" }, meta.join(" · "),
         running && j.started ? h("span", { class: "live-timer", "data-started": j.started, "data-progress": j.progress || 0 }, (meta.length ? " · " : "") + liveTime(j.started, j.progress)) : null) : null,
-      j.error_plain ? h("div", { class: "bad small" }, friendly(j.error_plain), " ", startButton(friendly(j.error_plain))) : null),
+      j.error_plain ? h("div", { class: "bad small" }, friendly(j.error_plain), " ", startButton(friendly(j.error_plain))) : null)),
     running || j.state === "queued" ? (() => { const bar = h("div", { class: busy ? "bar busy" : "bar", role: "progressbar", "aria-label": "Progress" }, h("span"));
       if (!busy) bar.firstChild.style.width = Math.round((j.progress || 0) * 100) + "%"; return bar; })() : h("span", { class: "barspace" }),
     h("div", { class: "acts" }, ...b));
 }
-const JOB_GROUPS = [["Running", (j) => j.state === "running"], ["Up next", (j) => j.state === "queued"],
-  ["Waiting for you", (j) => ["paused", "failed"].includes(j.state) || (j.state === "waiting" && !j.overnight)],
-  ["Overnight", (j) => j.state === "waiting" && !!j.overnight],
-  ["Finished today", (j) => ["done", "stopped"].includes(j.state) && j.updated > Date.now() / 1000 - 86400]];
+// what needs you first, then what's running and next; finished jobs by project, today open, older folded
+const JOB_GROUPS = [["Waiting for you", (j) => ["paused", "failed"].includes(j.state) || (j.state === "waiting" && !j.overnight)],
+  ["Running", (j) => j.state === "running"], ["Up next", (j) => j.state === "queued"],
+  ["Overnight", (j) => j.state === "waiting" && !!j.overnight]];
 
 SCREENS.jobs = (c) => {
   const box = h("div", { class: "screen" });
@@ -45,13 +47,20 @@ SCREENS.jobs = (c) => {
   c.append(h("section", { class: "card" }, h("div", { class: "row between" }, h("h3", {}, "Jobs"), h("span", { class: "muted small" }, "One job uses your computer's full power at a time; games and heat pause it.")), box), older);
   const draw = () => {
     const shown = JOB_GROUPS.map(([n, t]) => [n, state.jobs.filter(t)]).filter(([, l]) => l.length);
+    const day = Date.now() / 1000 - 86400;
+    const today = state.jobs.filter((j) => ["done", "stopped"].includes(j.state) && j.updated > day && !j.project_gone);
+    const byProject = new Map();
+    for (const j of today) { const k = j.project_name || "My stuff"; if (!byProject.has(k)) byProject.set(k, []); byProject.get(k).push(j); }
     box.replaceChildren(...(shown.length ? shown.map(([n, l]) => h("div", { class: "qgroup" }, h("h4", {}, `${n} (${l.length})`), h("ul", { class: "list jobs" }, l.map(jobRow))))
-      : [h("p", { class: "muted" }, "Nothing running. Tell Gemma what you want on Home.")]));
-    const old = state.jobs.filter((j) => ["done", "stopped", "dismissed"].includes(j.state) && j.updated <= Date.now() / 1000 - 86400);
+      : [h("p", { class: "muted" }, "Nothing running or waiting.")]),
+      today.length ? h("div", { class: "qgroup" }, h("h4", {}, `Finished today (${today.length})`),
+        [...byProject.entries()].map(([name, l], k) => h("details", { class: "jobgroup", open: k === 0 && byProject.size < 4 ? true : null },
+          h("summary", {}, `${name} (${l.length})`), h("ul", { class: "list jobs" }, l.map(jobRow))))) : null);
+    const old = state.jobs.filter((j) => ["done", "stopped", "dismissed"].includes(j.state) && j.updated <= day && !j.project_gone);
     older.replaceChildren(old.length ? details(`Older jobs (${old.length})`, h("ul", { class: "list jobs" }, old.slice(0, 100).map(jobRow))) : "");
   };
-  draw();
   onJobsChanged = () => { if (state.screen === "jobs") draw(); };
+  refreshJobs();   // drawn fresh: a project you just deleted takes its jobs with it
   api("summary").then((s) => c.append(h("section", { class: "card" }, h("h3", {}, `Overnight summary · since ${timeText(s.since)}`),
     h("p", {}, `${s.finished} finished · ${s.failed.length} didn't finish · ${s.waiting_for_you.length} waiting for you · ${plural(s.heat_pauses, "pause", "pauses")} because your computer was hot`),
     s.dust_warning ? h("p", { class: "warn" }, "Your computer keeps reaching its temperature limit — that usually means dust or poor airflow.") : null))).catch(() => {});
@@ -63,7 +72,7 @@ SCREENS.starts = async (c) => {
   const q = h("input", { "aria-label": "Find a starting point", placeholder: "Find a starting point, for example comic, voice, room" });
   const body = h("div", { class: "screen" });
   const use = (s) => { state.home = { ...(state.home || {}), type: s.type || "Picture", template: s.template || null, chosen: {} }; show("home");
-    setTimeout(() => { if (s.text) $("cmd").value = s.text; $("cmd").focus(); }, 0); };
+    setTimeout(() => { if (s.text) { $("cmd").value = s.text; $("cmd").fit && $("cmd").fit(); } $("cmd").focus(); }, 0); };
   const card = (s) => { const pic = h("img", { class: "tpic-ex", src: s.example || "", alt: "", loading: "lazy", onerror: () => pic.remove() });
     return h("div", { class: "tcard" }, h("button", { class: "tcardbtn", onclick: () => use(s) }, s.example ? pic : null, h("strong", {}, s.name),
       h("span", { class: "muted small" }, s.line), h("span", { class: "muted small" }, s.estimate_s ? minutes(s.estimate_s) : "")),

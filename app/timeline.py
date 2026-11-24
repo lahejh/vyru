@@ -60,16 +60,23 @@ class Timeline:
         return cls(app, json.loads(p.read_text(encoding="utf-8")), p)
 
     @classmethod
-    def all(cls, app, project: str | None = None) -> list[dict]:
+    def all(cls, app, project: str | None = None, with_deleted_projects: bool = False) -> list[dict]:
         out = []
+        gone = set() if with_deleted_projects else {r["id"] for r in app.db.query("SELECT id FROM projects WHERE deleted_at>0")}
         for p in sorted(cls.folder(app).glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
-            d = json.loads(p.read_text(encoding="utf-8"))
+            try:
+                d = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
             if project and (d.get("project_id") or "mystuff") != project:
+                continue
+            if (d.get("project_id") or "mystuff") in gone:
                 continue
             first = next((c for t in d.get("tracks", []) if t["kind"] == "video" for c in t["clips"]), None)
             out.append({"id": d["id"], "name": d["name"], "shape": d.get("shape"), "duration": cls(app, d, p).duration(),
                         "project_id": d.get("project_id"), "shorter_of": d.get("shorter_of"), "updated": p.stat().st_mtime,
-                        "cover_item": (first or {}).get("item"), "exports": d.get("exports") or {}})
+                        "cover_item": (first or {}).get("item"), "exports": d.get("exports") or {},
+                        "clips": sum(len(t["clips"]) for t in d.get("tracks", [])), "has_cover": bool(first)})
         return out
 
     @classmethod
@@ -89,7 +96,10 @@ class Timeline:
     def _snapshot(self) -> None:
         if getattr(self, "_grouped", False):   # inside one request: one undo step for all of it
             return
-        self.data["undo"] = (self.data.get("undo") or [])[-(UNDO_DEPTH - 1):] + [self._state()]
+        snap = self._state()
+        snap["_did"] = getattr(self, "doing", "") or "the last change"   # "Undo: add picture"
+        self.doing = ""
+        self.data["undo"] = (self.data.get("undo") or [])[-(UNDO_DEPTH - 1):] + [snap]
         self.data["redo"] = []
 
     def one_step(self):
@@ -98,12 +108,17 @@ class Timeline:
 
         class _Step:
             def __enter__(self_):
+                self_.redo = list(t.data.get("redo") or [])
                 t._snapshot()
                 t._grouped = True
                 return t
 
             def __exit__(self_, *exc):
                 t._grouped = False
+                undo = t.data.get("undo") or []
+                if undo and {k: v for k, v in undo[-1].items() if k != "_did"} == t._state():
+                    undo.pop()   # nothing changed (only a job was started): no empty "Undo" step
+                    t.data["redo"] = self_.redo
                 t.save()
                 return False
         return _Step()
@@ -111,8 +126,9 @@ class Timeline:
     def undo(self) -> bool:
         if not self.data.get("undo"):
             return False
-        snap = self.data["undo"].pop()
-        undo, redo = self.data["undo"], (self.data.get("redo") or []) + [self._state()]
+        snap = dict(self.data["undo"].pop())
+        did = snap.pop("_did", "")
+        undo, redo = self.data["undo"], (self.data.get("redo") or []) + [{**self._state(), "_did": did}]
         self.data = {**snap, "undo": undo, "redo": redo[-UNDO_DEPTH:]}
         self.save()
         return True
@@ -120,8 +136,9 @@ class Timeline:
     def redo(self) -> bool:
         if not self.data.get("redo"):
             return False
-        snap = self.data["redo"].pop()
-        redo, undo = self.data["redo"], (self.data.get("undo") or []) + [self._state()]
+        snap = dict(self.data["redo"].pop())
+        did = snap.pop("_did", "")
+        redo, undo = self.data["redo"], (self.data.get("undo") or []) + [{**self._state(), "_did": did}]
         self.data = {**snap, "undo": undo[-UNDO_DEPTH:], "redo": redo}
         self.save()
         return True
@@ -405,6 +422,8 @@ class Timeline:
         d = {k: v for k, v in self.data.items() if k not in ("undo", "redo")}
         d["can_undo"] = bool(self.data.get("undo"))
         d["can_redo"] = bool(self.data.get("redo"))
+        d["undo_label"] = (self.data.get("undo") or [{}])[-1].get("_did") if d["can_undo"] else None
+        d["redo_label"] = (self.data.get("redo") or [{}])[-1].get("_did") if d["can_redo"] else None
         d["duration"] = self.duration()
         return d
 
@@ -476,6 +495,9 @@ def render(app, data: dict, out: Path, preset: str | None = None, preview: bool 
             data = {**data, "fit": "fill", "crop_x": data.get("crop_x", 0.5)}
     w, h = w // 2 * 2, h // 2 * 2
     fps = int(data.get("fps", 24))
+    # a clip whose thing you deleted is left out at once (its file waits 3 days in Recently deleted, unused)
+    gone = {c["item"] for t in data["tracks"] for c in t["clips"] if c.get("item") and not app.library.get(c["item"])}
+    data = {**data, "tracks": [{**t, "clips": [c for c in t["clips"] if c.get("item") not in gone]} for t in data["tracks"]]}
     tracks = {t["kind"]: t for t in data["tracks"]}
     total = max([c["start"] + clip_length(c) for t in data["tracks"] for c in t["clips"]], default=0.0)
     if total <= 0:

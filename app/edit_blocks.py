@@ -479,6 +479,43 @@ def _change(ctx, params):
     instruction = f"In Picture 1, {text.rstrip('.')}. {KEEP}"
     edited, recipe, report = _run_edit(ctx, params, src, instruction, checks=("blur", "layout_kept"),
                                        characters=_likeness(ctx, params, src), negative=guard)
+    # nothing changed: the picture model left it as it was (a real report, 24 Nov 2026: Vyru said done anyway).
+    # One more try, saying plainly that the change must show; if it still doesn't, it waits for your look.
+    same = how_different(src, Path(edited)) < UNCHANGED
+    if same:
+        Path(edited).unlink(missing_ok=True)
+        stronger = f"In Picture 1, {text.rstrip('.')}. Make this change clearly visible: that part must look different from before. {KEEP}"
+        edited, recipe, report = _run_edit(ctx, {**params, "seed": None}, src, stronger, checks=("blur", "layout_kept"),
+                                           characters=_likeness(ctx, params, src), negative=guard)
+        same = how_different(src, Path(edited)) < UNCHANGED
     out = _finish(ctx, params, Path(edited), recipe, report, "change")
-    ctx.app.library.update(out["items"][0], name=("Changed: " + text)[:80])
+    iid = out["items"][0]
+    ctx.app.library.update(iid, name=("Changed: " + text)[:80])
+    if same:
+        ctx.app.log.write("change_unchanged", job=ctx.job["id"])
+        ctx.app.library.retag(iid, add=["review"], remove=["accepted"], data={"checks": {
+            "ok": False, "unchanged": True, "why": ["It came back almost the same as before: the picture model didn't make "
+                                                    "that change. Try Fix a spot: mark the part and say what it should be."]}})
+        out["unchanged"] = True
     return out
+
+
+# how_different under this: the same picture. Measured on real edits of 24 Nov 2026: three changes that came back
+# unchanged 0.0010-0.0022, eleven real changes 0.0096-0.32 (MOSS redraws the whole picture, so an unchanged edit
+# still differs a little everywhere; this counts only clearly changed places).
+UNCHANGED = 0.003
+
+
+def how_different(a: Path, b: Path) -> float:
+    """The share of the picture that clearly changed (0 = nothing): both softened a little so redrawing noise
+    doesn't count, then the places whose colour moved by more than a quarter."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+    try:
+        with Image.open(a) as x, Image.open(b) as y:
+            size = (384, max(1, round(384 * x.height / max(1, x.width))))
+            pa = np.asarray(x.convert("RGB").resize(size).filter(ImageFilter.GaussianBlur(2)), dtype=np.float32)
+            pb = np.asarray(y.convert("RGB").resize(size).filter(ImageFilter.GaussianBlur(2)), dtype=np.float32)
+        return float((np.abs(pa - pb).max(axis=2) / 255.0 > 0.25).mean())
+    except (OSError, ValueError):
+        return 1.0

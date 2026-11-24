@@ -33,11 +33,14 @@ def route(app, method, parts, q, body, raw=None):
     try:
         if method == "GET":
             if len(parts) == 1:
-                return listing(app, q("project") or None)
+                return listing(app, q("project") or None, everywhere=q("all") == "1")
             if parts[1:] == ["voices"]:
                 return voices(app)
             if len(parts) == 2:
                 return view(app, Timeline.load(app, parts[1]))
+            if len(parts) == 3 and parts[2] == "cover":
+                from .server import FileReply
+                return FileReply(cover(app, Timeline.load(app, parts[1])))
             from .server import _timeline_get
             return _timeline_get(app, parts[1], parts[2:])   # the preview and each clip's media
         if len(parts) == 1:
@@ -48,14 +51,23 @@ def route(app, method, parts, q, body, raw=None):
             from .bin import delete_video
             delete_video(app, tid)
             return {"ok": True}
+        if op == "discard":   # leaving a new video you never put anything in: it isn't kept (like an empty draft)
+            if not any(tr["clips"] for tr in t.data["tracks"]) and not t.data.get("undo") and not pending(app, tid):
+                from .bin import _forget_video, delete_video
+                delete_video(app, tid)
+                _forget_video(app, tid)
+                return {"discarded": True}
+            return {"discarded": False}
         if op == "redo":
             if not t.redo():
                 raise Refused(409, "Nothing to redo.")
             return view(app, t)
         if op == "tie":
+            t.doing = "group"
             t.tie([str(x) for x in body.get("clips") or []])
             return view(app, t)
         if op == "untie":
+            t.doing = "ungroup"
             t.untie(str(body.get("clip")))
             return view(app, t)
         if op == "fade":
@@ -63,11 +75,13 @@ def route(app, method, parts, q, body, raw=None):
             if kind not in FADES:
                 raise Refused(400, "Pick none, short or long.")
             targets = [c["id"] for tr in t.data["tracks"] for c in tr["clips"] if c["kind"] != "text"] if body.get("clip") == "all" else [str(body.get("clip"))]
+            t.doing = "fade"
             with t.one_step():
                 for cid in targets:
                     t.fade(cid, kind)
             return view(app, t)
         if op == "camera":
+            t.doing = "camera move"
             t.camera(str(body.get("clip")), str(body.get("move") or "in"))
             return view(app, t)
         if op == "crop":
@@ -86,9 +100,16 @@ def route(app, method, parts, q, body, raw=None):
         if op == "script":
             return script(app, t, body)
         if op == "add-many":   # use my clips / a slideshow from photos: at the end, each with a short fade
+            ids = [str(x) for x in body.get("items") or []][:200]
+            first = app.library.get(ids[0]) if ids else None
+            t.doing = f"add {len(ids)} clips" if len(ids) > 1 else f"add {first['name'][:30]}" if first else "add"
             with t.one_step():
-                for iid in [str(x) for x in body.get("items") or []][:200]:
+                for iid in ids:
                     _add_item(app, t, iid, fade=body.get("fade", "short"))
+            first = app.library.get(ids[0]) if ids else None
+            if first:
+                from .server import _name_after_first
+                _name_after_first(app, t, first["name"])
             return view(app, t)
         from .server import _timeline_post   # add, text, move, trim, split, remove, set, shape, rename, undo …
         res = _timeline_post(app, tid, op, body)
@@ -99,10 +120,24 @@ def route(app, method, parts, q, body, raw=None):
         raise Refused(409, e.plain if hasattr(e, "plain") else str(e)) from None
 
 
-def listing(app, project: str | None) -> dict:
+def listing(app, project: str | None, everywhere: bool = False) -> dict:
+    """Videos you're making: this project's, or every project's (private ones only when that project is open).
+    Each with its project's name, a cover from its first clip and its length; a new video never touched isn't
+    listed (a real report, 24 Nov 2026: five "New video" cards with broken pictures)."""
     from .timeline import Timeline
     from .api2 import tile
-    progress = Timeline.all(app, project)
+    rows = {r["id"]: r for r in app.db.query("SELECT id, name, private FROM projects WHERE deleted_at=0")}
+    progress = []
+    for v in Timeline.all(app, None if everywhere else project):
+        pid = v.get("project_id") or "mystuff"
+        row = rows.get(pid)
+        if not row or (row["private"] and pid != project):
+            continue
+        if not v["clips"] and v["name"] == "New video":
+            continue
+        v["project_id"], v["project_name"] = pid, row["name"]
+        v["cover"] = f"/api/videos/{v['id']}/cover?v={int(v['updated'])}" if v.get("has_cover") else None
+        progress.append(v)
     finished = [tile(i) for i in app.library.search(tag="timeline", project=project, limit=200, include_private=bool(project))]
     names = {v["id"]: v["name"] for v in progress}
     for v in progress:
@@ -110,15 +145,61 @@ def listing(app, project: str | None) -> dict:
     return {"in_progress": progress, "finished": finished}
 
 
+def cover(app, t) -> Path:
+    """The video's first picture (its first clip), made once per change."""
+    from . import media
+    first = next((c for tr in t.data["tracks"] if tr["kind"] == "video" for c in tr["clips"]
+                  if c.get("src") and Path(c["src"]).is_file()), None)
+    if not first:
+        raise Refused(404, "This video has nothing in it yet.")
+    out = app.paths.cache / "video_covers" / f"{t.data['id']}-{abs(hash((first['src'], first.get('in', 0)))) % 10**8}.jpg"
+    if not out.is_file():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if first["kind"] == "image":
+            from PIL import Image
+            with Image.open(first["src"]) as im:
+                im = im.convert("RGB")
+                im.thumbnail((640, 640))
+                im.save(out, quality=85)
+        else:
+            media.run_ffmpeg(app, ["-ss", f"{float(first.get('in') or 0):.3f}", "-i", first["src"], "-frames:v", "1",
+                                   "-vf", "scale=640:-2", str(out)])
+    return out
+
+
+def pending(app, tid: str) -> list[dict]:
+    """What's being made for this video right now (shown on the video as boxes that fill in)."""
+    out = []
+    for r in app.db.query("SELECT DISTINCT j.id FROM jobs j JOIN steps s ON s.job_id=j.id WHERE j.state IN "
+                          "('queued','running','waiting','paused') AND s.params LIKE ?", (f'%"timeline": "{tid}"%',)):
+        j = app.jobs.get(r["id"])
+        if not j:
+            continue
+        steps = j.get("steps") or []
+        made = [s for s in steps if s.get("block") != "timeline.place"]
+        done = sum(1 for s in made if s.get("state") == "done")
+        out.append({"job": j["id"], "title": j["title"], "state": j["state"], "progress": j.get("progress") or 0,
+                    "parts": len(made), "done": done, "note": app.runner.notes.get(j["id"], ""),
+                    "seconds": sum(float((s.get("params") or {}).get("seconds") or 5) for s in made
+                                   if (s.get("block") or "").startswith("video."))})
+    return out
+
+
 def create(app, body: dict) -> dict:
     from .library import MY_STUFF
     from .timeline import Timeline
     shape = body.get("shape") if body.get("shape") in SHAPES else "landscape"
-    t = Timeline.new(app, str(body.get("name") or "New video")[:80], shape, body.get("project") or MY_STUFF)
+    t = Timeline.new(app, str(body.get("name") or "New video").strip()[:80] or "New video", shape, body.get("project") or MY_STUFF)
     if body.get("add"):
+        ids = [str(x) for x in body["add"]][:200]
+        first = app.library.get(ids[0]) if ids else None
+        t.doing = f"add {len(ids)} clips" if len(ids) > 1 else f"add {first['name'][:30]}" if first else "add"
         with t.one_step():
-            for iid in [str(x) for x in body["add"]][:200]:
+            for iid in ids:
                 _add_item(app, t, iid)
+        if first:
+            from .server import _name_after_first
+            _name_after_first(app, t, first["name"])
     return view(app, t)
 
 
@@ -141,17 +222,27 @@ def view(app, t) -> dict:
     d = t.to_dict()
     pv = t.folder(app) / f"{t.data['id']}_preview.mp4"
     d["preview_at"] = pv.stat().st_mtime if pv.is_file() else None
-    tied = {}
+    tied, used = {}, set()
     for tr in d["tracks"]:
         for c in tr["clips"]:
             c["name"] = c.get("text") or _clip_name(app, c)
-            c["gap"] = bool(c.get("src")) and not Path(c["src"]).is_file()   # a deleted clip leaves a named gap
+            if c.get("item"):   # "✓ In this video" on the clip and on its other versions
+                it = app.library.get(c["item"]) or {}
+                used.update(x for x in (c["item"], it.get("stack")) if x)
+            # a deleted clip leaves a named gap, the moment it's deleted (its file waits 3 days in Recently deleted)
+            gone_item = bool(c.get("item")) and not app.library.get(c["item"]) and bool(app.library.get(c["item"], deleted=True))
+            c["gap"] = bool(c.get("src")) and (not Path(c["src"]).is_file() or gone_item)
             c["has_preview"] = bool(c.get("item") and (app.library.get(c["item"]) or {}).get("files", {}).get("preview"))
             c.pop("src", None)
             if c.get("tie"):
                 tied.setdefault(c["tie"], []).append(c["id"])
     d["tied"] = tied
+    d["used"] = sorted(used)
     d["shapes"] = SHAPES
+    pid = d.get("project_id") or "mystuff"
+    row = app.db.one("SELECT name, private FROM projects WHERE id=?", (pid,))
+    d["project_id"], d["project_name"] = pid, (row["name"] if row else "My stuff")
+    d["pending"] = pending(app, d["id"])
     return d
 
 
@@ -231,7 +322,10 @@ Steps:
  {"op": "remove", "clip": "<name>"}
  {"op": "move", "clip": "<name>", "to": seconds or "start" or "end"}
  {"op": "music"} — the person wants music (Vyru doesn't make music; they add their own)
-If the request is vague (for example "make it better"), give no steps and ask ONE question with 3-4 short choices."""
+If the request is vague (for example "make it better"), give no steps and ask ONE question with 3-4 short choices.
+When the video already has a clip and the request says what happens next or adds scenes with the people in it, use
+carry_on (it keeps the same people and place), never build: build makes brand-new people from words and is only for a
+separate new video. Don't add sounds, music or voices nobody asked for."""
 LONG_OPS = ("carry_on", "build", "life")
 
 
@@ -277,6 +371,19 @@ def ask(app, t, text: str) -> dict:
     if not steps:
         return {"question": {"text": "What should change?", "choices": ["Make it shorter", "Add music", "Smoother cuts", "Add a title"]},
                 "reply": data.get("reply", "")}
+    # a video with a clip in it, and Gemma wants new people from words: ask instead of guessing (a real report,
+    # 24 Nov 2026: asking for more scenes made scenes with different people)
+    clip = next((c for c in sorted(t.track("video")["clips"], key=lambda c: c["start"], reverse=True) if c["kind"] == "video"), None)
+    if clip and any(x["op"] == "build" for x in steps) and not any(x["op"] == "carry_on" for x in steps) and not _says_new(text):
+        from .server import _clip_name
+        name = _clip_name(app, clip)
+        scenes = [{"what": str(x.get("description") or "")[:300], "place": "", "seconds": float(x.get("seconds") or 5)}
+                  for x in steps if x["op"] == "build"]
+        keep = [x for x in steps if x["op"] != "build"]
+        return {"question": {"text": f"Carry on from {name} with the same people, or make a separate new video?",
+                             "choices": [{"label": f"Carry on from {name}", "steps": keep + [{"op": "carry_on", "after": "end", "scenes": scenes}]},
+                                         {"label": "A separate new video", "steps": steps}]},
+                "reply": data.get("reply", ""), "title": text[:80]}
     if any(s["op"] in LONG_OPS for s in steps):   # long jobs: a scene plan first
         scenes = []
         for s in steps:
@@ -290,13 +397,48 @@ def ask(app, t, text: str) -> dict:
                 scenes.append({"text": s.get("motion", ""), "seconds": 5})
         # about five minutes for each five seconds on PC one's 12 GB card (a real carry-on, 23 Nov 2026: 5.5 min)
         est = int(sum(max(5, x["seconds"]) for x in scenes) / 5 * 300)
-        return {"plan": {"scenes": scenes, "estimate_s": est}, "steps": steps, "reply": data.get("reply", "")}
+        plan = {"scenes": scenes, "estimate_s": est}
+        carry = next((s for s in steps if s["op"] == "carry_on"), None)
+        if carry:
+            from .server import _clip_name
+            src, is_last = _carry_source(app, t, carry)
+            if src:
+                plan["from"] = _clip_name(app, src)
+                plan["where"] = "at the end" if is_last else f"right after {plan['from']}"
+                plan["sound"] = app.settings.get("carry_on_sound") or "original"
+        return {"plan": plan, "steps": steps, "reply": data.get("reply", ""), "title": text[:80]}
     return do(app, t, steps, {}, reply=data.get("reply", ""))
 
 
+def _carry_source(app, t, step: dict):
+    """The clip a carry-on continues: the one you named; otherwise the video's last clip, or its last moving clip
+    when the video ends on a picture (the people come from a clip, never a still). Also: is it the last one?"""
+    after = _named(app, t, step.get("after")) if step.get("after") not in (None, "", "end") else None
+    vclips = sorted(t.track("video")["clips"], key=lambda c: c["start"] + c["out"] - c["in"])
+    src = after if after and after["kind"] == "video" else next((c for c in reversed(vclips) if c["kind"] == "video"), None)
+    return src, bool(src) and src is vclips[-1]
+
+
+def _says_new(text: str) -> bool:
+    """You asked for a separate new video in so many words (then there's nothing to ask)."""
+    return bool(re.search(r"\b(new|separate|another|different)\s+(video|clip|film)\b", text, re.I))
+
+
 def do(app, t, steps: list[dict], body: dict, reply: str = "") -> dict:
-    """Carry out the steps: quick ones at once, as ONE undo step; long ones as jobs that drop in when ready."""
+    """Carry out the steps: quick ones at once, as ONE undo step; everything that takes time as ONE job for the
+    whole request (a real report, 24 Nov 2026: a 30-second video became six separate jobs)."""
     jobs, notes = [], []
+    long_steps: list[dict] = []
+    builds: list[dict] = []
+    weight = "standard"
+
+    def group(parts: list[dict], place: dict) -> None:
+        """Add one part of the request: its making steps, then putting only what they made in the video."""
+        first = len(long_steps)
+        long_steps.extend(parts)
+        long_steps.append({**place, "params": {**place["params"], "from_step": first}})
+
+    t.doing = "the request" + (f": {str(body.get('title'))[:40]}" if body.get("title") else "")
     with t.one_step():
         for s in steps:
             op = s.get("op")
@@ -338,22 +480,21 @@ def do(app, t, steps: list[dict], body: dict, reply: str = "") -> dict:
                 notes.append("Vyru doesn't make music. Press + Music to add your own.")
             elif op == "subtitles":
                 for c in t.track("voice")["clips"]:
-                    jobs.append(_job(app, t, "Subtitles from the voice", [{"name": "Subtitles", "block": "audio.transcribe",
-                                     "params": {"audio": _src(t, c), "timeline": t.data["id"], "offset": c["start"] - c["in"]}}], "light", body))
+                    long_steps.append({"name": "Subtitles", "block": "audio.transcribe",
+                                       "params": {"audio": _src(t, c), "timeline": t.data["id"], "offset": c["start"] - c["in"]}})
             elif op == "voice":
                 voice = _voice_for(app, s.get("who"))
                 at = t.duration()
-                jobs.append(_job(app, t, "A voice line", [{"name": "Speak it", "block": "audio.voice", "params": {"text": str(s.get("text") or "")[:600], "voice": voice}},
-                                                       {"name": "Put it in the video", "block": "timeline.place", "params": {"timeline": t.data["id"], "track": "voice", "at": at}}], "standard", body))
+                group([{"name": "Speak it", "block": "audio.voice", "params": {"text": str(s.get("text") or "")[:600], "voice": voice}}],
+                      {"name": "Put it in the video", "block": "timeline.place", "params": {"timeline": t.data["id"], "track": "voice", "at": at}})
             elif op == "sound":
                 at = s.get("at")
-                jobs.append(_job(app, t, "A sound effect", [{"name": "Make the sound", "block": "audio.effects", "params": {"description": str(s.get("describe") or "")[:300]}},
-                                                         {"name": "Put it in the video", "block": "timeline.place", "params": {"timeline": t.data["id"], "track": "effects", "at": at}}], "standard", body))
+                group([{"name": "Make the sound", "block": "audio.effects", "params": {"description": str(s.get("describe") or "")[:300]}}],
+                      {"name": "Put it in the video", "block": "timeline.place", "params": {"timeline": t.data["id"], "track": "effects", "at": at}})
             elif op == "carry_on":
-                after = _named(app, t, s.get("after")) if s.get("after") not in (None, "", "end") else None
-                last = after or max(t.track("video")["clips"], key=lambda c: c["start"] + c["out"] - c["in"], default=None)
-                if not last or last["kind"] != "video":
-                    notes.append("Carrying on needs a video clip to continue from.")
+                last, is_last = _carry_source(app, t, s)
+                if not last:
+                    notes.append("Carrying on needs a video clip to continue from. Add one, or bring a picture to life first.")
                     continue
                 steps_ = []
                 src = last.get("item") or _src(t, last)
@@ -375,21 +516,34 @@ def do(app, t, steps: list[dict], body: dict, reply: str = "") -> dict:
                         steps_.append({"name": f"Scene {k + 1}", "block": "video.new_place", "params": {**p, "place": sc["place"]}})
                     else:
                         steps_.append({"name": f"Scene {k + 1}", "block": "video.extend", "params": p})
-                steps_.append({"name": "Put it in the video", "block": "timeline.place", "params": {"timeline": t.data["id"], "track": "video", "at": None, "all": True}})
-                jobs.append(_job(app, t, "Carry on the video", steps_, "heavy", body))
-            elif op == "build":
-                jobs.append(_job(app, t, "A video from words", [{"name": "Make it", "block": "video.long", "params": {
-                    "description": str(s.get("description") or "")[:2000], "seconds": float(s.get("seconds") or 20),
-                    "shape": t.data.get("shape")}}, {"name": "Put it in the video", "block": "timeline.place",
-                                                       "params": {"timeline": t.data["id"], "track": "video", "at": None}}], "heavy", body))
+                group(steps_, {"name": "Put it in the video", "block": "timeline.place", "params": {
+                    "timeline": t.data["id"], "track": "video", "at": None, "all": True, **({} if is_last else {"after_clip": last["id"]})}})
+                weight = "heavy"
+            elif op == "build":   # every "from words" part of one request is ONE video: one shot plan, one job
+                builds.append({"description": str(s.get("description") or "")[:2000], "seconds": float(s.get("seconds") or 20)})
             elif op == "life":
                 c = _named(app, t, s.get("clip"))
                 if not c or c["kind"] != "image":
                     notes.append("Bringing to life works on a still picture.")
                     continue
-                jobs.append(_job(app, t, "Bring a picture to life", [{"name": "Animate", "block": "video.animate", "params": {
-                    "image": c.get("item") or _src(t, c), "motion": str(s.get("motion") or "")[:300], "seconds": max(3.0, c["out"] - c["in"])}},
-                    {"name": "Put it in the video", "block": "timeline.place", "params": {"timeline": t.data["id"], "replace": c["id"]}}], "heavy", body))
+                group([{"name": "Bring it to life", "block": "video.animate", "params": {
+                    "image": c.get("item") or _src(t, c), "motion": str(s.get("motion") or "")[:300], "seconds": max(3.0, c["out"] - c["in"])}}],
+                    {"name": "Put it in the video", "block": "timeline.place", "params": {"timeline": t.data["id"], "replace": c["id"]}})
+                weight = "heavy"
+        if builds:
+            total = sum(b["seconds"] for b in builds)
+            words = builds[0]["description"] if len(builds) == 1 else "\n".join(
+                f"Scene {k + 1} (about {b['seconds']:g} s): {b['description']}" for k, b in enumerate(builds))
+            group([{"name": "Make the video", "block": "video.long", "params": {"description": words[:4000], "seconds": total,
+                                                                                "shape": t.data.get("shape")}}],
+                  {"name": "Put it in the video", "block": "timeline.place", "params": {"timeline": t.data["id"], "track": "video", "at": None, "all": True}})
+            weight = "heavy"
+    if long_steps:
+        title = str(body.get("title") or "").strip()
+        jobs.append(_job(app, t, ("Video: " + title)[:80] if title else f"Making {t.data['name']}", long_steps, weight, body))
+        if t.data.get("name") in ("New video", "", None) and title:
+            t.data["name"] = title[:60]
+            t.save()
     out = view(app, t)
     out["reply"] = reply
     out["notes"] = notes
@@ -504,6 +658,9 @@ def _place(ctx, params):
     from .timeline import Timeline
     t = Timeline.load(ctx.app, params.get("timeline"))
     files = ctx.earlier_files()
+    if params.get("from_step") is not None:   # one request, several parts: only what this part made
+        job = ctx.runner.store.get(ctx.job["id"])
+        files = [f for s in job["steps"][int(params["from_step"]):ctx.idx] for f in ((s.get("result") or {}).get("files") or [])]
     audio = [f for f in files if Path(f).suffix.lower() in (".wav", ".mp3", ".flac", ".m4a", ".ogg")]
     video = [f for f in files if Path(f).suffix.lower() in (".mp4", ".mov", ".webm", ".mkv")]
     track = params.get("track") or "video"
@@ -520,9 +677,23 @@ def _place(ctx, params):
             at = params.get("at")
             if at is None and params.get("first_at") is not None and not t.track(track)["clips"]:
                 at = float(params["first_at"])
+            ripple = None
+            if params.get("after_clip"):   # carried on from a clip in the middle: right after it; the rest moves along
+                try:
+                    _, ac = t.find(params["after_clip"])
+                    at = ripple = round(ac["start"] + ac["out"] - ac["in"], 3)
+                except PlainError:
+                    pass
             for f in picked:
-                c = t.add_clip(track, f, at)
+                later = [o for o in t.track(track)["clips"] if ripple is not None and o["start"] >= ripple - 0.01]
+                c = t.add_clip(track, f, at, item=ctx.app.library.find_by_file(str(f)))
+                if ripple is not None:
+                    span = round(c["out"] - c["in"], 3)
+                    for o in later:
+                        o["start"] = round(o["start"] + span, 3)
+                    ripple = at = round(c["start"] + span, 3)
                 if params.get("subtitle"):
                     t.add_text("subtitles", params["subtitle"], c["start"], c["start"] + (c["out"] - c["in"]))
-                at = None
+                if ripple is None:
+                    at = None
     return {"timeline": t.data["id"], "files": []}
