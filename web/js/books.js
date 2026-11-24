@@ -65,7 +65,7 @@ async function bookChapters(body, b, pid, B, go, arg) {
   if (!b.plan.made && !b.chapters.length) {
     const r = await api(`${B}/plan`, {});
     body.append(h("section", { class: "card" }, h("p", { role: "status" }, "Gemma is writing a short plan…"), h("span", { class: "muted small live-timer", "data-started": Date.now() / 1000 })));
-    watchJob(r.job, () => go("chapters"));
+    watchJob(r.job, () => go("chapters"), { here: true });
     return;
   }
   if (b.plan.made) body.append(planCard(b, B, go));
@@ -141,7 +141,7 @@ async function chapterReader(body, B, n, go) {
       const sel = String(window.getSelection() || "").trim();
       const passage = sel && scene.includes(sel) ? sel : "";
       const r = await api(`${B}/chapters/${n}/change`, { scene: k, passage, change: say.value.trim() });
-      toast(passage ? "Changing the words you selected…" : "Changing the scene…"); watchJob(r.job, () => go("chapters", { chapter: n })); };
+      toast(passage ? "Changing the words you selected…" : "Changing the scene…"); watchJob(r.job, () => go("chapters", { chapter: n }), { here: true }); };
     say.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
     sec.append(prose, h("div", { class: "row scenechange" }, say, h("button", { class: "btn", onclick: send }, "Change it")));
     if (k < ch.scenes.length - 1) sec.append(h("p", { class: "muted center" }, "* * *"));
@@ -302,7 +302,7 @@ async function panelPlan(body, b, pid, B, go, n, focusPanel) {
   if (!plan.panels.length) {
     const r = await api(`${B}/chapters/${n}/storyboard`, {});
     body.append(h("section", { class: "card" }, h("p", { role: "status" }, "Gemma is planning the panels…")));
-    watchJob(r.job, () => go("webtoon", { chapter: n }));
+    watchJob(r.job, () => go("webtoon", { chapter: n }), { here: true });
     return;
   }
   const drawn = plan.panels.filter((p) => p.drawn).length;
@@ -312,7 +312,7 @@ async function panelPlan(body, b, pid, B, go, n, focusPanel) {
       started(await api(`projects/${pid}/chapters/${n}/webtoon`, { overnight: ov }), "Drawing the panels"); }),
       drawn ? h("button", { class: "btn", onclick: () => go("webtoon", { chapter: n, panel: 0 }) }, "Look at them one by one") : null,
       drawn ? h("button", { class: "btn ghost", onclick: async () => started(await api(`projects/${pid}/chapters/${n}/letter`, {}), "Lettering the chapter") }, "Letter the chapter") : null,
-      h("button", { class: "btn ghost", onclick: async () => { const r = await api(`${B}/chapters/${n}/storyboard`, { redo: true }); watchJob(r.job, () => go("webtoon", { chapter: n })); toast("Planning again…"); } }, "Plan again")),
+      h("button", { class: "btn ghost", onclick: async () => { const r = await api(`${B}/chapters/${n}/storyboard`, { redo: true }); watchJob(r.job, () => go("webtoon", { chapter: n }), { here: true }); toast("Planning again…"); } }, "Plan again")),
     h("ol", { class: "panelplan" }, plan.panels.map((p) => h("li", { class: p.space_after === "long" ? "pause" : "" },
       h("div", { class: "row between" }, h("strong", {}, `${p.index + 1}. ${cap(p.shot)}`), h("span", { class: "small muted" }, [p.hook ? "hook" : "", p.cliffhanger ? "cliffhanger" : "", p.drawn ? "drawn" : ""].filter(Boolean).join(" · "))),
       h("div", { class: "small" }, p.action),

@@ -392,12 +392,26 @@ function viewer(src, label) {
   close = dialog(box, null);
 }
 
-function watchJob(jid, done) {
+// opts.here: done() takes you somewhere, so it runs only if you're still where you started it; after you've moved on
+// you get a note to open it instead of being pulled away (code review, 24 Nov 2026: Books and 3D jumped screens)
+function watchJob(jid, done, opts = {}) {
+  const from = { screen: state.screen, arg: JSON.stringify(state.arg === undefined ? null : state.arg) };
+  const stillHere = () => state.screen === from.screen && JSON.stringify(state.arg === undefined ? null : state.arg) === from.arg;
   const tick = async () => { const j = await api(`jobs/${jid}`, undefined, { quiet: true }).catch(() => null); if (!j) return;
-    if (["done", "failed", "stopped", "dismissed"].includes(j.state)) { if (j.state === "failed") toast(friendly(j.error_plain) || "It stopped.", { error: true }); done(j); return; }
+    if (["done", "failed", "stopped", "dismissed"].includes(j.state)) { if (j.state === "failed") toast(friendly(j.error_plain) || "It stopped.", { error: true });
+      if (!opts.here || stillHere()) done(j);
+      else if (j.state === "done") toast(`Ready: ${j.title || "what you started"}.`, { action: { label: "Open", run: () => done(j) } });
+      return; }
     setTimeout(tick, 1500); };
   setTimeout(tick, 1200);
 }
+
+// closing Vyru's page with a picture attached on Home that was never used: it isn't kept (Recently deleted, 3 days)
+window.addEventListener("pagehide", () => {
+  const s0 = state.home && state.home.starting;
+  if (!s0 || !s0.fresh) return;
+  try { fetch("/api/library/delete", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json", "X-Vyru": "1" }, body: JSON.stringify({ ids: [s0.id] }) }); } catch (e) { /* closing */ }
+});
 
 // ------------------------------------------------------------------ the open project (things land there, else My stuff)
 function setProject(id) {
@@ -424,11 +438,10 @@ const SCREENS = {};
 function show(screen, arg = null) {
   // leaving a screen: an empty new video isn't kept; a picture attached on Home but never used goes to Recently deleted
   if (state.leave) { const f = state.leave; state.leave = null; try { state.leaving = Promise.resolve(f()).catch(() => {}); } catch (e) { /* only tidying */ } }
-  if (screen !== "home" && state.home && state.home.starting && state.home.starting.fresh) {
-    const s0 = state.home.starting; state.home.starting = null;
-    api("library/delete", { ids: [s0.id] }, { quiet: true }).then(() => toast(`The picture you attached (${s0.name}) wasn't used, so it's in Recently deleted.`,
-      { undo: true, action: { label: "Undo", run: async () => { await api("library/restore", { ids: [s0.id] }); toast("Brought back."); } } })).catch(() => {});
-  }
+  // a picture attached on Home stays attached while you look somewhere else (code review, 24 Nov 2026); it goes to
+  // Recently deleted only when you take it off, or close Vyru without using it (pagehide, below)
+  // where you came from, for an item page's Back (arrowing from one item to the next keeps it)
+  if (screen === "item" && state.screen && state.screen !== "item") state.cameFrom = { screen: state.screen, arg: state.arg };
   state.screen = screen; state.arg = arg; state.select = null;
   const railOn = RAIL_OF[screen] !== undefined ? RAIL_OF[screen] : screen;
   document.querySelectorAll(".ri[data-screen]").forEach((b) => {

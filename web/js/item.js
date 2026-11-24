@@ -31,9 +31,13 @@ SCREENS.item = async (c, id) => {
   const siblings = it.project_id ? await api(`projects/${it.project_id}/items?limit=400`).catch(() => []) : [];
   const at = siblings.findIndex((s) => s.id === id);
   const go = (d) => { const s = siblings[at + d]; if (s) show("item", s.id); };
+  // Back takes you where you came from (search, Jobs, the Library, Home...), else to where it lives (code review,
+  // 24 Nov 2026: Back always went to its project)
+  const from = state.cameFrom && state.cameFrom.screen !== "item" ? state.cameFrom : null;
+  const fromLabel = from ? (["project", "book"].includes(from.screen) && where && from.arg === it.project_id ? where.name : TITLES[from.screen] || "Back") : null;
   const top = h("div", { class: "row between" },
-    h("button", { class: "btn ghost", onclick: () => it.project_id ? show(where && where.kind === "book" ? "book" : "project", it.project_id) : show("library") },
-      `← ${where ? where.name : it.shared ? "Library" : "Back"}`),
+    h("button", { class: "btn ghost", onclick: () => from ? show(from.screen, from.arg) : it.project_id ? show(where && where.kind === "book" ? "book" : "project", it.project_id) : show("library") },
+      `← ${fromLabel || (where ? where.name : it.shared ? "Library" : "Back")}`),
     siblings.length > 1 && at >= 0 ? h("div", { class: "row small muted" }, h("button", { class: "btn ghost", disabled: at <= 0, onclick: () => go(-1), "aria-label": "Previous" }, "‹"),
       `${at + 1} of ${siblings.length}`, h("button", { class: "btn ghost", disabled: at >= siblings.length - 1, onclick: () => go(1), "aria-label": "Next" }, "›")) : null);
   c.addEventListener("keydown", (e) => { if (e.target.matches("input, textarea, select")) return; if (e.key === "ArrowLeft") go(-1); if (e.key === "ArrowRight") go(1); });

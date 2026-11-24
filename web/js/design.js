@@ -14,7 +14,7 @@ SCREENS.design3d = async (c, arg) => {
     if (open && !state.newDesign) { await startJob(`designs/${open.id}/change`, { text }); bar.value = ""; return; }
     const r = await api("designs", { what: text, project: pid });
     if (r.ask_size) return askSize(text);
-    state.newDesign = false; bar.value = ""; started(r, "Designing"); watchJob(r.job, (j) => { if (j.state === "done") show("design3d", { id: firstItem(j) }); });
+    state.newDesign = false; bar.value = ""; started(r, "Designing"); watchJob(r.job, (j) => { if (j.state === "done") show("design3d", { id: firstItem(j) }); }, { here: true });
   };
   bar.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
   async function askSize(what) {
@@ -24,7 +24,7 @@ SCREENS.design3d = async (c, arg) => {
       h("div", { class: "row" }, ...f.flatMap((x, k) => [x, k < 2 ? h("span", {}, "×") : null]), unit,
         h("button", { class: "btn primary", onclick: async () => { if (f.some((x) => !(+x.value > 0))) return f.find((x) => !(+x.value > 0)).focus();
           const r = await api("designs", { what, project: pid, width: `${f[0].value} ${unit.value}`, depth: `${f[1].value} ${unit.value}`, height: `${f[2].value} ${unit.value}` });
-          reply.replaceChildren(); state.newDesign = false; started(r, "Designing"); watchJob(r.job, (j) => { if (j.state === "done") show("design3d", { id: firstItem(j) }); }); } }, "Make it"))));
+          reply.replaceChildren(); state.newDesign = false; started(r, "Designing"); watchJob(r.job, (j) => { if (j.state === "done") show("design3d", { id: firstItem(j) }); }, { here: true }); } }, "Make it"))));
     f[0].focus();
   }
   const top = h("section", { class: "card" }, h("div", { class: "homebar" }, bar, micButton(bar), h("button", { class: "btn primary", onclick: () => go() }, "Go")), reply);
@@ -72,7 +72,7 @@ SCREENS.design3d = async (c, arg) => {
   async function startJob(path, body) {
     const r = await api(path, body);
     started(r, "Working on the design");
-    watchJob(r.job, (j) => { if (j.state === "done") show("design3d", { id: d ? d.id : null }); });
+    watchJob(r.job, (j) => { if (j.state === "done") show("design3d", { id: d ? d.id : null }); }, { here: true });
   }
 };
 

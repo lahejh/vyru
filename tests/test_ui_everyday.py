@@ -136,15 +136,21 @@ class EverydayClicks(Base):
             page.wait_for_timeout(600)
             self.assertTrue(self.gone(new[0]), "a picture attached and taken off should go to Recently deleted")
             self.assertNotIn("Starting from:", page.inner_text("#content"))
-            # 2. attach, then go somewhere else without using it: it isn't kept either
+            # 2. attach, look somewhere else and come back: still attached (code review, 24 Nov 2026); closing Vyru's
+            #    page without using it: it isn't kept
             before = set(self.items())
             page.set_input_files(".homebar .filepick input[type=file]", str(self.pier_png))
             page.wait_for_selector("text=Starting from:")
             new2 = list(set(self.items()) - before)[0]
             page.click(".ri[data-screen=projects]")
             page.wait_for_timeout(700)
-            self.assertTrue(self.gone(new2))
+            self.assertFalse(self.gone(new2))
             page.click(".ri[data-screen=home]")
+            page.wait_for_selector("text=Starting from:")
+            page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+            page.wait_for_timeout(700)
+            self.assertTrue(self.gone(new2))
+            page.evaluate("state.home.starting = null; show('home')")
             page.wait_for_selector("#cmd")
             self.assertNotIn("Starting from:", page.inner_text("#content"))
             # 3. attach and use it: it's kept, and the bar grows for a longer request
