@@ -413,3 +413,16 @@ class Transactions(AppTestCase):
             with db.transaction() as inner:
                 inner.execute("INSERT INTO made_up VALUES ('inner, kept')")
         self.assertEqual([r["v"] for r in db.query("SELECT v FROM made_up ORDER BY v")], ["inner, kept", "outer"])
+
+
+class PageScript(unittest.TestCase):
+    """web/js/core.js run in Node with a made-up page around it (the browser click-throughs need Chrome)."""
+
+    @unittest.skipUnless(__import__("shutil").which("node"), "needs Node")
+    def test_screens_dont_jump_back_remembers_and_attachments_stay(self):
+        import subprocess
+        from pathlib import Path
+        script = Path(__file__).resolve().parent / "js" / "core_checks.js"
+        out = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertEqual(out.stdout.count("ok "), 4, out.stdout)

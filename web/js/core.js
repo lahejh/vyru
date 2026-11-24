@@ -436,7 +436,7 @@ const RAIL_OF = { project: "projects", book: "books", item: "library", search: "
 const SCREENS = {};
 
 function show(screen, arg = null) {
-  // leaving a screen: an empty new video isn't kept; a picture attached on Home but never used goes to Recently deleted
+  // leaving a screen: an empty new video isn't kept
   if (state.leave) { const f = state.leave; state.leave = null; try { state.leaving = Promise.resolve(f()).catch(() => {}); } catch (e) { /* only tidying */ } }
   // a picture attached on Home stays attached while you look somewhere else (code review, 24 Nov 2026); it goes to
   // Recently deleted only when you take it off, or close Vyru without using it (pagehide, below)
