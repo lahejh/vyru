@@ -802,15 +802,42 @@ def sandbox_app(name: str = "servecheck") -> VyruApp:
     return app
 
 
-def serve_for(minutes: float = 20, app: VyruApp | None = None, say=print, sandbox: bool = True) -> int:
+def _seed_made_up(app, say=print) -> None:
+    r"""Made-up things to click through: a project with a made-up picture and the made-up cafe clip of two made-up
+    people from the last carry-on test (logs\small-tests-*\carry_upload.mp4), if there is one."""
+    from PIL import Image, ImageDraw
+    pid = app.create_project("Made-up seaside")
+    folder = app.paths.data / "made_up"   # inside the test copy, wiped with it
+    folder.mkdir(parents=True, exist_ok=True)
+    pic = folder / "made_up_pier.png"
+    im = Image.new("RGB", (1216, 832), (90, 140, 200))
+    d = ImageDraw.Draw(im)
+    d.rectangle((0, 560, 1216, 832), fill=(200, 180, 120))
+    d.rectangle((520, 300, 640, 600), fill=(120, 70, 40))
+    im.save(pic)
+    app.library.add("result", "Made-up pier", files={"image": [str(pic)]}, project_id=pid, recipe={"uploaded": pic.name}, tags=["uploaded"])
+    from .paths import Paths
+    clips = sorted(Paths().logs.glob("small-tests-*/carry_upload.mp4"))
+    if clips:
+        import shutil
+        dest = folder / "made_up_cafe_pair.mp4"
+        shutil.copyfile(clips[-1], dest)
+        app.library.add("result", "Made-up cafe pair", files={"video": [str(dest)]}, project_id=pid,
+                        recipe={"uploaded": dest.name}, tags=["uploaded", "video"])
+    say(f"Made-up project ready: a picture{' and the made-up cafe clip' if clips else ''}.")
+
+
+def serve_for(minutes: float = 20, app: VyruApp | None = None, say=print, sandbox: bool = True, seed: bool = False) -> int:
     """Vyru's real page on this PC for a while (no window), so Claude can click through it; stops early
     when inbox\\stop-serve exists. Unless told otherwise it runs on a made-up sandbox."""
     from .server import serve
     app = app or (sandbox_app() if sandbox else VyruApp())
+    if sandbox and seed:
+        _seed_made_up(app, say)
     try:
-        httpd = serve(app)
+        httpd = serve(app, port=8795) if sandbox else serve(app)   # a sandbox never takes your Vyru's port
     except OSError:
-        httpd = serve(app, port=8795)
+        httpd = serve(app, port=8796)
     app.runner.start()
     stop = app.paths.root / "inbox" / "stop-serve"
     stop.unlink(missing_ok=True)
@@ -948,8 +975,10 @@ if __name__ == "__main__":
         _peek = {}
     if isinstance(_peek, dict) and _peek.get("mode") in ("games", "comfy-templates", "sketchup", "marks", "node-install",
                                                         "node-install-direct", "node-details", "aitoolkit", "small-tests", "mpfb-info",
-                                                        "find-programs"):  # fine while Vyru is open
+                                                        "find-programs", "serve-sandbox"):  # fine while Vyru is open
         _note.unlink()
+        if _peek["mode"] == "serve-sandbox":   # a made-up test copy on its own port (8795), beside your open Vyru
+            raise SystemExit(serve_for(float(_peek.get("minutes", 30)), sandbox=True, seed=_peek.get("seed", True) is not False))
         if _peek["mode"] == "find-programs":   # read-only: where Vyru would start ComfyUI and Ollama from
             from .api3 import _candidates
             for _name in ("comfyui", "ollama"):

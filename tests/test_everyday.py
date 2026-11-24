@@ -118,6 +118,16 @@ class Videos(Base):
         reply = route(self.app, "GET", f"/api/videos/{v['id']}/cover", {}, {})
         self.assertTrue(Path(reply.path).is_file())
 
+    def test_an_older_untitled_video_takes_its_first_clips_name(self):
+        from app.timeline import Timeline
+        t = Timeline.new(self.app, "New video", "landscape", "mystuff")
+        f = made_up_video(self.root / "made-up-older.mp4", 2)
+        iid = self.app.library.add("result", "made-up older clip", files={"video": [str(f)]})
+        t.add_clip("video", str(f), item=iid)
+        row = next(x for x in get(self.app, "videos", all=1)["in_progress"] if x["id"] == t.data["id"])
+        self.assertEqual(row["name"], "made-up older clip")
+        self.assertEqual(Timeline.load(self.app, t.data["id"]).data["name"], "made-up older clip")
+
     def test_an_untouched_new_video_is_not_listed_and_is_discarded_when_left(self):
         v = self.new()
         self.assertNotIn(v["id"], [x["id"] for x in get(self.app, "videos", all=1)["in_progress"]])

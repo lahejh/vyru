@@ -135,6 +135,8 @@ def listing(app, project: str | None, everywhere: bool = False) -> dict:
             continue
         if not v["clips"] and v["name"] == "New video":
             continue
+        if v["name"] == "New video":   # older videos made before naming: named after their first clip, like new ones
+            v["name"] = _untitled_name(app, Timeline.load(app, v["id"])) or v["name"]
         v["project_id"], v["project_name"] = pid, row["name"]
         v["cover"] = f"/api/videos/{v['id']}/cover?v={int(v['updated'])}" if v.get("has_cover") else None
         progress.append(v)
@@ -217,8 +219,21 @@ def _add_item(app, t, iid: str, at: float | None = None, fade: str = "") -> dict
     return None
 
 
+def _untitled_name(app, t) -> str | None:
+    """A video still called "New video" with clips in it takes its first clip's name (and keeps it)."""
+    from .server import _clip_name, _name_after_first
+    if t.data.get("name") not in ("New video", "", None):
+        return t.data.get("name")
+    first = min((c for c in t.track("video")["clips"]), key=lambda c: c["start"], default=None)
+    if not first:
+        return None
+    _name_after_first(app, t, _clip_name(app, first))
+    return t.data.get("name")
+
+
 def view(app, t) -> dict:
     from .server import _clip_name
+    _untitled_name(app, t)
     d = t.to_dict()
     pv = t.folder(app) / f"{t.data['id']}_preview.mp4"
     d["preview_at"] = pv.stat().st_mtime if pv.is_file() else None
