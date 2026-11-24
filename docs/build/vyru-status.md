@@ -27,7 +27,7 @@ Technical facts and decisions only. No story content. A new chat can carry on fr
 - `127.0.0.1:11434`, Gemma (huihui gemma-4 12B abliterated q4_0, can see pictures), keep-alive 0 s; Open WebUI 0.13.4 at `localhost:3000`, private.
 
 ## Vyru
-- Code `C:\Vyru`, Git `main` (the PC's repo counts; head after the carry-on fixes on 25 Nov, see `git log -1`). Started with `C:\Vyru\Vyru.bat` (its console window: "Close this window to stop Vyru"). Backup bundle `backups\pre-vyru-build-20261121.bundle`, tag `pre-vyru-build`.
+- Code `C:\Vyru`, Git `main` (the PC's repo counts; head after the code review fixes on 25 Nov, see `git log -1`). Started with `C:\Vyru\Vyru.bat` (its console window: "Close this window to stop Vyru"). Backup bundle `backups\pre-vyru-build-20261121.bundle`, tag `pre-vyru-build`.
 - GitHub (24 Nov 2026): private repo `lahejh/vyru` (https://github.com/lahejh/vyru), code only; `.gitignore` also blocks pictures, videos, sound, databases, models, 3D/design files, exports and archives in any folder. Remote `github` on the PC; the PC's `main` still counts.
 - Spec: https://claude.ai/artifact/2iJdvT7JA4TVzctVg2R7MV · Reviews (decisions at the top of each): [3D](https://claude.ai/artifact/JchQbJWScpYgao2hCGJEsP) · [Projects and Library](https://claude.ai/artifact/KKJiSy4YDvR1YHrfKWUSeH) · [Home](https://claude.ai/artifact/BtiLsTdB8YMugzfzfL3R1q) · [Videos](https://claude.ai/artifact/2esD3fgKXuYvtGoqQKe5dS) · [Books](https://claude.ai/artifact/2ptPwWy4oWiJn3j4V1whfd) · [More screens](https://claude.ai/artifact/CuASAA33J6F33FYGnQKDVe).
 - Reports: `docs\build\test-reports.md` (all test runs in one file), decisions `docs\build\notes.md`, user docs `docs\*.md`, this note also at `docs\build\vyru-status.md`.
@@ -80,8 +80,18 @@ too; an animated photo of a baby blinking got a woman added and passed. Built in
   itself; all measures logged as `carry_on_check` for tuning.
 - One wrong frame or a stranger fails a piece or an animated clip, unless he asked for someone new.
 - Prompts: real camera moves (Gemma reads "zoom out" etc.), each person's action tied to them, no negative words.
-- 24 new automatic tests (510 in all); every module passes in the Linux shell except the Windows-only ones. Not
-  committed to GitHub yet; the PC's `main` has it. Not yet: Windows self-check, real check.
+- 24 new automatic tests; every module passes in the Linux shell except the Windows-only ones. Not pushed to GitHub
+  yet; the PC's `main` has it. Not yet: Windows self-check, real check.
+
+## Code review fixes (agreed 24 Nov, built overnight 25 Nov 2026; automatic tests only so far)
+All fixes from the 24 Nov code reviews in one go (details in `docs\build\notes.md`): timeline saves (whole-file
+swap, one change at a time on the latest version, out-of-date saves refused), new things in the right project, Back
+to where you came from, pack-away paths, no screen jumps when a job finishes, Home attachment kept while away, games
+and heat watched during waits, SketchUp add-on 1.4, smoothing at the clip's own speed, one undo for several clips,
+Open in 3D, redraw words replaced, Gemma loaded once per request, voices in one go with no 50-line cap, big files
+streamed, frozen-clip check, one set of delete routes and a right count, template pickers, Setup's silence timer,
+ComfyUI-GGUF pinned and checked. 538 automatic tests in the Linux shell, all passing apart from the Windows-only ones;
+browser click-throughs and the Windows self-check not run yet.
 
 ## Ideas kept for later (user's choice, 24 Nov 2026)
 - SeedVR2 (ByteDance, Apache-2.0, 3B/7B, GGUF for 12 GB): HD on Save video (carry-ons are ~480p), Sharper and bigger for pictures, Clean up for old or compressed clips. Not downloaded.
@@ -91,8 +101,8 @@ too; an animated photo of a baby blinking got a woman added and passed. Built in
 - Yes to a real check of the carry-on fixes on made-up clips (graphics card, about 30 min, in a test copy): a 30 s
   carry-on, three carry-ons in a row, "zoom out" from a frame with one face, an animated still. Then tune the limits
   from the logged measures.
-- Go-ahead on the ~26 fixes from the 24 Nov code reviews (timeline saves, wrong project for new things, pack-away
-  paths first; the list is in the chat "Project review requests").
+- Start `BuildHelper.bat` (request 146, the Windows self-check, is waiting in `inbox`), then restart Vyru so the
+  carry-on and review fixes are live. In Settings, update the SketchUp add-on to 1.4 and restart SketchUp.
 - Try pictures and videos in the restarted Vyru (24 Nov): carry-on with its own sound, the new Videos page, crop, delete.
 - Restart Vyru (close its window, open `Vyru.bat`) so Wan 2.2's chip and the card turns are live: Claude's clicks on Windows Terminal's close buttons didn't work on 24 Nov. Then try Wan 2.2 from the chip. A clean carry-on time for Wan (the test's 27.8 min overlapped his own job) can be measured when he isn't using Vyru.
 - Restart SketchUp once so it loads add-on 1.3.
@@ -110,7 +120,8 @@ too; an animated photo of a baby blinking got a woman added and passed. Built in
 
 ## How to work on the PC
 - The chat's device shell is a Linux VM that sees only `C:\Vyru` (after the user adds the folder). It can run the automatic tests (`python3 -m unittest tests.<module>`, ffmpeg and onnxruntime are there): one call lasts at most 3 min and background processes end with it, so long modules run class by class; it has about 4 GB of memory (the story test runs out) and no `tokenizers` or `rapidocr` (two installed-model tests error there). Ask for delete permission on `C:\Vyru` at the start of a session (Git needs it). The safety check refused access to ComfyUI's own log folder — don't ask again. ComfyUI's queue can be read in the built-in browser at `http://127.0.0.1:8188/queue`.
-- Windows work goes through the build helper (`BuildHelper.bat`, user starts it): `inbox\NN-name.request` with `{"run": "selfcheck"|"realcheck"|"check-installed"|"setup"}`; output `logs\helper-NN-name.txt`, exit code in `inbox\NN-name.done`. A real check that finds Vyru open waits and retries every minute. Modes via `inbox\realcheck-mode.json` (consumed per run): parts (`{"mode": "parts", "parts": [...]}`), writing, guides, serve, heat, quality, node-info, node-details (`names`), node-install / node-install-direct (approved nodes only), games, comfy-templates (`want`), sketchup, marks (calibration set `C:\Vyru\calibration`), aitoolkit (read-only), aitoolkit-test (the 12 GB training test), design-files (3D exports, no card), design-look (3D designs, pictures to `logs\design-look-<time>`), small-tests (`parts`: home, books, videos, mic, person, carry, people, everyday, wan; runs while Vyru is open, taking turns with its jobs for the card; pictures to `logs\small-tests-<time>`), serve-sandbox (`minutes`; a seeded made-up test copy at `http://127.0.0.1:8795/` beside the open Vyru; `inbox\stop-serve` ends it), find-programs (read-only: where ComfyUI and Ollama start from), mpfb-info (read-only), tidy-tests. Last request number: 145.
+- Windows work goes through the build helper (`BuildHelper.bat`, user starts it): `inbox\NN-name.request` with `{"run": "selfcheck"|"realcheck"|"check-installed"|"setup"}`; output `logs\helper-NN-name.txt`, exit code in `inbox\NN-name.done`. A real check that finds Vyru open waits and retries every minute. Modes via `inbox\realcheck-mode.json` (consumed per run): parts (`{"mode": "parts", "parts": [...]}`), writing, guides, serve, heat, quality, node-info, node-details (`names`), node-install / node-install-direct (approved nodes only), games, comfy-templates (`want`), sketchup, marks (calibration set `C:\Vyru\calibration`), aitoolkit (read-only), aitoolkit-test (the 12 GB training test), design-files (3D exports, no card), design-look (3D designs, pictures to `logs\design-look-<time>`), small-tests (`parts`: home, books, videos, mic, person, carry, people, everyday, wan; runs while Vyru is open, taking turns with its jobs for the card; pictures to `logs\small-tests-<time>`), serve-sandbox (`minutes`; a seeded made-up test copy at `http://127.0.0.1:8795/` beside the open Vyru; `inbox\stop-serve` ends it), find-programs (read-only: where ComfyUI and Ollama start from), mpfb-info (read-only), tidy-tests. Last request number: 146 (a self-check, waiting).
+- The page script can be checked without a browser: `node tests\js\core_checks.js` (a made-up page around core.js).
 - Computer use on PC one works through the desktop app (File Explorer, Command Prompt and Terminal at click level: Claude can start BuildHelper.bat / Vyru.bat by double-click; on 24 Nov its clicks on Windows Terminal's close buttons did nothing, so closing Vyru's window may need the user). Vyru's page can be driven in the built-in browser at `http://127.0.0.1:8790/`.
 - Pushing to GitHub: through the GitHub plugin (add_repo `lahejh/vyru`, push), not from the PC (no sign-in there): check `git ls-files -ci --exclude-standard` is empty; `git bundle create` into `backups\`; stage it; push from the workspace clone; delete the bundle.
 - Moving code: workspace clone (bundle from the PC); `git bundle create <base>..main` with a unique file name; device_commit_files to `backups\sync-in.bundle`; compare sha256; fetch `+main:refs/remotes/sync/main`; fast-forward; delete the bundle (its own command). Don't sync while a helper run is going.

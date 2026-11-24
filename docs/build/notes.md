@@ -75,6 +75,39 @@ Decisions made while building, each small and reversible. The spec stays the rul
 - Page tests in a real browser (tests/test_ui_everyday.py, headless Chrome on the build machine) click through pictures and videos as a person would; they're skipped on the PC, which has no browser driver.
 - Picture edits (change, fix a spot, extend, restyle, outfit, sharper, cut out, crop) stack under the picture they came from as versions, like a phone's photo app; they were one more thumbnail each ("it keeps creating more and more").
 
+## Code review fixes (agreed 24 Nov 2026, built 25 Nov)
+- Timeline saves: written to a new file and swapped in (retried while Windows holds the file a moment); one lock and a
+  revision number per timeline. Changes go through `Timeline.change(app, tid)` (load the latest, change, save, nobody
+  in between): the Videos page, `timeline.place`, subtitles, render exports, lip sync. A save from an out-of-date copy
+  is refused with a plain message instead of wiping out the other save. The prompt bar asks Gemma without holding the
+  video and applies the steps to the latest version.
+- Wrong project: a thing's own page makes Draw more in this style, Use in a video and Open in 3D in that thing's
+  project (shared things keep the open project). Back goes to where you came from (`state.cameFrom`).
+- Pack away: paths compared in one spelling (resolved, case-folded on Windows); files in other projects' videos (and
+  videos in Recently deleted) count as used elsewhere.
+- A finished job's callback that moves you (`watchJob(..., {here: true})`: Books, 3D) runs only if you're still on
+  that page; otherwise a note with Open.
+- Home attachment: kept while you look elsewhere; dropped on ✕, Escape, or when the page closes (`pagehide`, a
+  keepalive request).
+- Jobs: waits (up to 30 min) keep looking at games and heat. SketchUp add-on 1.4 waits at most 2 s for a line
+  (Vyru offers the update in Settings). Smoothing keeps the clip's own frame rate.
+- Several clips removed = one undo (`remove-many`). "Open in 3D" passes the design's id.
+- Picture redraws: the fix words of the try before are replaced, not piled up (`reasons` keeps all). Positive words
+  for one person ("shown once"). Gemma's panel check gets each look whole; carry-on words up to 1,500 characters.
+- Gemma: `OllamaClient.held()` keeps one load across the questions of one request (Home's plan, Books' Suggest,
+  edits; per thread), let go at the end; handing the card to ComfyUI lets it go anyway. A restyle's description is
+  asked before MOSS loads.
+- Voices: all lines of a request in one helper run (`voice_lines`), no 50-line cap.
+- Big files: sent to the page, backed up, restored and uploaded to ComfyUI a megabyte at a time.
+- A clip that doesn't move at all fails its check (no model: 99.9th percentile of frame differences under 4).
+- One set of delete/restore routes (api2); Recently deleted counts rows really deleted. Template pickers: the LoRA set
+  takes characters and style kits (`item_kind` "a|b"), video templates only videos (`item_type`). 3D listing looks
+  each design up once. Nested transactions become savepoints.
+- Setup: a command is stopped only after 15 min with no output at all (any output counts, also a progress bar), or
+  after its overall limit. ComfyUI-GGUF pinned to commit 6ea2651e (12 Jan 2026) and checked file by file (paths and
+  contents, so GitHub's zip packing doesn't matter); its packages (gguf, sentencepiece, protobuf) stay unpinned.
+  Setup's wording: ComfyUI's Python only gets an approved node's packages; no "tell Claude".
+
 ## Carry-on fixes (agreed 24 Nov 2026, built 25 Nov)
 The user found faces, skin, wrinkles and bodies drifting after 3-4 carry-ons and every 5 s piece; "zoom out" giving
 different people when faces weren't in the start frame; a photo of a baby blinking getting a woman added and passing.

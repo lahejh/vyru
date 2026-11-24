@@ -2,6 +2,24 @@
 
 Every full and wider test of Vyru, newest first, in one file (folded together on 23 Nov 2026). Made-up material only.
 
+## Code review fixes — 25 Nov 2026 (automatic tests; Windows self-check waiting)
+
+The fixes from the code reviews of 24 Nov, built in one go overnight with the user's go-ahead. Each comes with a test
+that fails on the code before it (`tests\test_review_fixes.py`, 26 tests; `tests\js\core_checks.js` runs the page
+script in Node with a made-up page around it).
+
+- Run in Claude's Linux shell on PC one, module by module: 538 tests, all pass apart from what only Windows has
+  (two installed-model tests need `tokenizers` and RapidOCR; one export test runs out of the shell's 4 GB). The wider
+  real-check rehearsals (characters, edits, videos, timeline, voices, 3D, cleanup, new models, webtoon) all pass on
+  the stand-ins.
+- Found by the rehearsal: the full-timeline real check kept an old copy of its timeline across a render that saved
+  into it. The new save check refused it, as it should; the real check now reloads.
+- Not run here: the browser click-throughs (no Chrome in the shell; the step for the Home attachment was updated)
+  and the Windows self-check (BuildHelper wasn't running; request 146 is waiting in `inbox`).
+- Measured, no change needed: `guide_bad_json` never fired in any log (21–25 Nov); a project page with 400 items
+  answers in 7 ms, the item list in 4 ms. The two carry-on "stalled" Gemma calls in the 24 Nov log were the wait
+  fixed by the card turns that day.
+
 ## Carry-on fixes — 25 Nov 2026 (automatic tests; real check waiting for the user's yes)
 
 The four carry-on fixes the user agreed on 24 Nov (new start picture, whole-person checks, one wrong frame fails,
