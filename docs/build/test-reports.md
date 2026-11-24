@@ -21,6 +21,8 @@ The user chose Wan 2.2 TI2V 5B as a second video model (chip, setting, kept per 
     it the scene), passed first try, own sound. It took 27.8 min because it ran at the same time as the user's own
     carry-on in his open Vyru: both jobs used the card, and **his job waited about 20 min for Gemma and failed**. Fixed: a
     test copy and the open Vyru now take turns with the card (see notes). His later carry-ons ran normally.
+- After the fix: 486 passed, 0 failed on PC one (run 145). Run 144 had one failure, the game-interrupt timing test
+  (a picture drawn 3 times instead of 2, on a busy PC); it passed in run 145 and six times in a row on the build machine.
 
 ## Everyday pictures and videos — 24 Nov 2026 (runs 133–137)
 
