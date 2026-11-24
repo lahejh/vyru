@@ -386,3 +386,15 @@ class SetupRunner(unittest.TestCase):
         self.assertLess(time.monotonic() - t0, 10)
         self.assertNotEqual(rc, 0)
         self.assertIn("  (stopped: nothing printed for 0 s)", log)
+
+
+class Templates(unittest.TestCase):
+    def test_lora_takes_style_kits_and_video_templates_only_videos(self):
+        from pathlib import Path
+        from app.guide.templates import load_templates
+        t = load_templates(Path(__file__).resolve().parents[1] / "templates")
+        lora = next(n for n in t["lora_training_set"].needs if n.kind == "item")
+        self.assertEqual(lora.item_kind.split("|"), ["character", "style_kit"])
+        for tid in ("landscape_video", "vertical_social_video"):
+            need = next(n for n in t[tid].needs if n.kind == "item")
+            self.assertEqual((need.item_kind, need.item_type), ("result", "Video"))

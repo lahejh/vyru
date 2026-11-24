@@ -16,7 +16,7 @@
       "label": "Character or style kit",
       "kind": "item",
       "question": "Which character or style kit?",
-      "item_kind": "character"
+      "item_kind": "character|style_kit"
     }
   ],
   "steps": [

@@ -34,7 +34,8 @@ class Need:
     costly: bool = False          # a wrong guess is costly: always asked, sizes need units
     default: object = None        # used only with "fewer questions", shown and confirmable
     choices: list[Choice] = field(default_factory=list)
-    item_kind: str = ""
+    item_kind: str = ""          # one kind, or several as "character|style_kit"
+    item_type: str = ""          # narrower still: "Video" offers only results that are videos
     unit_hint: str = ""
 
 
@@ -87,13 +88,14 @@ def parse_template(data: dict, source: str = "", blocks: dict | None = None) -> 
         choices = [Choice(**c) for c in n.get("choices", [])]
         if kind == "choice" and len(choices) < 2:
             raise TemplateError(f"{tid}.{n['key']}: a choice needs at least two options")
-        if kind == "item" and n.get("item_kind") not in ITEM_KINDS:
-            raise TemplateError(f"{tid}.{n['key']}: item_kind must be one of {ITEM_KINDS}")
+        if kind == "item" and (not n.get("item_kind") or any(k not in ITEM_KINDS for k in str(n["item_kind"]).split("|"))):
+            raise TemplateError(f"{tid}.{n['key']}: item_kind must be one or more of {ITEM_KINDS}, split by |")
         if not n.get("question"):
             raise TemplateError(f"{tid}.{n['key']}: every need must have a question")
         needs.append(Need(key=n["key"], label=n["label"], kind=kind, question=n["question"],
                           required=n.get("required", True), costly=n.get("costly", kind == "size"),
                           default=n.get("default"), choices=choices, item_kind=n.get("item_kind", ""),
+                          item_type=n.get("item_type", ""),
                           unit_hint=n.get("unit_hint", "")))
     steps = req("steps")
     if not steps:

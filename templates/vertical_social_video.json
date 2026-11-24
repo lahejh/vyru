@@ -18,7 +18,8 @@
       "label": "Video",
       "kind": "item",
       "question": "Which video?",
-      "item_kind": "result"
+      "item_kind": "result",
+      "item_type": "Video"
     },
     {
       "key": "fit",

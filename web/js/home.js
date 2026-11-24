@@ -207,7 +207,7 @@ function questionRow(p, q) {
     opts.append(filePicker("Choose the file…", ".docx,.txt,.md,.pdf", async (files) => { const up = (await uploadFiles(files, { purpose: "import" }))[0]; if (up) send({ value: up.path }); }));
   } else if (["image", "item"].includes(q.kind)) {
     const need = (state.templates.find((t) => t.id === p.template)?.needs || []).find((x) => x.key === q.key) || {};
-    opts.append(pickerRow({ ...q, item_kind: need.item_kind }, send));
+    opts.append(pickerRow({ ...q, item_kind: need.item_kind, item_type: need.item_type }, send));
   }
   if (q.reason === "guess") opts.append(h("button", { class: "btn ghost", onclick: async () => { st.plan = await api("guide/confirm", { plan: p.id, key: q.key }); renderPlan(); } }, "Keep Gemma's guess"));
   if (!["image", "item", "file"].includes(q.kind))
@@ -222,7 +222,8 @@ function pickerRow(q, send) {
   if (q.kind === "image") row.append(filePicker("Choose a picture…", "image/*", async (files) => { const up = (await uploadFiles(files))[0]; if (up && up.item) send({ value: up.item }); }));
   const path = q.kind === "image" ? `search?type=Picture${state.project ? "&project=" + state.project : ""}` : `search?q=`;
   api(path).then((items) => {
-    if (q.kind === "item" && q.item_kind) items = items.filter((i) => i.kind === q.item_kind);
+    // only what the template can use: a LoRA set takes characters and style kits, a video template only videos
+    if (q.kind === "item" && q.item_kind) items = items.filter((i) => q.item_kind.split("|").includes(i.kind) && (!q.item_type || i.type === q.item_type));
     row.append(...items.slice(0, 12).map((i) => h("button", { class: "chip", onclick: () => send({ value: i.id }) },
       i.picture ? h("img", { class: "mini", src: `/api/library/${i.id}/image`, alt: "", onerror: (e) => e.target.remove() }) : null, shortValue(i.name, 30))));
   });
