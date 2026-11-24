@@ -4,34 +4,66 @@
 
 | Block | Group | Weight | Uses the card | Status | What it does |
 | --- | --- | --- | --- | --- | --- |
-| Build in SketchUp | 3D design | light | no | planned | Builds a design in SketchUp through the Vyru add-on, parts grouped and named. |
-| Edit a part | 3D design | light | no | planned | Changes only the part asked for, with undo. |
-| Render in Blender | 3D design | heavy | blender | planned | Realistic stills and walkthroughs; also poses, depth and outlines for ComfyUI. |
-| Character voice | Audio | standard | audio | planned | Voice lines and narration. |
-| Sound effects | Audio | standard | comfyui | planned | Sound effects from a description. |
-| Subtitles from voice | Audio | light | audio | planned | Speech to subtitles. |
-| LoRA training package | Characters | light | no | planned | Picks images, writes captions and packs a training set for HBL. |
+| A person in 3D | 3D design | standard | blender | built | An MPFB body from your words, posed by words, drawn in a flat cartoon look. For panels: pictures from a few angles. For animation: a rigged Blender file too. |
+| Build a design | 3D design | standard | blender | built | Gemma turns what you want (and the sizes you confirmed) into named parts; Vyru checks the sizes, builds the design in SketchUp through the Vyru add-on when SketchUp is open, and always in Blender for the previews. Any kind of design: furniture, products, tableware, signs, rooms. |
+| Draw the design in a style | 3D design | standard | comfyui | built | Draws the 3D design as a picture in any style (MOSS image edit with the Blender render as the guide), keeping its shapes and proportions. |
+| Edit a part | 3D design | standard | blender | built | Changes only the part you name ("make the handle 5 mm thicker"), rebuilds and renders it, with a before and after; Undo brings the last version back. |
+| Export a design | 3D design | light | no | built | A file of the design for SketchUp (named components), Blender, or 3D printing (all parts joined into one solid, in millimetres), saved in the project's folder. Exports are never deleted by Vyru. |
+| Get MPFB | 3D design | light | no | built | Blender downloads MPFB (mpfb-2.0.16.zip, 42.9 MB, from extensions.blender.org) and turns it on. Only when you press the button. |
+| Get changes from SketchUp | 3D design | standard | blender | built | Reads where each part of the design is now in SketchUp (moved, resized, another material) and brings those changes into Vyru's design, as one step you can undo. |
+| Render in Blender | 3D design | heavy | blender | built | Realistic stills, or a turntable video around the design, rendered in Blender in the background. |
+| Character voice | Audio | standard | audio | built | Speaks lines in a voice from the library (or a character's voice) with Chatterbox, on this PC. Each line becomes its own clip, ready for the timeline. |
+| New voice from a sample | Audio | light | no | built | Saves a voice to the library from 10–30 seconds of clear speech you add (yours or made-up); every voice line can then speak in it. |
+| Sound effects | Audio | standard | comfyui | built | A sound effect from a description (Stable Audio 3 small, through ComfyUI). |
+| Subtitles from voice | Audio | light | audio | built | Writes subtitles from speech (faster-whisper, on this PC) and can put them on a timeline. |
+| Bring a trained LoRA back | Characters | light | no | built | Copies a LoRA trained on HBL into ComfyUI's LoRA folder (in a Vyru sub-folder) and links it to its character or style kit. |
+| Character sheet variant | Characters | standard | comfyui | built | Draws an expression sheet, an outfit set or a turnaround FROM the character's reference sheet (MOSS image edit), so it stays the same person; the result is added to the character. |
+| Finish the character | Characters | standard | comfyui | built | The sheet you picked becomes the reference sheet, and an expression sheet (calm, happy, angry, surprised) is drawn from it. Both are used whenever the character is drawn. |
+| LoRA test grid | Characters | standard | comfyui | built | Draws the same made-up prompts at three LoRA strengths and puts them in one grid, so you see at once whether the character or style looks right. |
+| LoRA training package | Characters | light | no | built | Picks the training pictures, writes the captions (never-changing traits left out) and packs a training set for HBL, with a short test training first. |
+| LoRA: try again | Characters | light | no | built | Works out the likely cause from the test grid, changes one thing and says what; after three tries it stops and explains. |
+| More sheet options | Characters | standard | comfyui | built | None of the sheets fit: four more options are drawn from the same description, next to the others. |
+| New character | Characters | standard | comfyui | built | Gemma drafts the character card from your words, then four reference-sheet options are drawn. You pick one in the Library; Vyru then adds an expression sheet. |
+| Style kit from your frames | Characters | light | no | built | Saves a handful of your own frames as a style kit (with its colour palette). Every new picture or shot that uses the kit is shown one frame as a style reference; no training. |
+| Teach the face (AI Toolkit) | Characters | heavy | training | built | Trains the character's LoRA with this PC's AI Toolkit, hidden, from the training set; AI Toolkit closes when it's done. |
+| Test a taught face on real panels | Characters | heavy | comfyui | built | Draws the eight hard prompts with the new LoRA on Nova and checks each face against the sheet; it passes when 7 of 8 read right. |
+| Comic page | Comics | light | no | built | Puts panels together on a page: a four-panel strip, a 2×2 or 2×3 grid, or one illustration, with white gutters, at print size (A4 at 300 dpi). |
+| Comic strip | Comics | standard | comfyui | built | Gemma writes a short strip (four panels, or one illustration) from your idea: each panel's picture and its words. The panels are drawn with your characters' sheets and lettered underneath. |
 | Draw the panels | Comics | heavy | comfyui | built | Draws every panel of a chapter's storyboard in the project's style, each one checked and redrawn if it fails; panels that still fail wait in the review tray. |
-| Extend | Edit | standard | comfyui | planned | Extends the canvas outward. |
-| Fix a spot | Edit | standard | comfyui | planned | Redraws one marked area. |
+| Look test for a series | Comics | heavy | comfyui | built | Draws the same six moments (close-up, two people talking, action, an empty place, strong coloured light, a comic beat) twice with each model that could draw the series, with its own characters; you compare the sheets and lock one look for the series. |
+| Extend | Edit | standard | comfyui | built | Makes the canvas bigger and fills the new border so the scene carries on; the original part keeps its exact pixels. |
+| Fix a spot | Edit | standard | comfyui | built | Redraws only the area you mark (for example hair that shouldn't be there) and pastes it back with a soft edge; the rest of the picture stays exactly as it was. Without a marked area the whole picture is edited by your instruction. |
 | Remove background | Edit | standard | comfyui | built | Cuts the subject out with BiRefNet; the result keeps transparency. |
-| Restyle | Edit | standard | comfyui | planned | Redraws a picture in another style. |
-| Swap outfit | Edit | standard | comfyui | planned | Changes clothes, keeps the person. |
+| Restyle | Edit | standard | comfyui | built | Redraws a picture in another style, keeping its people, poses and layout. |
+| Say what to change | Edit | standard | comfyui | built | You say what to change in a picture; Gemma picks the right tool (or a careful edit of just that), and everything you didn't mention stays as it is. |
+| Swap outfit | Edit | standard | comfyui | built | Changes the clothes and keeps the person: face, hair, body, pose and background stay the same. |
 | Upscale | Edit | standard | comfyui | built | Upscales pictures 4× (anime model for drawn styles, general model for realistic). |
-| Platform video | Export | standard | no | planned | Vertical or landscape platform presets. |
-| Print PDF | Export | light | no | planned | Comic pages as a print PDF. |
+| Platform video | Export | standard | no | built | Fits a video to a platform size: vertical 1080×1920 or landscape 1920×1080 (or square), with black bars, or filled and cropped evenly if you choose. |
+| Print PDF | Export | light | no | built | Pages or pictures as one print-ready PDF (A4 at 300 dpi, each page fitted with a margin). |
 | Webtoon slices | Export | light | no | built | Stacks finished panels into one long strip (800 px wide, 1.0's gaps) and cuts it into 800×1280 slices. For a storyboarded chapter the speech bubbles, thoughts, narration and sound effects are lettered in the white space above each panel. |
 | Gemma guide | Guide | light | gemma | planned | Turns your words into a plan for a template and asks about the gaps. |
 | Draw | Image | standard | comfyui | built | Text to image in a style, with Manhwa Studio 1.0's proven prompt lines; every picture keeps its recipe, is checked (blur, stray text, people count, prompt match, character match) and is redrawn if it fails. |
+| Realistic look test | Image | heavy | comfyui | built | Draws the same six made-up realistic scenes twice with each realistic model on this PC; you compare the sheets and pick the one Vyru uses for realistic pictures. |
 | Run a ComfyUI workflow | Image | standard | comfyui | built | Runs a saved ComfyUI workflow (API format) with the prompt, seed, size and images filled in. Pictures it makes are checked and redrawn like Draw's. |
-| Material from a photo | Materials | standard | no | planned | Straightens, de-shadows and tiles a photo, works out surface maps, asks real size. |
+| Title on a picture | Images | light | no | built | Puts a title (and a smaller line under it) on a picture, for posters and covers; the lettering is drawn by Vyru, so it is always spelled right. |
+| Variations | Images | standard | comfyui | built | New versions of a picture: from its recipe with new seeds, or (for a picture without one) small changes made by MOSS image edit. |
+| Material from a photo | Materials | standard | no | built | Turns a photo of any surface into a material: straightened, lighting evened out, seamless, with surface maps, at the real size you confirm and with a finish (matte, satin, honed, polished). |
 | Gemma's story check | Quality | standard | gemma | built | Gemma looks at each drawn panel that passed the measuring checks: writing, the right moment, who faces where, one single picture, no duplicates. Flagged panels are redrawn once with Gemma's fix; what still fails goes to the review tray. |
 | Quality check | Quality | light | no | built | Checks pictures made earlier (or given): blur, stray text, people and object count, prompt match and character match. Pictures that fail go to the review tray; nothing is redrawn here. |
-| Timeline render | Timeline | heavy | no | planned | Final render of the timeline with ffmpeg. |
-| Animate | Video | heavy | comfyui | planned | Image to video, camera moves, first and last frame. |
-| Carry on a video | Video | heavy | comfyui | planned | New shots start from a video's end and match its faces and style. |
-| Smooth and upscale video | Video | heavy | comfyui | planned | Frame smoothing and upscaling. |
+| Timeline preview | Timeline | light | no | built | A quick low-resolution render of the timeline to watch while editing. |
+| Timeline render | Timeline | heavy | no | built | The final render of a timeline with ffmpeg in a platform size (landscape, vertical or square), with an .srt subtitle file beside it. |
+| Animate | Video | heavy | comfyui | built | Animates a still into a clip of a few seconds with MiniMax H3 (with sound). The face check compares frames over the clip with the original and makes a drifting clip again. |
+| Carry on a video | Video | heavy | comfyui | built | Carries a video on from a point (the end, or a time you give) for the length you choose, from the last clear frame there. The people and details come from the video itself; longer carry-ons are made as pieces of about five seconds, each checked against the people and made again if someone changed. |
+| Light copy of a big video | Video | light | no | built | A 720p copy of a big uploaded video so it plays smoothly while you edit; only Cleanup's Free up clears it. |
+| Long video from shots | Video | heavy | comfyui | built | Gemma splits what you describe into short shots; each starts from a new still (drawn with your characters' sheets) or carries on from the shot before, anchored to the original look. The clips are joined and placed on a timeline. A minute or two is a realistic start on 12 GB. |
+| Put it in the video | Video | light | no | built | Puts what the step before made into the video in progress: at the end, at a set time, or in place of a still it brought to life; each is one undo step. |
+| Same people, new place | Video | heavy | comfyui | built | A scene that moves somewhere else: a new picture of the same people from your video in the new place (MOSS with their reference sheets, checked against them), brought to life and checked again. |
+| Smooth and upscale video | Video | heavy | comfyui | built | Makes motion smoother by adding in-between frames (a frame-interpolation model, offered as a download with your approval). |
+| Talking clip (lip sync) | Video | heavy | comfyui | built | A character from one picture speaks a voice line, mouth in time with the words: with LTX-2.3 when it is installed, or with mouth shapes (Rhubarb hears the shapes, MOSS draws the mouth once per shape). |
+| Add a script as a chapter | Writing | light | no | built | Adds a script or text you give as the project's next chapter, so it can be storyboarded and drawn. |
+| Change a scene | Writing | light | gemma | built | Rewrites one scene (or a passage you selected) the way you say, true to the story notes; the old text is kept so Undo brings it back. |
 | Gemma writes | Writing | light | gemma | built | Gemma writes or rewrites text from instructions. Keep Alive 0 frees the card after each reply. |
+| Gemma's plan for a book | Writing | light | gemma | built | Gemma writes a short plan from the premise (world, tone, point of view, tense, the first ten chapters) for you to check before anything is written. |
 | Help with a scene | Writing | light | gemma | built | Gemma drafts one scene you describe, true to the story memory. It's saved as a draft and doesn't change the story or its memory. |
 | Import a novel | Writing | light | no | built | Splits your Word, text or PDF novel into chapters at its chapter headings and adds them to the project. |
 | Story memory | Writing | heavy | gemma | built | Builds the story memory chapter by chapter (summaries, characters, open threads), each update checked against its chapter. Characters it finds in an imported novel wait for you to confirm. |

@@ -4,30 +4,50 @@
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| ollama_url | http://127.0.0.1:11434 | Where Ollama answers on this PC. |
-| comfy_url | http://127.0.0.1:8188 | Where ComfyUI (Comfy Desktop) answers on this PC. |
+| ollama_url | http://127.0.0.1:11434 | Where Gemma (through Ollama) answers on this PC. |
+| comfy_url | http://127.0.0.1:8188 | Where the part of Vyru that makes pictures and videos (Comfy Desktop) answers on this PC. |
 | comfy_output_dir | — | ComfyUI's output folder; Vyru deletes ComfyUI's own copies after saving. |
 | comfy_models_dir | — | ComfyUI's models folder, used to check and install models. |
+| comfy_exe | — | ComfyUI's program or its shortcut, when Vyru can't find it to start it by itself. |
 | blender_exe | — | Path to blender.exe, run in the background without its window. |
 | sketchup_port | 8791 | Port the Vyru add-on inside SketchUp listens on (this PC only). |
 | guide_model | — | Local model that guides you. Empty means the Gemma model Ollama has. |
 | port | 8790 | Port of Vyru's page on this PC. |
-| temp_pause_c | 85 | Pause at the next safe point if the card stays this hot (°C) for the time below. |
-| temp_resume_c | 75 | Carry on once the card is back under this temperature (°C). |
-| temp_sustain_s | 60 | How long (seconds) the card must stay hot before Vyru pauses; shorter spikes are ignored. |
+| temp_pause_c | 85 | Pause at the next safe point if the graphics card stays this hot (°C) for the time below. |
+| temp_resume_c | 75 | Carry on once the graphics card is back under this temperature (°C). |
+| temp_sustain_s | 60 | How long (seconds) the graphics card must stay hot before Vyru pauses; shorter spikes are ignored. |
+| game_pause | auto | Automatic: when a game starts, Vyru stops at the next safe point and frees the graphics card. Off: only Pause everything pauses (a game and a big job may then fight over the card's memory). |
 | game_resume | auto | After a game closes: carry on by itself, or ask first. |
 | game_list | — | Extra program names you count as games (for example mygame.exe). |
+| not_games | — | Program names that never count as games, even when Vyru sees them played. |
+| seen_games | — | Programs Vyru saw being played (in front and drawing hard); they count as games. |
 | overnight_start | 01:00 | Start of the window for heavy jobs you queue for the night. |
 | overnight_end | 07:00 | End of the overnight window; Vyru stops there and writes a morning summary. |
 | stall_seconds | 300 | A step that shows no progress for this long counts as stuck. |
 | question_level | normal | How many questions Gemma asks before starting. |
 | max_redraws | 3 | Automatic redraws of a picture that fails the checks, before it waits for you. |
-| check_device | cpu | Where the quality checks' measuring models run: the processor keeps the card free for ComfyUI between redraws; the card (DirectML) is faster but shares memory with ComfyUI. |
+| look_picks | {} | The model you picked in a look test, per kind of picture (for example the realistic look test); Vyru then uses it for that kind of picture until you change it. |
+| check_device | cpu | Where the quality checks run: the processor keeps the graphics card free for making pictures between redraws; the graphics card is faster but shares its memory with them. |
+| video_model | h3 | Your usual video model: MiniMax H3 (with its own sound) or Wan 2.2 (sharper, no sound of its own). Each video keeps the model it was started with. |
+| carry_on_sound | original | What a carried-on part sounds like: your video's own background sound (speech left out), the video model's own sound, or silence. |
+| video_redraws | 1 | Times a clip is made again when its faces drift from the reference (video is slow on this graphics card). |
+| video_quality | normal | Video size: draft (fast), normal or high (slow on this graphics card). |
+| smoothing_model | — | Adds in-between frames for smoother video (get it under Models). |
+| audio_python | — | Python of Vyru's audio environment (python\audio); empty means the usual place. |
+| voice_language | en | Language voices speak when a voice has none of its own. |
+| music_duck_db | -14 | How far music dips under voices in a video (dB). |
+| starter_removed | — | Starter materials you deleted for good; they are not added again. |
 | low_space_gb | 50 | Warn when free space on the drive drops below this (GB). |
 | budget_total_gb | 0 | Storage budget for all of Vyru in GB (0 = no limit). |
 | budget_project_gb | 0 | Storage budget per project in GB (0 = no limit). |
+| backups | daily | Back up your projects, library and settings once a day, on this PC. |
+| backup_limit_gb | 20 | The most space backups may use (GB); the oldest go first, the newest always stays. |
+| backup_folder | — | Where backups go. Empty: a second fixed drive with room, else C:\Vyru\backups\store. |
 | update_check | weekly | How often Vyru looks for updates and useful new models. |
 | internet_allowed | True | Allow approved downloads and the update check. Off means Vyru never goes online. |
 | mode | simple | Simple mode (template forms) or advanced mode (every setting). |
 | theme | dark | Colour theme. |
+| text_size | normal | How big the words on Vyru's page are. |
+| aitoolkit_dir | — | AI Toolkit's folder on this PC (found by itself when empty). |
+| aitoolkit_python | — | AI Toolkit's own Python (found by itself when empty). |
 | storyboard_previews | True | Rough sketches before full renders (can be switched off per project). |

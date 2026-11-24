@@ -4,7 +4,7 @@
 
 ## Furniture piece
 
-Designs a piece of furniture in SketchUp from your description, sketch or photo; sizes are confirmed first.
+Designs a piece of furniture from your description, sketch or photo. You confirm the real sizes first; it is built in 3D and pictured.
 
 Group: 3D design. Weight: standard.
 
@@ -15,6 +15,69 @@ What it asks about:
 - **Depth** (always asked): How deep is it, with the unit?
 - **Height** (always asked): How tall is it, with the unit?
 - **Material** (optional): Which material from the library?
+
+## Material from a photo
+
+Turns a photo of any surface into a seamless material with its real size and finish.
+
+Group: 3D design. Weight: standard.
+
+What it asks about:
+
+- **Photo**: Which photo of the surface?
+- **Real size** (always asked): How big is the area in the photo (for example one tile = 60 cm)?
+- **Finish**: Which finish?
+- **Name** (optional): A name for it (optional)?
+
+## Product model
+
+Builds any product as a 3D model: cups, lamps, boxes, signs, jewellery. Sizes are confirmed first.
+
+Group: 3D design. Weight: standard.
+
+What it asks about:
+
+- **The product**: What should be designed?
+- **Width** (always asked): How wide?
+- **Depth** (always asked): How deep?
+- **Height** (always asked): How tall?
+- **Material** (optional): Which material from the library (optional)?
+
+## Restyle a room render
+
+Redraws a render of a room or design in another style, keeping its shapes.
+
+Group: 3D design. Weight: standard.
+
+What it asks about:
+
+- **Render**: Which render?
+- **Style**: Which style should it be drawn in?
+
+## Room from a floor plan
+
+Builds a room in 3D from a floor plan picture you add (just one way to start a design); sizes are confirmed first.
+
+Group: 3D design. Weight: standard.
+
+What it asks about:
+
+- **Floor plan**: Which floor plan picture?
+- **What to build**: Which room, and what should be in it?
+- **Width** (always asked): How wide is the room?
+- **Depth** (always asked): How deep is the room?
+- **Ceiling height** (always asked): How high is the ceiling?
+
+## Walkthrough video
+
+A video that turns around a design or walks through it, rendered in 3D.
+
+Group: 3D design. Weight: heavy.
+
+What it asks about:
+
+- **Design**: Which design?
+- **Length**: How many seconds?
 
 ## Character voice lines
 
@@ -27,9 +90,31 @@ What it asks about:
 - **Voice**: Whose voice?
 - **Lines**: Which lines should be spoken?
 
+## Narration
+
+Reads a text aloud in a voice from the library, as one sound file.
+
+Group: Audio. Weight: standard.
+
+What it asks about:
+
+- **Voice**: Which voice?
+- **Text**: What should be read?
+
+## Sound effects pass
+
+One sound effect per line you write, ready for the timeline.
+
+Group: Audio. Weight: standard.
+
+What it asks about:
+
+- **Sounds**: Which sounds (one per line)?
+- **Length** (optional): How long each (seconds)?
+
 ## Character sheet
 
-Makes a new library character: card, four sheet options to pick from, then the full reference sheet.
+A new library character: Gemma writes a short description, four sheet options are drawn, you pick one, then Vyru adds an expression sheet. The sheet is used whenever the character is drawn.
 
 Group: Characters. Weight: standard.
 
@@ -39,9 +124,102 @@ What it asks about:
 - **Style**: Which style should it be drawn in?
 - **Traits that never change** (optional): Anything that must never change, such as a bald head or a scar?
 
+## Expression sheet
+
+More expressions of a library character, drawn from its reference sheet.
+
+Group: Characters. Weight: standard.
+
+What it asks about:
+
+- **Character**: Which character from the library?
+- **Which ones** (optional): Which expressions or outfits (optional)?
+
+## LoRA training set
+
+For advanced use: packs a character's pictures and captions so you can train your own model of that character (with HBL).
+
+Group: Characters. Weight: light.
+
+What it asks about:
+
+- **Character or style kit**: Which character or style kit?
+
+## Outfit set
+
+The same character in other outfits, drawn from its reference sheet.
+
+Group: Characters. Weight: standard.
+
+What it asks about:
+
+- **Character**: Which character from the library?
+- **Which ones** (optional): Which expressions or outfits (optional)?
+
+## Turnaround
+
+Front, three-quarter, side and back views of a library character.
+
+Group: Characters. Weight: standard.
+
+What it asks about:
+
+- **Character**: Which character from the library?
+- **Which ones** (optional): Which expressions or outfits (optional)?
+
+## Comic page
+
+Puts a chapter's panels together on print-size pages, six panels to a page with white gaps between.
+
+Group: Comics. Weight: light.
+
+What it asks about:
+
+- **Chapter**: Which chapter (its number)?
+- **Layout**: Which layout?
+
+## Cover
+
+A tall cover picture with the title lettered on it (always spelled right).
+
+Group: Comics. Weight: standard.
+
+What it asks about:
+
+- **The picture**: What should the cover show?
+- **Title**: What is the title?
+- **Line under the title** (optional): A line under the title (optional)?
+- **Style**: Which style should it be drawn in?
+- **Character** (optional): Which character from the library?
+
+## Four-panel strip
+
+Gemma writes a four-panel strip from your idea; the panels are drawn and lettered.
+
+Group: Comics. Weight: standard.
+
+What it asks about:
+
+- **The idea**: What happens in the strip?
+- **Style**: Which style should it be drawn in?
+- **Character** (optional): Which character from the library?
+
+## Single illustration with dialogue
+
+One picture with its words lettered underneath.
+
+Group: Comics. Weight: standard.
+
+What it asks about:
+
+- **The scene**: What should the picture show?
+- **The words**: What is said (Name: line)?
+- **Style**: Which style should it be drawn in?
+- **Character** (optional): Which character from the library?
+
 ## Webtoon chapter
 
-Turns a chapter of the open project into panels and lettered 800×1280 webtoon slices: storyboard, drawing with checks, Gemma's story check, bubbles.
+Turns a chapter of the project into a webtoon: Gemma plans the panels, they are drawn and checked, and the speech bubbles are added in tall strips ready to post.
 
 Group: Comics. Weight: heavy.
 
@@ -50,6 +228,18 @@ What it asks about:
 - **Chapter**: Which chapter number should become a webtoon?
 - **Style**: Which style should it be drawn in?
 - **Panels per chapter** (optional): How many panels per chapter (for example 40-60)? Leave it to keep the project's setting.
+
+## Extend canvas
+
+Makes a picture wider or taller and fills the new part so the scene carries on; the original keeps its exact pixels.
+
+Group: Edits. Weight: standard.
+
+What it asks about:
+
+- **Picture**: Which picture?
+- **Direction**: Which way should it grow?
+- **How much**: How much bigger?
 
 ## Fix a spot
 
@@ -62,15 +252,139 @@ What it asks about:
 - **Picture**: Which picture?
 - **What to change**: What should the marked area become?
 
-## Webtoon slices
+## Outfit swap
 
-Cuts finished panels into 800×1280 slices for webtoon platforms.
+Changes someone's clothes and keeps the person: face, hair, pose and background stay the same.
+
+Group: Edits. Weight: standard.
+
+What it asks about:
+
+- **Picture**: Which picture?
+- **New outfit**: What should they wear instead?
+- **Who** (optional): Whose clothes, if there are several people?
+
+## Remove background
+
+Cuts the person or object out, with a see-through background.
+
+Group: Edits. Weight: standard.
+
+What it asks about:
+
+- **Picture**: Which picture?
+
+## Upscale for print
+
+Makes a picture four times larger and sharper, for printing.
+
+Group: Edits. Weight: standard.
+
+What it asks about:
+
+- **Picture**: Which picture?
+- **Style** (optional): Which style should it be drawn in?
+
+## Landscape video
+
+Fits a video to a wide 16:9 frame (1920×1080), for screens and YouTube.
+
+Group: Export. Weight: standard.
+
+What it asks about:
+
+- **Video**: Which video?
+- **Fit**: Fill the frame (cropping the edges) or keep the whole picture with black bars?
+
+## Print PDF
+
+A chapter's panels or pages as one print-ready PDF.
 
 Group: Export. Weight: light.
 
 What it asks about:
 
-- **Panels**: Which finished panels?
+- **Chapter**: Which chapter (its number)?
+
+## Vertical social video
+
+Fits a video to a tall phone frame (1080×1920), for TikTok, Reels and Shorts.
+
+Group: Export. Weight: standard.
+
+What it asks about:
+
+- **Video**: Which video?
+- **Fit**: Fill the frame (cropping the edges) or keep the whole picture with black bars?
+
+## Webtoon slices
+
+Adds the speech bubbles to a chapter's drawn panels and cuts them into tall strips for webtoon sites.
+
+Group: Export. Weight: light.
+
+What it asks about:
+
+- **Chapter**: Which chapter's panels (its number)?
+
+## Background plate
+
+An empty place (no people) to use behind characters or as a scene.
+
+Group: Images. Weight: standard.
+
+What it asks about:
+
+- **Place**: Which place?
+- **Style**: Which style should it be drawn in?
+- **Shape**: Which shape?
+
+## Portrait in a style
+
+A head-and-shoulders portrait of someone you describe, or of a library character, in the style you pick.
+
+Group: Images. Weight: standard.
+
+What it asks about:
+
+- **Who**: Who is it (or describe them)?
+- **Style**: Which style should it be drawn in?
+- **Character** (optional): Which character from the library?
+
+## Poster
+
+A tall picture with a title lettered on it.
+
+Group: Images. Weight: standard.
+
+What it asks about:
+
+- **The picture**: What should the poster show?
+- **Title**: What does the poster say?
+- **Smaller line** (optional): A smaller line (date, place) — optional?
+- **Style**: Which style should it be drawn in?
+
+## Product shot
+
+A clean studio photo of a product you describe.
+
+Group: Images. Weight: standard.
+
+What it asks about:
+
+- **Product**: What is the product?
+- **Background**: Which background?
+
+## Restyle a photo
+
+Redraws a picture or photo in another style, keeping its people, poses and layout.
+
+Group: Images. Weight: standard.
+
+What it asks about:
+
+- **Picture**: Which picture?
+- **Style**: Which style should it be drawn in?
 
 ## Scene from a description
 
@@ -84,6 +398,16 @@ What it asks about:
 - **Style**: Which style should it be drawn in?
 - **Shape** (optional): Which shape?
 
+## Variations
+
+Three new versions of a picture: drawn again from the same request, or with small changes.
+
+Group: Images. Weight: standard.
+
+What it asks about:
+
+- **Picture**: Which picture?
+
 ## Animate a still
 
 Brings a picture to life as a short clip, anchored to the original so faces stay the same.
@@ -96,9 +420,80 @@ What it asks about:
 - **What happens**: What should happen in the clip?
 - **Length**: How many seconds (a few seconds per clip)?
 
+## Camera move over a still
+
+A slow camera move over a picture: push in, pull back, pan or orbit.
+
+Group: Video. Weight: heavy.
+
+What it asks about:
+
+- **Picture**: Which picture?
+- **Camera**: Which camera move?
+- **Seconds**: How many seconds (up to 10)?
+
+## Character intro
+
+A short clip introducing a library character: a portrait drawn from the sheet, then animated.
+
+Group: Video. Weight: heavy.
+
+What it asks about:
+
+- **Character**: Which character from the library?
+- **Style**: Which style should it be drawn in?
+- **What they do** (optional): What should they do in the clip (optional)?
+
+## Short scene
+
+Gemma splits what you describe into short shots; they are made, joined and put on a timeline.
+
+Group: Video. Weight: heavy.
+
+What it asks about:
+
+- **What happens**: What happens in the scene?
+- **Length** (always asked): How long, in seconds?
+- **Style**: Which style should it be drawn in?
+- **Character** (optional): Which character from the library?
+
+## Trailer from a chapter
+
+A short trailer for a chapter of the project, made from Gemma's summary of that chapter.
+
+Group: Video. Weight: heavy.
+
+What it asks about:
+
+- **Chapter**: Which chapter (its number)?
+- **Length**: How long, in seconds?
+- **Style**: Which style should it be drawn in?
+
+## Video from a description
+
+Describe a clip or a whole video in your words: Gemma plans the shots, Vyru draws the stills, animates them (with sound), carries shots on and joins everything on a timeline.
+
+Group: Video. Weight: heavy.
+
+What it asks about:
+
+- **What happens**: What should the video show, from start to end?
+- **Style**: Which style should it be drawn in?
+- **Length (seconds)**: How long should it be, in seconds?
+
+## Episode script
+
+Gemma drafts an episode as a script (scenes, action, dialogue) that fits what has happened so far in the project's story.
+
+Group: Writing. Weight: light.
+
+What it asks about:
+
+- **The episode**: What happens in the episode?
+
 ## Help with a scene
 
-Gemma drafts one scene you describe, true to the open project's story memory; it's saved as a draft.
+Gemma drafts one scene you describe, true to the project's story so far; it is saved as a draft and changes nothing else.
 
 Group: Writing. Weight: light.
 
@@ -109,7 +504,7 @@ What it asks about:
 
 ## Import your own novel
 
-Splits your Word, text or PDF novel into chapters of the open project; Gemma builds the story memory once and you confirm the characters.
+Splits your Word, text or PDF novel into chapters of the project. Gemma reads it once to take notes on the story, then you confirm the characters.
 
 Group: Writing. Weight: heavy.
 
@@ -117,9 +512,20 @@ What it asks about:
 
 - **Novel file**: Which file is the novel (Word, text or PDF)?
 
+## Storyboard from a script
+
+Adds your script to the open project as a chapter and storyboards it into panels.
+
+Group: Writing. Weight: light.
+
+What it asks about:
+
+- **Script**: Paste the script.
+- **Title** (optional): A title (optional)?
+
 ## Write chapters
 
-Gemma writes the next chapters of the open project scene by scene, keeping the story memory up to date and checked.
+Gemma writes the next chapters of the project scene by scene, and keeps checked notes on the story so names, powers and promises stay straight.
 
 Group: Writing. Weight: heavy.
 
