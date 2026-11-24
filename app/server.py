@@ -276,6 +276,12 @@ def route(app, method: str, path: str, query: dict, body: dict, raw: bytes | Non
             item["description"] = f"Asked for: {words}" if isinstance(words, str) and words else ""
             prow = app.db.one("SELECT name FROM projects WHERE id=?", (item.get("project_id") or "",)) if item.get("project_id") else None
             item["project_name"] = prow["name"] if prow else ("Shared" if item.get("shared") else None)
+            # what's being made from it right now (shown on its page, where you are)
+            item["pending"] = [{"job": r["id"], "title": r["title"], "state": r["state"], "progress": r["progress"] or 0,
+                                "note": app.runner.notes.get(r["id"], "")}
+                               for r in app.db.query("SELECT DISTINCT j.id, j.title, j.state, j.progress FROM jobs j JOIN steps s "
+                                                     "ON s.job_id=j.id WHERE j.state IN ('queued','running','waiting','paused') "
+                                                     "AND s.params LIKE ? ORDER BY j.created", (f'%"{parts[1]}"%',))]
             return item
         if len(parts) == 5 and parts[0] == "library" and parts[2] == "file":
             item = app.library.get(parts[1])

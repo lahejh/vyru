@@ -947,8 +947,15 @@ if __name__ == "__main__":
     except ValueError:
         _peek = {}
     if isinstance(_peek, dict) and _peek.get("mode") in ("games", "comfy-templates", "sketchup", "marks", "node-install",
-                                                        "node-install-direct", "node-details", "aitoolkit", "small-tests", "mpfb-info"):  # fine while Vyru is open
+                                                        "node-install-direct", "node-details", "aitoolkit", "small-tests", "mpfb-info",
+                                                        "find-programs"):  # fine while Vyru is open
         _note.unlink()
+        if _peek["mode"] == "find-programs":   # read-only: where Vyru would start ComfyUI and Ollama from
+            from .api3 import _candidates
+            for _name in ("comfyui", "ollama"):
+                _found = [str(c) for c in _candidates(_name) if c.is_file()]
+                print(f"{_name}: {_found[0] if _found else 'NOT FOUND'}" + (f"  (also {len(_found) - 1} more)" if len(_found) > 1 else ""))
+            raise SystemExit(0)
         if _peek["mode"] == "mpfb-info":   # read-only: what MPFB offers inside Blender (no rendering)
             from .realcheck3 import mpfb_info
             raise SystemExit(mpfb_info())

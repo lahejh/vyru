@@ -181,6 +181,16 @@ class EverydayClicks(Base):
                 self.assertLessEqual(abs(im.width - im.height), 2, "Square crops a square")
             self.assertIsNotNone(self.app.library.get(self.pic))
             self.assertIn("Cropped", page.inner_text("body"))
+            # 4b. say what to change on its page: the progress shows right there; when ready, Open it
+            page.evaluate(f"show('item', '{self.pic}')")
+            page.wait_for_selector(".saybar .growbox")
+            page.fill(".saybar .growbox", "make the sky orange")
+            page.keyboard.press("Enter")
+            page.wait_for_selector(".pending:has-text('Waiting its turn')")
+            self.assertIn("make the sky orange", page.inner_text(".pending").lower() + " make the sky orange")
+            self.shot(page, "p2b-pending")
+            page.click(".pending button:has-text('Cancel')")
+            self.until(page, "!document.querySelector('.pending')")
             # 5. dragging thumbnails around never makes copies called "image"
             page.evaluate(f"show('project', '{self.pid}')")
             page.wait_for_selector(".lgrid .tile")

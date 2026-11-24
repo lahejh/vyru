@@ -14,7 +14,7 @@ SCREENS.item = async (c, id) => {
   const isPic = it.kind === "result" && fc.image && !fc.video;
   const act = async (verb, body = {}) => {
     const res = await api(`library/${id}/${verb}`, body);
-    if (res.job) started(res);
+    if (res.job) { started(res); drawPending(); }
     else if (res.path) toast("Saved.", { action: { label: "Show in folder", run: () => openFolder(res.path) } });
     else toast("Done.");
     if (!res.job) show("item", res.id && res.id !== id ? res.id : id);
@@ -61,11 +61,34 @@ SCREENS.item = async (c, id) => {
   if (it.description) work.append(h("p", { class: "muted small" }, it.description));
   parts.push(work);
 
+  // what's being made from it: right here, with progress; when it's ready, a button to open it
+  const pendingBox = h("div", { role: "status" });
+  let watching = new Set((it.pending || []).map((p) => p.job));
+  const pendingRow = (p) => h("section", { class: "card accent pending" }, h("div", { class: "row between" },
+      h("strong", {}, p.state === "running" ? "Being made from this" : "Waiting its turn"),
+      h("button", { class: "btn ghost small", onclick: async () => { await api(`jobs/${p.job}/stop`, {}); refreshJobs(); drawPending(); } }, "Cancel")),
+    h("p", { class: "small" }, p.title, p.note ? ` · ${friendly(p.note)}` : ""),
+    (() => { const b = h("div", { class: p.progress > 0 ? "bar" : "bar busy", role: "progressbar", "aria-label": "Progress" }, h("span")); if (p.progress > 0) b.firstChild.style.width = Math.round(p.progress * 100) + "%"; return b; })());
+  async function drawPending() {
+    const fresh = await api(`library/${id}`, undefined, { quiet: true }).catch(() => null);
+    if (!fresh || state.screen !== "item" || state.arg !== id) return;
+    const now = new Set(fresh.pending.map((p) => p.job));
+    for (const jid of watching) if (!now.has(jid)) {   // finished while you were here
+      const j = await api(`jobs/${jid}`, undefined, { quiet: true }).catch(() => null);
+      const made = j && j.state === "done" ? (j.steps || []).flatMap((s) => (s.result || {}).items || []).filter((x) => x !== id).pop() : null;
+      if (made) toast(`Ready: ${j.title}.`, { action: { label: "Open it", run: () => openItem(made) } });
+    }
+    watching = now;
+    pendingBox.replaceChildren(...fresh.pending.map(pendingRow));
+  }
+  pendingBox.replaceChildren(...(it.pending || []).map(pendingRow));
+  parts.push(pendingBox);
+  onJobsChanged = () => { if (state.screen === "item" && state.arg === id) drawPending(); };
+
   // "Say what to change", right under the picture
   if (isPic) {
-    const say = h("input", { class: "grow", "aria-label": "Say what to change", placeholder: "Say what to change, for example make the sky stormy" });
-    const send = () => say.value.trim() ? act("change", { change: say.value.trim() }) : say.focus();
-    say.addEventListener("keydown", (e) => { if (e.key === "Enter") send(); });
+    const send = () => say.value.trim() ? act("change", { change: say.value.trim() }).then(() => { say.value = ""; say.fit(); }) : say.focus();
+    const say = growBox({ "aria-label": "Say what to change", placeholder: "Say what to change, for example make the sky stormy" }, () => send());
     parts.push(h("section", { class: "card saybar" }, h("div", { class: "row" }, h("label", { class: "cmdbox grow" }, say), h("button", { class: "btn primary", onclick: send }, "Change it")),
       h("p", { class: "muted small" }, "Everything you don't mention stays as it is. It's made as a new picture; this one stays.")));
   }
