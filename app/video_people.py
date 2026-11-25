@@ -811,7 +811,7 @@ def check_frames(app, frames: list[Path], people: dict, start_count: int | None,
             known.append((p["name"], np.load(p["vectors"])))
         except (OSError, ValueError, KeyError):
             continue
-        looks[p["name"]] = _look_of(p)
+        looks[p["name"]] = {} if p.get("look") else _look_of(p)   # a new look on the card: only the face is checked
     # a face turned away is let off only when it's more turned than the video ever showed its people (then it can't
     # be told apart); in a video of two people talking side-on, side-on faces are judged like any other
     least_front = min((float((p.get("look") or {}).get("least_front", 1.0)) for p in people.get("people", [])), default=1.0)

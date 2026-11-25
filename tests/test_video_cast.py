@@ -131,6 +131,15 @@ class Cards(Base):
         self.assertNotIn("Mona) is now", words)
         self.assertEqual(len(self.cast({"again": True})["cards"][0]["looks"]), 2)   # kept when looked at again
 
+    def test_with_a_new_look_only_the_face_is_checked(self):
+        from app import video_people as vp
+        p = {**self.people["people"][0], "look": {"take": "clothes", "picture": None, "words": ""}}
+        captured = {}
+        real = vp._look_of
+        with mock.patch("app.video_people._look_of", side_effect=lambda x: captured.setdefault(x["name"], real(x))):
+            vp.check_frames(self.app, [], {**self.people, "people": [p, self.people["people"][1]]}, None)
+        self.assertEqual(list(captured), ["Person 2"])   # Person 1's clothes and build aren't held to the video
+
     def test_carrying_on_uses_the_names(self):
         self.cast()
         cast = self.cast({"op": "rename", "id": "c2", "name": "Omar"})

@@ -135,9 +135,14 @@ and looks below.
   Rename, These two are the same (vectors joined), Move a picture (API), Not this one, Look again; Save to Library
   (a character with pictures + `faces.npy`, real people private); "Looks like Mona?" in another video (face 0.5);
   carry-on words use the card names (`labelled_people`). Card pictures at `/api/library/<id>/cast/<card>/<n>`.
-- Next: stage 4 (cards in carry-on: an animal/creature card's pictures as references, "the dog comes back"; looks from
-  a dropped picture; Change body), head crops for checking animals, then self-check and real checks
-  (small-tests `carry_fixes:closeups`, `characters:ref2va_chain`, a made-up dog video for the cards).
+- Stage 4 DONE (automatic tests): animal/creature cards go to the reference model as subjects ("the dog comes back");
+  looks on a card (drop a picture → What should Mona take? clothes / clothes and body shape / all but face / typed;
+  Change body in words; "Next carry-on:" picks the look), sent as one more reference picture + words; with a look on,
+  only the face is checked (no skin/clothes limits). No preview picture (MOSS doesn't keep the person).
+- Not done yet: head crops for checking animals and creatures in a carry-on (Vyru's check still finds no "people" in
+  them); Gemma naming animal cards; a look changing mid-clip (H3 start and end picture). Then: Windows self-check and
+  real checks (small-tests `carry_fixes:closeups`, `characters:ref2va_chain`, a made-up dog video for the cards, a
+  look on a made-up person).
 
 ## Next build: characters (agreed 25 Nov 2026; tests first)
 Order: tests done (runs 147–152, above) → the user decides what the build takes from them → one build.
