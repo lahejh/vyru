@@ -5,9 +5,6 @@ the test copy that is wiped afterwards; pictures go to logs\\small-tests-<time> 
   a made-up creature, and whether a whole-body measure tells the same one from a lookalike. Grounding DINO finds it
   by name ("dog", "green dragon"); SigLIP 2 and the drawn-character model (CCIP) compare the crops. The lookalike is
   drawn the same way as the original still (same words but two details), so the two stills are a fair pair.
-- anchors: MiniMax H3 with the installed model, three 5 s pieces in a row from the made-up cafe pair, plain (each
-  piece starts from the last one's end) against pinned (each piece's end anchored with MiniMaxH3AddGuide to a checked
-  picture: its draft's last frame with the faces brought back by MOSS). Does pinning stop the drift?
 - ref2va (after its approved download): MiniMax H3's reference-to-video model with the cafe pair's own reference
   pictures. Does it carry on smoothly from the upload (its start frame, or its last second as a clip, anchored at
   frame 0), or does it only suit new scenes (the same pair somewhere new)? ComfyUI's own R2V example settings.
@@ -55,13 +52,10 @@ CAFE_MOVES = ("they keep talking and the woman laughs",
               "the man lifts his glass and they both smile",
               "they put their glasses down and keep chatting")
 CAFE_SEEDS = (101, 202, 303)
-BRING_BACK = ("Keep Picture 1 exactly as it is: same pose, framing, camera angle, light and background. The person who "
-              "looks like Picture 2 must match Picture 2 exactly, and the person who looks like Picture 3 must match "
-              "Picture 3 exactly: the same faces, hair, skin tone, body shape and clothes. Change nothing else.")
 
 
 def characters_test(app, api, run, files_of, items_of, report, say, out, pid,
-                    scenes=("cartoon", "dog", "creature", "anchors")) -> None:
+                    scenes=("cartoon", "dog", "creature")) -> None:
     """ref2va and ref2va_chain run only when asked for by name ("characters:ref2va"): they need the approved download."""
     for key in scenes:
         if key in SUBJECTS:
@@ -69,11 +63,6 @@ def characters_test(app, api, run, files_of, items_of, report, say, out, pid,
                 _subject(app, api, run, files_of, items_of, report, say, out, pid, key, SUBJECTS[key])
             except Exception as e:  # noqa: BLE001
                 report(False, f"Characters {key}: {type(e).__name__}: {str(e)[:300]}")
-    if "anchors" in scenes:
-        try:
-            _anchors(app, run, files_of, report, say, out, pid)
-        except Exception as e:  # noqa: BLE001
-            report(False, f"Anchors: {type(e).__name__}: {str(e)[:300]}")
     if "ref2va" in scenes:
         try:
             _ref2va(app, run, report, say, out, pid)
@@ -269,181 +258,7 @@ def first_frame(app, clip: Path, out: Path) -> Path:
     return out
 
 
-# ------------------------------------------------------------------ anchors: pinning a piece's end
-
-def _register_piece_block() -> None:
-    """A test-only block (registered in the test copy's process only): one 5 s H3 piece, plain or with its end
-    pinned to a checked picture, freeing ComfyUI between H3 and MOSS as carry-on does (they don't fit together)."""
-    from .blocks import REGISTRY, register, run_comfy
-    if "test.h3_piece" in REGISTRY:
-        return
-
-    @register("test.h3_piece", "Test: an H3 piece", "System", "heavy", "comfyui",
-              "Real check only, made-up material: one 5 s MiniMax H3 piece, plain or with its end pinned.")
-    def _piece(ctx, params):
-        from . import media
-        from . import video_people as vp
-        from .graphs import MOSS_EDIT_NEGATIVE, _n, minimax_i2v, moss_edit
-        from .video_blocks import _free_comfy
-        work = Path(params["work"])
-        work.mkdir(parents=True, exist_ok=True)
-        first = Path(params["first"])
-
-        def h3(pin=None):
-            g = minimax_i2v(5, int(params["w"]), int(params["h"]))
-            if pin:
-                g["30"] = _n("LoadImage", "Pinned end", image="vyru_pin.png")
-                g["31"] = _n("MiniMaxH3AddGuide", "Pin the end", positive=["10", 0], latent=["10", 1], frame_idx=-1,
-                             vae=["5", 0], image=["30", 0])
-                g["12"]["inputs"]["conditioning"] = ["31", 0]
-            got, _ = run_comfy(ctx, g, prompt=params["prompt"], seed=int(params["seed"]),
-                               images=[str(first)] + ([str(pin)] if pin else []), poll=2.0, timeout=3600)
-            return next(Path(f) for f in got if f.lower().endswith(".mp4"))
-
-        t0 = time.time()
-        draft = Path(params["draft"]) if params.get("draft") else h3()
-        result = {"files": [str(draft)], "draft": str(draft), "draft_s": round(time.time() - t0, 1)}
-        if not params.get("pin"):
-            return result
-        people = json.loads(Path(params["people"]).read_text(encoding="utf-8"))
-        last = media.last_frame(ctx.app, draft, work / "draft_last.png")
-        t1 = time.time()
-        _free_comfy(ctx)
-        got, _ = run_comfy(ctx, moss_edit(1 + len(params["sheets"]), size_from_image=True, megapixels=0.6),
-                           prompt=BRING_BACK, negative=MOSS_EDIT_NEGATIVE, images=[str(last)] + list(params["sheets"]),
-                           poll=2.0, timeout=900)
-        _free_comfy(ctx)
-        fixed = Path(got[0])
-        n = len([p for p in people["people"] if p.get("in_scene")]) or None
-        before = vp.likeness(vp.check_frames(ctx.app, [last], people, n, None, end_matters=False))
-        after = vp.likeness(vp.check_frames(ctx.app, [fixed], people, n, None, end_matters=False))
-        pin = fixed if after > before else last
-        shutil.copyfile(pin, work / "pin.png")
-        t2 = time.time()
-        pinned = h3(work / "pin.png")
-        _free_comfy(ctx)
-        result.update({"files": [str(pinned)], "pinned": str(pinned), "pin": str(work / "pin.png"),
-                       "pin_from_moss": pin == fixed, "likeness_last": round(before, 3), "likeness_moss": round(after, 3),
-                       "moss_s": round(t2 - t1, 1), "pinned_s": round(time.time() - t2, 1)})
-        return result
-
-
-def _anchors(app, run, files_of, report, say, out, pid) -> None:
-    from . import media
-    from .video_blocks import motion_prompt
-    _register_piece_block()
-    work = app.paths.cache / "anchors_test"
-    cafe = cafe_pair(app, work)
-    upload, start, w, h, names = cafe["upload"], cafe["start"], cafe["w"], cafe["h"], cafe["names"]
-    say(f"INFO  Anchors: made-up cafe upload {cafe['dur']:.1f} s, start at {cafe['at']:.2f} s, {w}x{h}, people in the "
-        f"scene {names}")
-
-    def piece(k, first, pin, draft=None):
-        params = {"work": str(work / f"{'pinned' if pin else 'plain'}_{k}"), "first": str(first), "w": w, "h": h,
-                  "seed": CAFE_SEEDS[k], "prompt": motion_prompt(CAFE_MOVES[k], "still", people=True) + " " + CAFE,
-                  "pin": pin, "draft": str(draft) if draft else None, "people": str(cafe["people_file"]),
-                  "sheets": cafe["sheets"]}
-        job, secs = run(app.jobs.create(f"made-up anchor piece {k + 1}", [{"name": "Piece", "block": "test.h3_piece",
-                                                                           "params": params}], "heavy", project_id=pid,
-                                        start_now=True), limit=2 * 3600)
-        res = job["steps"][0].get("result") or {}
-        if job["state"] != "done" or not res.get("files"):
-            raise RuntimeError(f"piece {k + 1} ({'pinned' if pin else 'plain'}) didn't finish ({job['state']}: "
-                               f"{job.get('error_plain')})")
-        return res, secs
-
-    def measure(clip, name):
-        return measure_people(app, clip, cafe, work, out, f"an_{name}")
-
-    gap = frame_gap
-    base = measure(upload, "0_upload")
-    say(f"INFO  Anchors: the upload against its own people: {base}")
-    chains = {}
-    for mode in ("plain", "pinned"):
-        first, prev_end, rows, joins, held, times, drafts = start, None, [], [], [], [], []
-        for k in range(3):
-            draft = chains["plain"]["clips"][0] if mode == "pinned" and k == 0 else None   # same start and seed
-            res, secs = piece(k, first, mode == "pinned", draft)
-            clip = Path(res["files"][0])
-            shutil.copyfile(clip, out / f"an_{mode}_{k + 1}.mp4")
-            ends = media.last_frame(app, clip, work / f"{mode}_{k + 1}_end.png")
-            begins = first_frame(app, clip, work / f"{mode}_{k + 1}_begin.png")
-            if prev_end is not None:   # the join as you see it: the last piece's real end, this piece's start
-                joins.append(gap(prev_end, begins))
-            prev_end = ends
-            if mode == "pinned":
-                held.append(gap(Path(res["pin"]), ends))
-                drafts.append({x: res.get(x) for x in ("pin_from_moss", "likeness_last", "likeness_moss", "draft_s",
-                                                       "moss_s", "pinned_s")})
-            rows.append(measure(clip, f"{mode}_{k + 1}"))
-            times.append(round(secs / 60, 1))
-            chains.setdefault(mode, {"clips": []})["clips"].append(clip)
-            first = Path(res["pin"]) if mode == "pinned" else ends
-        chains[mode].update({"rows": rows, "joins": joins, "held": held, "times": times, "drafts": drafts})
-        say(f"INFO  Anchors {mode}: minutes per piece {times}; joins (the last piece's end against the next one's "
-            f"start, 0-255) {joins}" + (f"; each piece's end against its pin {held}; pins {drafts}" if mode == "pinned" else ""))
-    joined = {mode: media.join_clips(app, chains[mode]["clips"], work / f"{mode}_joined.mp4", work / f"{mode}_join")
-              for mode in chains}
-    for mode, f in joined.items():
-        shutil.copyfile(f, out / f"an_{mode}_joined.mp4")
-    lines = []
-    for x in names:
-        lines.append(f"{x} {base['like'].get(x)} → plain " + " → ".join(str(r["like"].get(x)) for r in chains["plain"]["rows"])
-                     + " | pinned " + " → ".join(str(r["like"].get(x)) for r in chains["pinned"]["rows"]))
-    worst = {mode: min((v for r in chains[mode]["rows"] for v in r["like"].values() if v is not None), default=0.0)
-             for mode in chains}
-    strangers = {mode: [r["strangers"] for r in chains[mode]["rows"]] for mode in chains}
-    report(worst["pinned"] >= worst["plain"] and sum(strangers["pinned"]) <= sum(strangers["plain"]),
-           "Anchors, likeness per person, upload → pieces 1, 2, 3: " + "; ".join(lines)
-           + f"; both seen plain {[r['both'] for r in chains['plain']['rows']]} pinned {[r['both'] for r in chains['pinned']['rows']]} "
-           f"of 8; strangers {strangers}; least likeness plain {worst['plain']:.3f}, pinned {worst['pinned']:.3f}")
-
-
 # ------------------------------------------------------------------ ref2va: reference to video (after its download)
-
-H3_REF_UNET = "minimax_h3_ref2va_pruned_int8_convrot.safetensors"   # approved download, 25 Nov 2026 (catalogue 30)
-REF_STEPS = 20   # ComfyUI's R2V example: 20 steps without the turbo LoRA (references hold better)
-
-
-def r2v_graph(n_refs: int, seconds: float, width: int, height: int, guide: str | None = None) -> dict:
-    """ComfyUI's "MiniMax H3: Reference to Video" example in API format: up to 9 reference pictures (Picture 1..n in
-    the prompt), 20 steps, res_multistep. guide: "image" anchors a picture at frame 0 (where the new part starts),
-    "clip" anchors a short clip (the upload's last second) at frame 0 with MiniMaxH3AddGuide."""
-    from .graphs import H3_AUDIO_VAE, H3_CLIP, H3_FPS, H3_VAE, PROMPT, SAVE_VIDEO, _n, h3_length
-    if not 1 <= n_refs <= 9:
-        raise ValueError("H3 takes one to nine reference pictures")
-    g: dict[str, dict] = {}
-    for i in range(n_refs):   # LoadImage nodes first and in order: they are filled with the pictures in this order
-        g[f"4{i}"] = _n("LoadImage", f"Picture {i + 1}", image=f"vyru_ref_{i + 1}.png")
-    if guide == "image":
-        g["30"] = _n("LoadImage", "Start", image="vyru_start.png")
-    g["1"] = _n("UNETLoader", unet_name=H3_REF_UNET, weight_dtype="default")
-    g["4"] = _n("CLIPLoader", clip_name=H3_CLIP, type="minimax", device="default")
-    g["5"] = _n("VAELoader", "Video VAE", vae_name=H3_VAE)
-    g["6"] = _n("VAELoader", "Audio VAE", vae_name=H3_AUDIO_VAE)
-    g["10"] = _n("MiniMaxH3ReferenceToVideo", "References", clip=["4", 0], prompt=PROMPT, width=width, height=height,
-                 length=h3_length(seconds), ref_image_size="match", vae=["5", 0], audio_vae=["6", 0],
-                 **{f"ref_images.ref_image_{i}": [f"4{i}", 0] for i in range(n_refs)})
-    cond = ["10", 0]
-    if guide == "clip":
-        g["32"] = _n("LoadVideo", "Last second", file="vyru_last_second.mp4")
-        g["33"] = _n("GetVideoComponents", video=["32", 0])
-    if guide:
-        g["31"] = _n("MiniMaxH3AddGuide", "Start here", positive=cond, latent=["10", 1], frame_idx=0, vae=["5", 0],
-                     image=["30", 0] if guide == "image" else ["33", 0])
-        cond = ["31", 0]
-    g["11"] = _n("RandomNoise", noise_seed=42)
-    g["12"] = _n("BasicGuider", model=["1", 0], conditioning=cond)
-    g["13"] = _n("KSamplerSelect", sampler_name="res_multistep")
-    g["14"] = _n("BasicScheduler", model=["1", 0], scheduler="simple", steps=REF_STEPS, denoise=1.0)
-    g["15"] = _n("SamplerCustomAdvanced", noise=["11", 0], guider=["12", 0], sampler=["13", 0], sigmas=["14", 0],
-                 latent_image=["10", 1])
-    g["16"] = _n("VAEDecode", samples=["15", 0], vae=["5", 0])
-    g["17"] = _n("VAEDecodeAudio", samples=["15", 0], vae=["6", 0])
-    g["18"] = _n("CreateVideo", images=["16", 0], audio=["17", 0], fps=float(H3_FPS))
-    g["19"] = _n("SaveVideo", video=["18", 0], filename_prefix="video/vyru_ref", **SAVE_VIDEO)
-    return g
-
 
 def _register_ref_block() -> None:
     from .blocks import REGISTRY, register, run_comfy
@@ -455,7 +270,8 @@ def _register_ref_block() -> None:
     def _ref(ctx, params):
         from .video_blocks import _free_comfy
         guide = params.get("guide")
-        g = r2v_graph(len(params["refs"]), 5, int(params["w"]), int(params["h"]), guide)
+        from .graphs import minimax_r2v
+        g = minimax_r2v(len(params["refs"]), 5, int(params["w"]), int(params["h"]), guide)
         images = list(params["refs"]) + ([params["start"]] if guide == "image" else [])
         if guide == "clip":
             g["32"]["inputs"]["file"] = ctx.app.comfy.upload_file(params["clip"], "vyru_last_second.mp4")
@@ -515,11 +331,6 @@ def _ref2va(app, run, report, say, out, pid) -> None:
             got["join"] = frame_gap(cafe["start"], first_frame(app, clip, work / f"{name}_begin.png"))
         rows[name] = got
         say(f"INFO  Reference to video {name}: {got}")
-    plain = sorted((app.paths.root / "logs").glob("small-tests-*/an_plain_1.mp4"))
-    if plain:   # the same start, move and seed with the installed fl2va model (the anchors test)
-        got = measure_people(app, plain[-1], cafe, work, out, "rv_fl2va_plain_1")
-        got["join"] = frame_gap(cafe["start"], first_frame(app, plain[-1], work / "fl2va_begin.png"))
-        rows["fl2va"] = got
     worst = {k: min((v for v in r["like"].values() if v is not None), default=0.0) for k, r in rows.items()}
     report(bool(rows) and all(r["strangers"] == 0 for r in rows.values()),
            f"Reference to video, likeness per person (upload {base['like']}): "

@@ -196,6 +196,55 @@ def minimax_i2v(seconds: float = 5, width: int = 832, height: int = 480, turbo: 
     return g
 
 
+# MiniMax H3 reference to video (ref2va; downloaded with the user's approval 25 Nov 2026): the people come from their
+# own pictures every time, not from the frame before, so long carry-ons keep their faces (a real check: 0.82 -> 0.75
+# -> 0.80 over three 10 s carry-ons, against 0.72 -> 0.63 -> 0.55 from the first frame alone). ComfyUI's own R2V
+# example: 20 steps, res_multistep, references fitted to the picture ("match"). About 4.5 min for 5 s on 12 GB.
+H3_REF_UNET = "minimax_h3_ref2va_pruned_int8_convrot.safetensors"
+REF_STEPS = 20
+REF_MAX_PICTURES = 9          # the node takes up to nine
+REF_GUIDE_FRAMES = 22         # the last second carried into a piece (a valid H3 clip length, 17k + 5)
+
+
+def minimax_r2v(n_refs: int, seconds: float = 5, width: int = 832, height: int = 480, guide: str | None = None) -> dict:
+    """MiniMax H3 from reference pictures (<Picture 1>..<Picture n> in the words), with sound. guide: "image" anchors a
+    picture at the first frame (Picture n+1), "clip" anchors a short clip there (the last second before the new
+    part, so it carries on smoothly; the clip's own frames come back first and are cut off afterwards)."""
+    if not 1 <= n_refs <= REF_MAX_PICTURES:
+        raise ValueError("H3 takes one to nine reference pictures")
+    g: dict[str, dict] = {}
+    for i in range(n_refs):   # LoadImage nodes first and in order: they are filled with the pictures in this order
+        g[f"4{i}"] = _n("LoadImage", f"Picture {i + 1}", image=f"vyru_ref_{i + 1}.png")
+    if guide == "image":
+        g["30"] = _n("LoadImage", "Start", image="vyru_start.png")
+    g["1"] = _n("UNETLoader", unet_name=H3_REF_UNET, weight_dtype="default")
+    g["4"] = _n("CLIPLoader", clip_name=H3_CLIP, type="minimax", device="default")
+    g["5"] = _n("VAELoader", "Video VAE", vae_name=H3_VAE)
+    g["6"] = _n("VAELoader", "Audio VAE", vae_name=H3_AUDIO_VAE)
+    g["10"] = _n("MiniMaxH3ReferenceToVideo", "References", clip=["4", 0], prompt=PROMPT, width=width, height=height,
+                 length=h3_length(seconds), ref_image_size="match", vae=["5", 0], audio_vae=["6", 0],
+                 **{f"ref_images.ref_image_{i}": [f"4{i}", 0] for i in range(n_refs)})
+    cond = ["10", 0]
+    if guide == "clip":
+        g["32"] = _n("LoadVideo", "Last second", file="vyru_last_second.mp4")
+        g["33"] = _n("GetVideoComponents", video=["32", 0])
+    if guide:
+        g["31"] = _n("MiniMaxH3AddGuide", "Start here", positive=cond, latent=["10", 1], frame_idx=0, vae=["5", 0],
+                     image=["30", 0] if guide == "image" else ["33", 0])
+        cond = ["31", 0]
+    g["11"] = _n("RandomNoise", noise_seed=42)
+    g["12"] = _n("BasicGuider", model=["1", 0], conditioning=cond)
+    g["13"] = _n("KSamplerSelect", sampler_name="res_multistep")
+    g["14"] = _n("BasicScheduler", model=["1", 0], scheduler="simple", steps=REF_STEPS, denoise=1.0)
+    g["15"] = _n("SamplerCustomAdvanced", noise=["11", 0], guider=["12", 0], sampler=["13", 0], sigmas=["14", 0],
+                 latent_image=["10", 1])
+    g["16"] = _n("VAEDecode", samples=["15", 0], vae=["5", 0])
+    g["17"] = _n("VAEDecodeAudio", samples=["15", 0], vae=["6", 0])
+    g["18"] = _n("CreateVideo", images=["16", 0], audio=["17", 0], fps=float(H3_FPS))
+    g["19"] = _n("SaveVideo", video=["18", 0], filename_prefix="video/vyru_clip", **SAVE_VIDEO)
+    return g
+
+
 # Wan 2.2 TI2V 5B (added 24 Nov 2026, the user's choice): sharper (up to 1280×704), no sound, made beside MiniMax H3.
 # Every setting below is from ComfyUI's own "Wan 2.2 5B video generation" example (video_wan2_2_5B_ti2v).
 WAN22_UNET = "wan2.2_ti2v_5B_fp16.safetensors"

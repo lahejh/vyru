@@ -138,12 +138,14 @@ SCREENS.item = async (c, id) => {
   }
   if (it.kind === "result" && fc.video) {
     const motion = h("input", { class: "grow", "aria-label": "What happens next", placeholder: "What happens next, for example from 3:15 they sit down and order" });
-    const length = carryLength();
+    let faces = "auto";
+    const length = carryLength(() => faces);
     let vmodel = it.video_model;
     const chip = modelChip(it.video_models, vmodel, (m) => { vmodel = m; });
-    const go = () => carryOn(id, { motion: motion.value.trim(), seconds: length.value(), video_model: vmodel }).then((ok) => { if (ok) motion.value = ""; });
+    const fchip = facesChip(faces, it.keep_faces_ready, (f) => { faces = f; length.refresh(); });
+    const go = () => carryOn(id, { motion: motion.value.trim(), seconds: length.value(), video_model: vmodel, ...(faces === "auto" ? {} : { keep_faces: faces }) }).then((ok) => { if (ok) motion.value = ""; });
     motion.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
-    mainActs.push(h("div", { class: "row grow" }, motion, length.el, chip, h("button", { class: "btn primary", onclick: go }, "Carry on")),
+    mainActs.push(h("div", { class: "row grow" }, motion, length.el, chip, fchip, h("button", { class: "btn primary", onclick: go }, "Carry on")),
       h("button", { class: "btn", onclick: () => act("smooth") }, "Smoother"),
       h("button", { class: "btn", onclick: () => toVideos(id, ownProject) }, "Use in a video"));
   }
@@ -285,15 +287,17 @@ function markSpot(id, label, done) {
 }
 
 // Carry on: how long (5 s to 2 min, or your own), and Gemma's question when it isn't clear what happens next
-function carryLength() {
+function carryLength(faces = () => "auto") {
   const pick = h("select", { "aria-label": "How long to carry on", title: "How long the new part is" },
     [["5", "5 seconds"], ["10", "10 seconds"], ["20", "20 seconds"], ["30", "30 seconds"], ["60", "1 minute"], ["other", "Other…"]]
       .map(([v, label]) => h("option", { value: v }, label)));
   let own = null;
   const value = () => pick.value === "other" ? (own || 5) : parseInt(pick.value, 10);
-  // about five minutes for every five seconds on this card (more when a piece is made again)
+  // for every five seconds on this card: about 5 minutes keeping faces, 1½ fast (more when a piece is made again);
+  // automatic keeps faces past one piece
   const time = h("span", { class: "muted small", title: "How long making it takes" });
-  const showTime = () => { time.textContent = minutes(Math.ceil(value() / 5) * 300); };
+  const showTime = () => { const f = faces(); const keep = f === "on" || (f === "auto" && value() > 5);
+    time.textContent = minutes(Math.ceil(value() / 5) * (keep ? 300 : 90)); };
   pick.addEventListener("change", async () => {
     if (pick.value === "other") {
       const n = Math.round(parseFloat(await askText("How many seconds? (up to 120)", "for example 45")));
@@ -303,7 +307,7 @@ function carryLength() {
     showTime();
   });
   showTime();
-  return { el: h("span", { class: "row" }, pick, time), value };
+  return { el: h("span", { class: "row" }, pick, time), value, refresh: showTime };
 }
 
 async function carryOn(id, body) {

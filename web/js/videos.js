@@ -117,6 +117,9 @@ async function videoEditor(c, vid) {
       h("div", { class: "row" }, undoBtn, redoBtn)),
     title, h("div", { class: "homebar" }, bar, modelChip(t.video_models, t.video_model, async (m) => {
         const r = await api(`${V}/model`, { model: m }); t = r; toast(`New parts of this video are made with ${LABELS[m] || m}.`); }),
+      facesChip(t.keep_faces, t.keep_faces_ready, async (f) => {
+        const r = await api(`${V}/faces`, { keep_faces: f }); t = r;
+        toast({ on: "New parts keep the faces (slower).", off: "New parts are made fast.", auto: "Vyru keeps faces when it matters." }[f]); }),
       micButton(bar), h("button", { class: "btn primary", onclick: () => send() }, "Go")), reply);
 
   async function send(text, steps) {

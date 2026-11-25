@@ -113,6 +113,20 @@ Details in `docs\build\test-reports.md`; pictures in `logs\small-tests-20261125-
   last second carried in, "one continuous shot"): 0.82 → 0.75 → 0.80 and 0.83 → 0.77 → 0.75 (fl2va 0.72 → 0.63 → 0.55);
   both people in every frame, no cuts, colours steady; ~4.5 min per 5 s piece.
 
+## Characters build — in progress (go-ahead 25 Nov 2026, evening)
+Agreed by the user (by voice): two carry-on choices, keep faces (H3 ref2va from the people's own pictures, ~5 min per
+5 s) or fast (fl2va, ~1.5 min), automatic with a chip; plus the smaller fixes (head pictures for animals/creatures, a
+drift limit against the original video, no colour flag for asked-for things); end-pinning dropped; then the cards
+and looks below.
+- Stage 1 DONE (commit on the PC's main, automatic tests only): `graphs.minimax_r2v`; `video_blocks.keep_faces_choice`
+  (auto: people + longer than one piece, or someone to show isn't in the frame / zoom out; off for Wan; needs the
+  model), each piece gets each person's 3 clearest views + a place/framing picture (`frame_with_everyone` for wider
+  shots) + the last second carried in (cut off after) + "one continuous shot"; MOSS new start picture removed;
+  `video.new_place` now ref2va (needs the model); faces chip beside Carry on and on the Videos bar (`videos/<id>/faces`),
+  time shown per choice. Not run on Windows or real clips yet.
+- Next: stage 2 (drift limit vs upload, asked-for colour, head crops), stage 3 ("Who's in this video?" cards), stage 4
+  (cards in carry-on, looks), then self-check and real checks (small-tests `carry_fixes:closeups` should now pass).
+
 ## Next build: characters (agreed 25 Nov 2026; tests first)
 Order: tests done (runs 147–152, above) → the user decides what the build takes from them → one build.
 - Tests first: the carry-on checks on a made-up cartoon, a made-up dog and a made-up creature (animals and creatures

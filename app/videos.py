@@ -109,6 +109,11 @@ def _post(app, t, tid: str, op: str, body: dict):
         t.data["video_model"] = want
         t.save()
         return view(app, t)
+    if op == "faces":   # the faces chip in the bar: keep faces (slower), fast, or automatic
+        want = str(body.get("keep_faces") or "auto")
+        t.data["keep_faces"] = want if want in ("auto", "on", "off") else "auto"
+        t.save()
+        return view(app, t)
     if op == "shorter":   # "Make a shorter version": its own video in progress, linked to this one
         return shorter_version(app, t, float(body.get("seconds") or 0))
     if op == "save":
@@ -286,6 +291,9 @@ def view(app, t) -> dict:
     from .modelcards import video_model, video_models
     d["video_model"] = video_model(app, d.get("video_model"))
     d["video_models"] = video_models(app)
+    from .video_blocks import reference_ready
+    d["keep_faces"] = d.get("keep_faces") or "auto"
+    d["keep_faces_ready"] = reference_ready(app)
     return d
 
 
@@ -482,6 +490,7 @@ def do(app, t, steps: list[dict], body: dict, reply: str = "") -> dict:
 
     from .modelcards import video_model
     vmodel = video_model(app, t.data.get("video_model"))   # each video keeps its model, so its look doesn't change
+    faces = t.data.get("keep_faces") or "auto"
 
     def group(parts: list[dict], place: dict) -> None:
         """Add one part of the request: its making steps, then putting only what they made in the video."""
@@ -489,6 +498,8 @@ def do(app, t, steps: list[dict], body: dict, reply: str = "") -> dict:
         for part in parts:
             if str(part.get("block") or "").startswith("video."):
                 part["params"] = {**part["params"], "video_model": part["params"].get("video_model") or vmodel}
+                if faces in ("on", "off") and "keep_faces" not in part["params"]:
+                    part["params"]["keep_faces"] = faces == "on"
         long_steps.extend(parts)
         long_steps.append({**place, "params": {**place["params"], "from_step": first}})
 

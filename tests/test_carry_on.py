@@ -143,8 +143,13 @@ class Pieces(Base):
     ollama_responder = staticmethod(gemma)
 
     def kinds(self):
-        return [next(n["class_type"] for n in g.values() if n["class_type"] in ("TextEncodeMOSSImageEdit", "MiniMaxH3ImageToVideo"))
+        return [next(n["class_type"] for n in g.values() if n["class_type"] in ("TextEncodeMOSSImageEdit", "MiniMaxH3ImageToVideo",
+                                                                                 "MiniMaxH3ReferenceToVideo"))
                 for g in self.comfy.prompts.values()]
+
+    def prompt_of(self, kind="MiniMaxH3ReferenceToVideo"):
+        g = next(g for g in self.comfy.prompts.values() if any(n["class_type"] == kind for n in g.values()))
+        return next(n for n in g.values() if n["class_type"] == kind)["inputs"]["prompt"]
 
     def test_a_longer_carry_on_is_made_in_pieces_that_follow_each_other(self):
         """12 seconds: three pieces of 4 s, each with its own beat, each starting from the one before's end"""
@@ -246,22 +251,34 @@ class Pieces(Base):
         moss = next(g for g in self.comfy.prompts.values() if any(n["class_type"] == "TextEncodeMOSSImageEdit" for n in g.values()))
         self.assertIn("must match the people in Picture 2", json.dumps(moss))
 
-    def test_a_new_place_gets_a_new_picture_of_the_same_people_first(self):
+    def test_a_new_place_draws_the_same_people_from_their_own_pictures(self):
+        """A real check (25 Nov 2026): MOSS drew new, generic people from the words; H3's reference model, given each
+        person's own pictures from the video, kept them in a new place."""
         video = pattern_video(self.root / "made_up.mp4", 3)
-        people = one_person(self.root / "people")
-        ok_still = {"ok": True, "unsure": False, "matched_frames": 1, "drifting": 0, "why": [],
-                    "rows": [{"faces": 1, "matched": 1, "unknown": 0, "scores": {"Person 1": 0.6}, "extra": False}]}
+        people = two_people(self.root / "people")
         with mock.patch("app.video_people.people_of_video", return_value=people), \
-                mock.patch("app.video_people.main_people", return_value=1), \
-                mock.patch("app.video_people.check_frames", side_effect=lambda app, frames, *a, **k: ok_still if len(frames) == 1 else report()):
-            res = self.run_job("video.new_place", {"video": str(video), "place": "a made-up beach at sunset",
+                mock.patch("app.video_people.main_people", return_value=2), \
+                mock.patch("app.video_people.check_frames", return_value=report()):
+            res = self.run_job("video.new_place", {"video": str(video), "place": "on a made-up beach at sunset",
                                                    "motion": "they walk along the water"}, "heavy")
-        self.assertEqual(self.kinds(), ["TextEncodeMOSSImageEdit", "MiniMaxH3ImageToVideo"])
-        moss = list(self.comfy.prompts.values())[0]
-        self.assertIn("a made-up beach at sunset", json.dumps(moss))
-        self.assertIn("exactly the people in Picture 1", json.dumps(moss))
+        self.assertEqual(self.kinds(), ["MiniMaxH3ReferenceToVideo"])
+        words = self.prompt_of()
+        self.assertIn("They are now on a made-up beach at sunset", words)
+        self.assertIn("<Subject 1> (Person 1) is the person in <Picture 1>", words)
+        self.assertIn("<Subject 2> (Person 2) is the person in <Picture 2>", words)
         item = self.app.library.get(res["items"][0])
-        self.assertEqual(item["recipe"]["details"]["place"], "a made-up beach at sunset")
+        self.assertEqual(item["recipe"]["details"]["place"], "on a made-up beach at sunset")
+        self.assertTrue(item["recipe"]["keep_faces"])
+
+    def test_a_new_place_needs_the_reference_model(self):
+        video = pattern_video(self.root / "made_up.mp4", 3)
+        with mock.patch("app.video_blocks.reference_ready", return_value=False):
+            jid = self.app.jobs.create("made-up", [{"name": "s", "block": "video.new_place", "params": {
+                "video": str(video), "place": "a made-up beach", "poll": 0.02}}], "heavy", start_now=True)
+            self.app.runner.run_next()
+        job = self.app.jobs.get(jid)
+        self.assertEqual(job["state"], "failed")
+        self.assertIn("reference model", job["error_plain"])
 
     def carry_two(self, single, bodies=2, **more):
         video = pattern_video(self.root / "made_up.mp4", 3)
@@ -271,30 +288,42 @@ class Pieces(Base):
                 mock.patch("app.video_people.check_frames", side_effect=checks(single, report())):
             return self.run_job("video.extend", {"video": str(video), "motion": "the made-up pair talks", **more}, "heavy")
 
-    def test_someone_in_the_frame_without_a_face_gets_a_new_start_picture_first(self):
+    def test_someone_in_the_frame_without_a_face_is_drawn_from_their_own_pictures(self):
         """The real case of 24 Nov 2026: one face showed, the other person only as a body; zooming out made up
-        someone else. Now a new picture with both of them comes first, checked, then it's brought to life."""
-        res = self.carry_two([shown("Person 1"), shown("Person 1", "Person 2")])
-        self.assertEqual(self.kinds(), ["TextEncodeMOSSImageEdit", "MiniMaxH3ImageToVideo"])
-        moss = json.dumps(list(self.comfy.prompts.values())[0])
-        self.assertIn("Both people are fully in view", moss)
-        self.assertEqual(sum(1 for n in list(self.comfy.prompts.values())[0].values() if n["class_type"] == "LoadImage"), 3)
+        someone else. The MOSS start picture tried first never matched (a real check: generic people every time);
+        now the clip is made from their own pictures (keep faces), ending on a shot with both of them."""
+        res = self.carry_two([shown("Person 1")])
+        self.assertEqual(self.kinds(), ["MiniMaxH3ReferenceToVideo"])
+        words = self.prompt_of()
+        self.assertIn("<Subject 2> (Person 2)", words)
+        self.assertIn("ends on a wider shot with everyone fully in view", words)
+        g = next(iter(self.comfy.prompts.values()))
+        self.assertEqual(g["31"]["inputs"]["image"], ["33", 0])            # the last second carried in
+        self.assertEqual(g["31"]["inputs"]["frame_idx"], 0)
+        self.assertTrue(any(n.startswith("vyru_guide_0") for n in self.comfy.uploads))
         item = self.app.library.get(res["items"][0])
-        self.assertTrue(item["recipe"]["new_start"])
-        self.assertNotIn("review", item["tags"])
+        self.assertEqual(item["recipe"]["faces"], {"kept": True, "why": "someone to show isn't in the frame"})
 
-    def test_a_new_start_picture_that_shows_no_more_is_not_used(self):
-        res = self.carry_two(shown("Person 1"))
-        self.assertEqual(self.kinds(), ["TextEncodeMOSSImageEdit"] * 3 + ["MiniMaxH3ImageToVideo"])
-        self.assertNotIn("new_start", self.app.library.get(res["items"][0])["recipe"])
+    def test_a_longer_carry_on_keeps_faces_and_a_short_one_with_faces_showing_is_fast(self):
+        self.carry_two(shown("Person 1", "Person 2"), seconds=10)
+        self.assertEqual(self.kinds(), ["MiniMaxH3ReferenceToVideo"] * 2)
+        self.assertIn("One continuous shot with no cuts, framed as in <Picture 3>", self.prompt_of())
+        self.comfy.prompts.clear()
+        self.carry_two(shown("Person 1", "Person 2"), seconds=5)
+        self.assertEqual(self.kinds(), ["MiniMaxH3ImageToVideo"])
 
-    def test_a_new_start_picture_missing_someone_is_used_but_shown_for_a_look(self):
-        res = self.carry_two([shown(), shown("Person 1"), shown("Person 1"), shown("Person 1")])
-        self.assertEqual(len(self.kinds()), 4)
-        item = self.app.library.get(res["items"][0])
-        self.assertTrue(item["recipe"]["new_start"])
-        self.assertIn("review", item["tags"])
-        self.assertIn("couldn't show everyone clearly", " ".join(item["data"]["checks"]["why"]))
+    def test_the_faces_chip_wins(self):
+        self.carry_two(shown("Person 1", "Person 2"), seconds=10, keep_faces=False)
+        self.assertEqual(self.kinds(), ["MiniMaxH3ImageToVideo"] * 2)
+        self.comfy.prompts.clear()
+        self.carry_two(shown("Person 1", "Person 2"), seconds=5, keep_faces=True)
+        self.assertEqual(self.kinds(), ["MiniMaxH3ReferenceToVideo"])
+
+    def test_without_the_reference_model_it_carries_on_fast(self):
+        with mock.patch("app.video_blocks.reference_ready", return_value=False):
+            res = self.carry_two(shown("Person 1", "Person 2"), seconds=10)
+        self.assertEqual(self.kinds(), ["MiniMaxH3ImageToVideo"] * 2)
+        self.assertEqual(self.app.library.get(res["items"][0])["recipe"]["faces"]["why"], "the reference model isn't installed")
 
     def test_everyone_shown_needs_no_new_picture(self):
         self.carry_two(shown("Person 1", "Person 2"))
@@ -719,6 +748,23 @@ class TheBox(Base):
         self.assertEqual((params["start_at"], params["seconds"], params["motion"]), (2.0, 20.0, "the made-up kite climbs"))
         self.assertEqual(r["note"], "Carrying on from 0:02 for 20 seconds")
 
+    def test_the_faces_chip_goes_with_the_request(self):
+        for chip, want in (("on", True), ("off", False), (None, "absent")):
+            body = {"motion": "the made-up kite climbs", "seconds": 10, **({"keep_faces": chip} if chip else {})}
+            params = self.app.jobs.get(post(self.app, f"library/{self.iid}/carry_on", body)["job"])["steps"][0]["params"]
+            self.assertEqual(params.get("keep_faces", "absent"), want)
+        from app.server import route
+        item = route(self.app, "GET", f"/api/library/{self.iid}", {}, {})
+        self.assertTrue(item["keep_faces_ready"])
+
+    def test_a_video_keeps_its_faces_choice(self):
+        from app.server import route
+        v = post(self.app, "videos", {"name": "Made-up", "add": [self.iid]})
+        got = post(self.app, f"videos/{v['id']}/faces", {"keep_faces": "on"})
+        self.assertEqual(got["keep_faces"], "on")
+        self.assertEqual(route(self.app, "GET", f"/api/videos/{v['id']}", {}, {})["keep_faces"], "on")
+        self.assertEqual(post(self.app, f"videos/{v['id']}/faces", {"keep_faces": "sideways"})["keep_faces"], "auto")
+
     def test_asking_for_someone_new_lets_new_faces_pass(self):
         r = post(self.app, f"library/{self.iid}/carry_on", {"motion": "a waiter comes over with the menu", "seconds": 5})
         self.assertTrue(self.app.jobs.get(r["job"])["steps"][0]["params"]["new_people"])
@@ -758,29 +804,6 @@ class CharactersRealCheck(Base):
     """The characters build's real check (made-up only) runs its own pieces through Vyru's job runner: its blocks and
     measures are tried here with the stand-ins, so the real run doesn't stop on a slip."""
 
-    def test_a_pinned_piece_brings_the_end_back_and_pins_it(self):
-        from app import realcheck5
-        from app.graphs import moss_edit  # noqa: F401
-        realcheck5._register_piece_block()
-        people = Path(self.root) / "people.json"
-        people.write_text(json.dumps({"people": [{"name": "Person 1", "in_scene": True}], "family": "realistic"}))
-        with mock.patch("app.video_people.check_frames", return_value={"rows": []}), \
-                mock.patch("app.video_people.likeness", side_effect=[0.2, 0.6]):
-            res = self.run_job("test.h3_piece", {"work": str(Path(self.root) / "piece"), "first": self.still(), "w": 832,
-                                                 "h": 480, "seed": 101, "prompt": "made-up pair keep talking", "pin": True,
-                                                 "draft": None, "people": str(people), "sheets": [self.still("sheet.png")]},
-                               "heavy")
-        self.assertTrue(res["pin_from_moss"])
-        self.assertTrue(Path(res["pinned"]).is_file())
-        graphs = list(self.comfy.prompts.values())
-        self.assertEqual([("MiniMaxH3AddGuide" in {n["class_type"] for n in g.values()}) for g in graphs], [False, False, True])
-        pinned = graphs[-1]
-        self.assertEqual(pinned["31"]["inputs"]["frame_idx"], -1)
-        self.assertEqual(pinned["12"]["inputs"]["conditioning"], ["31", 0])
-        self.assertEqual(pinned["31"]["inputs"]["latent"], ["10", 1])
-        self.assertNotEqual(pinned["20"]["inputs"]["image"], pinned["30"]["inputs"]["image"])   # first frame and pin
-        self.assertGreaterEqual(self.comfy.free_calls, 2)        # H3 and MOSS never share the card
-
     def test_whole_body_measures_compare_with_the_upload(self):
         from PIL import Image
         from app import realcheck5
@@ -804,41 +827,6 @@ class CharactersRealCheck(Base):
                                                    Path(self.root) / "crops")
         self.assertIsNone(crops[1])
         self.assertEqual(scores, [0.8, 0.0])
-
-    def test_the_anchors_check_runs_both_chains_with_the_stand_ins(self):
-        import shutil as _sh
-        from app import realcheck5
-        logs = Path(self.app.paths.root) / "logs" / "small-tests-20261125-0000"
-        logs.mkdir(parents=True, exist_ok=True)
-        res = self.run_job("video.animate", {"image": self.still(), "motion": "made-up pair talk", "seconds": 5,
-                                             "checks": []}, "heavy")
-        _sh.copyfile(res["files"][0], logs / "carry_upload.mp4")
-        out = Path(self.root) / "out"
-        out.mkdir()
-        folder = Path(self.root) / "people"
-        folder.mkdir()
-        (folder / "people.json").write_text(json.dumps({"people": [{"name": "Person 1", "in_scene": True}]}))
-        people = {"people": [{"name": "Person 1", "in_scene": True, "sheet": self.still("sheet.png")}],
-                  "folder": str(folder), "family": "realistic"}
-        said, reports = [], []
-
-        def run(jid, limit=3600):
-            self.app.runner.run_next()
-            return self.app.jobs.get(jid), 1.0
-        files_of = lambda job: [f for s in job["steps"] for f in ((s.get("result") or {}).get("files") or [])]  # noqa: E731
-        row = {"rows": [{"scores": {"Person 1": 0.8}, "unknown": 0}]}
-        with mock.patch("app.video_people.people_of_video", return_value=people), \
-                mock.patch("app.video_people.check_frames", return_value=row), \
-                mock.patch("app.video_people.likeness", return_value=0.5), \
-                mock.patch("app.video_people.contact_sheet"):
-            realcheck5.characters_test(self.app, None, run, files_of, None, lambda ok, t: reports.append((ok, t)),
-                                       said.append, out, None, scenes=("anchors",))
-        self.assertEqual(len(reports), 1, reports)
-        self.assertTrue(reports[0][0], reports[0][1])
-        self.assertIn("Person 1 0.8 → plain 0.8 → 0.8 → 0.8 | pinned 0.8 → 0.8 → 0.8", reports[0][1])
-        self.assertTrue((out / "an_pinned_joined.mp4").is_file())
-        mh3 = [g for g in self.comfy.prompts.values() if "10" in g and g["10"]["class_type"] == "MiniMaxH3ImageToVideo"]
-        self.assertEqual(len(mh3), 1 + 3 + 2 + 3)     # the clip, 3 plain, 2 drafts (the first is plain's), 3 pinned
 
     def test_a_subject_check_runs_from_stills_to_measures(self):
         from app import realcheck5
@@ -876,14 +864,15 @@ class CharactersRealCheck(Base):
 
     def test_reference_clips_follow_comfyuis_example(self):
         from app import realcheck5
-        g = realcheck5.r2v_graph(6, 5, 832, 480, "clip")
+        from app.graphs import minimax_r2v
+        g = minimax_r2v(6, 5, 832, 480, "clip")
         self.assertEqual(g["14"]["inputs"]["steps"], 20)
         self.assertEqual(g["1"]["inputs"]["unet_name"], "minimax_h3_ref2va_pruned_int8_convrot.safetensors")
         self.assertEqual([k for k in g["10"]["inputs"] if k.startswith("ref_images.")],
                          [f"ref_images.ref_image_{i}" for i in range(6)])
         self.assertEqual(g["31"]["inputs"]["image"], ["33", 0])
         self.assertEqual(g["12"]["inputs"]["conditioning"], ["31", 0])
-        self.assertNotIn("31", realcheck5.r2v_graph(2, 5, 832, 480, None))
+        self.assertNotIn("31", minimax_r2v(2, 5, 832, 480, None))
         realcheck5._register_ref_block()
         refs = [self.still(f"ref{i}.png") for i in range(3)]
         start = self.still("start.png")
@@ -896,17 +885,6 @@ class CharactersRealCheck(Base):
         loads = [graph[k]["inputs"]["image"] for k in ("40", "41", "42", "30")]
         self.assertEqual(len(set(loads)), 4)          # three references and the start picture, each its own
         self.assertEqual(graph["31"]["inputs"]["frame_idx"], 0)
-
-    def test_a_real_check_keeps_every_try_to_look_at(self):
-        from types import SimpleNamespace
-        from app.video_blocks import _keep_for_look
-        folder = Path(self.root) / "tries"
-        ctx = SimpleNamespace(app=SimpleNamespace(keep_tries=str(folder)), job={"id": "abcdef123"})
-        _keep_for_look(ctx, Path(self.still()), "fresh_start_1", {"ok": False, "why": ["x"], "rows": [{"unknown": 1}]})
-        self.assertTrue((folder / "abcdef_fresh_start_1.png").is_file())
-        self.assertEqual(json.loads((folder / "abcdef_fresh_start_1.json").read_text())["rows"][0]["unknown"], 1)
-        _keep_for_look(SimpleNamespace(app=SimpleNamespace(), job={"id": "x"}), Path(self.still()), "y")  # nothing set
-        self.assertEqual(len(list(folder.iterdir())), 2)
 
     def test_the_reference_chain_check_runs_six_pieces_with_the_stand_ins(self):
         import shutil as _sh

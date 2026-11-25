@@ -133,6 +133,17 @@ function modelChip(models, current, onPick) {
   return sel;
 }
 
+// keep faces (MiniMax H3 from the people's own pictures, about four times slower) or fast; automatic by default
+const FACES = [["auto", "Faces: automatic"], ["on", "Keep faces · slower"], ["off", "Fast"]];
+function facesChip(current, ready, onPick) {
+  if (!ready) return null;
+  const sel = h("select", { class: "modelchip", "aria-label": "Keep faces or fast",
+    title: "Keep faces: the people are drawn from their own pictures in the video every few seconds, so they stay the same (about 5 minutes for every 5 seconds). Fast: each part carries on from the last frame (about 1½ minutes). Automatic keeps faces for people in longer carry-ons, zoom-outs and new places." },
+    FACES.map(([v, label]) => h("option", { value: v, selected: v === (current || "auto") || null }, label)));
+  sel.addEventListener("change", () => onPick(sel.value));
+  return sel;
+}
+
 function growBox(attrs, onEnter) {
   const box = h("textarea", { rows: 1, class: "growbox", ...attrs });
   const fit = () => { box.style.height = "auto"; const want = box.value ? box.scrollHeight : 44;
