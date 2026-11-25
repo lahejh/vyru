@@ -2,6 +2,28 @@
 
 Every full and wider test of Vyru, newest first, in one file (folded together on 23 Nov 2026). Made-up material only.
 
+## Characters build — real checks, 25 Nov 2026 (run 157 onwards)
+
+- Head crops for animals and creatures, measured without the graphics card on run 152's made-up beagle and green
+  dragon (SigLIP 2, best likeness to the upload's own crops, least / middle / most): beagle heads — upload 0.967 /
+  0.989 / 0.991, carried on 0.87 / 0.968 / 0.981, lookalike 0.968; whole body — carried on 0.88 / 0.978 / 0.995,
+  lookalike 0.976. CCIP on heads put the lookalike closer than the real carry-on (0.027 vs 0.055). "green dragon head"
+  found the whole dragon every time. So head crops don't tell a lookalike of the same kind apart; the carry-on check
+  for animals and creatures only catches one that's gone or turned into something else.
+- Run 157 (small-tests `carry_fixes:closeups`, `carry_fixes:chain`; code of self-check 156): both close-ups ("zoom out,
+  show the two of them" from a close-up of one face, and from a close-up of hands) failed with "ffmpeg couldn't make
+  the file": every keep-faces try came back from ComfyUI with the same name, so the cut tries overwrote each other and
+  the kept one was deleted with the others (fixed: each try keeps its own file). Looking at the last try's frames:
+  the zoom out worked both times — the camera pulls back, the man who wasn't in the frame comes in with his own grey
+  beard, glasses and navy sweater, one continuous shot. Vyru's check failed them on colours (7–10 of 12 frames: what
+  came into view filled parts of the picture the start frame showed as the window). With the fix (compared with the
+  video's own pictures too, 1.5 times the limit while the framing changes) the measured shifts are at most 8.1 and
+  6.6, under the limits.
+- Run 157, three 10 s carry-ons in a row with keep faces: each 2 pieces, passed first time, 14.8–15.9 min each
+  (about 7.5 min a piece with the checks). Faces 0.898 → 0.785 → 0.714 → 0.775 and 0.889 → 0.732 → 0.691 → 0.682,
+  both people in every frame, no strangers, same clothes and colours. The same file bug made each carry-on's second
+  piece overwrite its first (the frames repeat), so these are rerun after the fix.
+
 ## Carry-on fixes and the characters tests — real checks, 25 Nov 2026 (runs 147–152)
 
 Made-up material only, in test copies wiped afterwards; Claude looked at every picture (`logs\small-tests-20261125-0710`,
