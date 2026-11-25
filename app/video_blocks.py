@@ -429,7 +429,8 @@ def reference_ready(app) -> bool:
     return not (idx and getattr(idx, "dir", None)) or idx.has(H3_REF_UNET)
 
 
-def keep_faces_choice(ctx, params: dict, people: dict | None, total: float, wider: bool) -> tuple[bool, str]:
+def keep_faces_choice(ctx, params: dict, people: dict | None, total: float, wider: bool,
+                      things: list | None = None) -> tuple[bool, str]:
     """Keep faces (MiniMax H3 from the people's own pictures, about four times slower) or fast (from the frame before)
     — the user's choice of 25 Nov 2026: automatic, with a chip to pick either. Automatic keeps faces when there are
     people and the carry-on is longer than one piece, or has to show someone the start frame doesn't (a zoom out,
@@ -439,7 +440,7 @@ def keep_faces_choice(ctx, params: dict, people: dict | None, total: float, wide
     want = None if want in (None, "", "auto") else want in (True, "on", "true", "yes", 1)
     if want is False:
         return False, "fast"
-    if not (people and vp.scene_people(people)):
+    if not ((people and vp.scene_people(people)) or things):
         return False, "nobody to keep" if want else "no people"
     if not reference_ready(ctx.app):
         return False, "the reference model isn't installed"
@@ -465,10 +466,13 @@ def frame_with_everyone(app, people: dict) -> Path | None:
     return None
 
 
-def reference_pictures(people: dict, place: Path | None, most: int = REF_MAX_PICTURES) -> tuple[list[str], str]:
-    """Each person's clearest views from the video (three at most each) and a picture of the place and framing,
-    and the words that tie them together (<Subject 1> is the person in <Picture 1> and <Picture 2>...)."""
-    scene = vp.scene_people(people)
+def reference_pictures(people: dict | None, place: Path | None, most: int = REF_MAX_PICTURES,
+                       things: list | None = None) -> tuple[list[str], str]:
+    """Each person's clearest views from the video (three at most each), each animal or creature on the video's cards
+    (two pictures each), and a picture of the place and framing, and the words that tie them together (<Subject 1>
+    is the person in <Picture 1> and <Picture 2>...)."""
+    scene = list(vp.scene_people(people or {"people": []})) + [
+        {"name": t["name"], "label": t["name"], "references": t["pictures"][:2], "thing": t["kind"]} for t in things or []]
     room = most - (1 if place else 0)
     each = max(1, min(3, room // max(1, len(scene))))
     pics, words = [], []
@@ -477,7 +481,8 @@ def reference_pictures(people: dict, place: Path | None, most: int = REF_MAX_PIC
         if not mine or len(pics) + len(mine) > room:
             continue
         label = p.get("label") or p["name"]
-        words.append(f"<Subject {k}> ({label}) is the person in "
+        what = f"the {p['thing']}" if p.get("thing") else "the person"
+        words.append(f"<Subject {k}> ({label}) is {what} in "
                      + " and ".join(f"<Picture {len(pics) + i + 1}>" for i in range(len(mine))))
         pics += mine
     if place and pics:
@@ -623,7 +628,7 @@ def _video_extend(ctx, params):
         params = {**params, "video_model": made["video_model"]}
     style = _style_of(ctx, params)
     chars = ch.resolve_characters(ctx.app, params.get("characters"))
-    people, details, source = None, {}, None
+    people, details, source, things = None, {}, None, []
     if not chars:
         # who's in it, from the original video (a chain of carry-ons keeps going back to it)
         source = params.get("people_from") or made.get("people_from") or {"video": str(prev), "until": at}
@@ -631,7 +636,9 @@ def _video_extend(ctx, params):
                                     source.get("until"), style)
         style = style or people["style"]
         from .video_cast import labelled_people   # the names on the video's cards ("Mona"), in the words
-        people = labelled_people(people, ((_source_item(ctx, prev, params.get("video")) or {}).get("data") or {}).get("cast"))
+        cast = ((_source_item(ctx, prev, params.get("video")) or {}).get("data") or {}).get("cast")
+        people = labelled_people(people, cast)
+        things = [c for c in (cast or {}).get("cards") or [] if c.get("kind") in ("animal", "creature")]
     params = {**params, "style": style}
     start, t0 = vp.clear_frame_before(ctx.app, prev, at, work / "start.png", (people or {}).get("typical"), dur)
     from .checks.measures import load_rgb
@@ -673,11 +680,11 @@ def _video_extend(ctx, params):
         if wider:
             start_count = max(start_count or 0, len(cast))
             present = True
-    keep, why = keep_faces_choice(ctx, params, people, total, wider)
+    keep, why = keep_faces_choice(ctx, params, people, total, wider, things)
     pics, ref_words, place = [], "", None
     if keep:
         place = (frame_with_everyone(ctx.app, people) if wider else None) or start
-        pics, ref_words = reference_pictures(people, place)
+        pics, ref_words = reference_pictures(people, place, things=things)
         keep = bool(pics)
     ctx.app.log.write("keep_faces", job=ctx.job["id"], on=keep, why=why, pictures=len(pics))
     n = max(1, math.ceil(total / vp.PIECE - 0.01))

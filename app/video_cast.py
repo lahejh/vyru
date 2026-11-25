@@ -219,7 +219,7 @@ def labelled_people(people: dict, cast: dict | None) -> dict:
     """The people of a video with the names from its cards (carry-on uses them in the words), minus "Not this one"."""
     if not cast:
         return people
-    names = {c["auto_name"]: c["name"] for c in cast.get("cards") or []}
+    names = {c.get("auto_name", c["name"]): c["name"] for c in cast.get("cards") or []}
     gone = set(cast.get("not_these") or [])
     out = dict(people)
     out["people"] = [{**p, "label": names.get(p["name"], p["name"])} for p in people.get("people") or []

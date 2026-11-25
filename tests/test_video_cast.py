@@ -91,6 +91,25 @@ class Cards(Base):
         renamed = self.cast({"op": "rename", "id": animals[0]["id"], "name": "Biscuit"})
         self.assertIn("Biscuit", [c["name"] for c in renamed["cards"]])
 
+    def test_an_animal_on_the_cards_comes_back_from_its_own_pictures(self):
+        from app.video_blocks import reference_pictures
+        from PIL import Image
+        pic = self.root / "dog.png"
+        Image.new("RGB", (64, 64), (150, 100, 60)).save(pic)
+        dog = {"id": "a1", "name": "Biscuit", "kind": "animal", "pictures": [str(pic), str(pic), str(pic)]}
+        pics, words = reference_pictures({"people": []}, None, things=[dog])
+        self.assertEqual(len(pics), 2)
+        self.assertIn("<Subject 1> (Biscuit) is the animal in <Picture 1> and <Picture 2>", words)
+        with mock.patch("app.video_people.people_of_video", return_value={**self.people, "people": []}), \
+                mock.patch("app.video_people.check_frames", return_value={"ok": True, "rows": [], "why": []}):
+            self.app.library.update(self.iid, data={"cast": {"version": 1, "cards": [dog]}})
+            res = self.run_job("video.extend", {"video": self.iid, "motion": "the dog comes back", "seconds": 10}, "heavy")
+        kinds = [next((n["class_type"] for n in g.values() if n["class_type"].startswith("MiniMaxH3")), None)
+                 for g in self.comfy.prompts.values()]
+        self.assertGreaterEqual(len(kinds), 2)
+        self.assertEqual(set(kinds), {"MiniMaxH3ReferenceToVideo"})
+        self.assertTrue(self.app.library.get(res["items"][0])["recipe"]["faces"]["kept"])
+
     def test_carrying_on_uses_the_names(self):
         self.cast()
         cast = self.cast({"op": "rename", "id": "c2", "name": "Omar"})
