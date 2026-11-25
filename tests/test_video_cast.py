@@ -52,6 +52,23 @@ class Cards(Base):
         with self.assertRaises(ApiError):
             route(self.app, "GET", f"/api/library/{self.iid}/cast/c1/9", {}, {})
 
+    def test_a_saved_card_is_asked_about_in_another_video(self):
+        self.cast()
+        self.cast({"op": "rename", "id": "c1", "name": "Mona"})
+        cast = self.cast({"op": "save", "id": "c1"})
+        saved = self.app.library.get(cast["saved"]["Person 1"])
+        self.assertEqual((saved["kind"], saved["name"]), ("character", "Mona"))
+        self.assertTrue(Path(saved["data"]["vectors"]).is_file())
+        self.assertTrue(all(Path(p).is_file() for p in saved["files"]["reference"]))
+        video = pattern_video(self.root / "another.mp4", 2)
+        other = self.app.library.add("result", "another made-up video", files={"video": [str(video)]})
+        with mock.patch("app.video_people.people_of_video", return_value=self.people):
+            again = post(self.app, f"library/{other}/cast", {})
+            self.assertEqual(again["cards"][0]["looks_like"]["name"], "Mona")
+            yes = post(self.app, f"library/{other}/cast", {"op": "looks_like", "id": "c1", "yes": True})
+            self.assertEqual(yes["cards"][0]["name"], "Mona")
+            self.assertNotIn("looks_like", post(self.app, f"library/{other}/cast", {"again": True})["cards"][0])
+
     def test_carrying_on_uses_the_names(self):
         self.cast()
         cast = self.cast({"op": "rename", "id": "c2", "name": "Omar"})

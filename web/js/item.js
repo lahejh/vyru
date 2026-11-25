@@ -382,7 +382,12 @@ async function whoIsIn(id) {
           h("button", { class: "btn small", onclick: async () => { const name = await askText(`A name for ${c.name}`, "for example Mona", c.name); if (name) change({ op: "rename", id: c.id, name }); } }, "Rename"),
           cards.length > 1 ? h("select", { "aria-label": `${c.name} is the same as…`, onchange: (e) => e.target.value && change({ op: "same", id: c.id, other: e.target.value }) },
             h("option", { value: "" }, "These two are the same…"), cards.filter((o) => o.id !== c.id).map((o) => h("option", { value: o.id }, o.name))) : null,
-          h("button", { class: "btn small ghost", onclick: () => change({ op: "remove", id: c.id }) }, "Not this one")))),
+          (cast.saved || {})[c.auto_name] ? h("span", { class: "muted small" }, "Saved to the Library")
+            : h("button", { class: "btn small", onclick: () => change({ op: "save", id: c.id }).then(() => toast(`${c.name} is in the Library now, to use in other videos.`)) }, "Save to Library"),
+          h("button", { class: "btn small ghost", onclick: () => change({ op: "remove", id: c.id }) }, "Not this one")),
+        c.looks_like ? h("div", { class: "row small" }, h("span", {}, `Looks like ${c.looks_like.name}?`),
+          h("button", { class: "btn small", onclick: () => change({ op: "looks_like", id: c.id, yes: true }) }, "Yes"),
+          h("button", { class: "btn small ghost", onclick: () => change({ op: "looks_like", id: c.id, yes: false }) }, "No")) : null)),
       h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: () => change({ again: true }) }, "Look again"), h("button", { class: "btn", onclick: () => close() }, "Done")));
   };
   try { draw(await api(`library/${id}/cast`, {})); } catch (e) { box.replaceChildren(h("p", {}, e.message || "Vyru couldn't look through the video."), h("button", { class: "btn", onclick: () => close() }, "Close")); }

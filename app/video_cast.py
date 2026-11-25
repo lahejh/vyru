@@ -37,8 +37,34 @@ def build(app, item: dict) -> dict:
                       "sheet": p.get("sheet"), "vectors": p.get("vectors"), "seen": p.get("seen", 0),
                       "in_scene": bool(p.get("in_scene")), "private": not drawn})
     cast = {"version": CAST_VERSION, "video": str(video), "style": people.get("style"), "cards": cards,
-            "renamed": old.get("renamed") or {}, "not_these": old.get("not_these") or [], "same": old.get("same") or []}
-    return _apply(cast)
+            "renamed": old.get("renamed") or {}, "not_these": old.get("not_these") or [], "same": old.get("same") or [],
+            "answered": old.get("answered") or {}}
+    cast = _apply(cast)
+    if not drawn:
+        _looks_like(app, cast)
+    return cast
+
+
+LOOKS_LIKE = 0.5   # a face this alike (the face model's own scale: the same person 0.6-0.9 in the real checks)
+
+
+def _looks_like(app, cast: dict) -> None:
+    """A card that looks like someone saved in the Library from another video ("Looks like Mona?"): asked, never
+    assumed. What you answered is kept."""
+    saved = []
+    for it in app.library.search(kind="character"):
+        item = app.library.get(it["id"])
+        vec = ((item or {}).get("data") or {}).get("vectors")
+        if vec and Path(vec).is_file():
+            saved.append((item["id"], item["name"], np.load(vec)))
+    for c in cast["cards"]:
+        if c["auto_name"] in cast["answered"] or not c.get("vectors") or not Path(c["vectors"]).is_file():
+            continue
+        mine = np.load(c["vectors"])
+        best = max(((iid, name, float((mine @ v.T).max(axis=1).mean())) for iid, name, v in saved),
+                   key=lambda x: x[2], default=None)
+        if best and best[2] >= LOOKS_LIKE:
+            c["looks_like"] = {"id": best[0], "name": best[1], "how": round(best[2], 2)}
 
 
 def _apply(cast: dict) -> dict:
@@ -116,6 +142,17 @@ def change(app, item: dict, body: dict) -> dict:
             raise PlainError("That picture isn't on this card.", "no_picture")
         src["pictures"].remove(pic)
         dst["pictures"].append(pic)
+    elif op == "save":   # Save to Library: a character to use again in other videos and pictures
+        card = _card(cast, str(body.get("id")))
+        cast["saved"] = {**(cast.get("saved") or {}), card["auto_name"]: save_card(app, item, card)}
+    elif op == "looks_like":   # "Looks like Mona?" yes or no
+        card = _card(cast, str(body.get("id")))
+        guess = card.pop("looks_like", None)
+        cast["answered"][card["auto_name"]] = bool(body.get("yes"))
+        if guess and body.get("yes"):
+            cast["renamed"][card["auto_name"]] = guess["name"]
+            card["name"] = guess["name"]
+            card["library"] = guess["id"]
     else:
         raise PlainError("Vyru doesn't know that change to the list.", "bad_op")
     app.library.update(item["id"], data={"cast": cast})
@@ -132,3 +169,27 @@ def labelled_people(people: dict, cast: dict | None) -> dict:
     out["people"] = [{**p, "label": names.get(p["name"], p["name"])} for p in people.get("people") or []
                      if p["name"] not in gone]
     return out
+
+
+def save_card(app, item: dict, card: dict) -> str:
+    """A card as a Library character: its pictures and face measurements copied next to the Library (the video's
+    working folder can be cleaned up), in the video's project. Real people stay private (their own project only)."""
+    import shutil
+    import uuid
+    folder = Path(getattr(app.paths, "library", app.paths.root / "library")) / "cards" / uuid.uuid4().hex[:10]
+    folder.mkdir(parents=True, exist_ok=True)
+    pics = []
+    for n, p in enumerate(card["pictures"]):
+        if Path(p).is_file():
+            dest = folder / f"{n:02d}{Path(p).suffix or '.png'}"
+            shutil.copyfile(p, dest)
+            pics.append(str(dest))
+    if not pics:
+        raise PlainError("This card has no pictures left to save.", "no_pictures")
+    data = {"card": {"name": card["name"]}, "state": "ready", "from_video": item["id"], "kind": card["kind"],
+            "private": card.get("private", True)}
+    if card.get("vectors") and Path(card["vectors"]).is_file():
+        shutil.copyfile(card["vectors"], folder / "faces.npy")
+        data["vectors"] = str(folder / "faces.npy")
+    return app.library.add("character", card["name"], data=data, files={"image": pics[:1], "reference": pics},
+                           tags=["from a video", card["kind"]], project_id=item.get("project_id"))
