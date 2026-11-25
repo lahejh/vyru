@@ -630,6 +630,8 @@ def _video_extend(ctx, params):
         people = vp.people_of_video(ctx.app, media.resolve_file(ctx.app, source["video"], ("video",)),
                                     source.get("until"), style)
         style = style or people["style"]
+        from .video_cast import labelled_people   # the names on the video's cards ("Mona"), in the words
+        people = labelled_people(people, ((_source_item(ctx, prev, params.get("video")) or {}).get("data") or {}).get("cast"))
     params = {**params, "style": style}
     start, t0 = vp.clear_frame_before(ctx.app, prev, at, work / "start.png", (people or {}).get("typical"), dur)
     from .checks.measures import load_rgb

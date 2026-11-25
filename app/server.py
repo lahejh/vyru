@@ -831,7 +831,8 @@ def _timeline_change(app, t, op, body):
 
 LIBRARY_ACTIONS = ("pick", "lock", "unlock", "favourite", "export", "again", "variations", "rename", "change", "not_right",
                    "lora_package", "test_grid", "try_again", "remove", "fix", "extend", "restyle", "outfit", "voice",
-                   "animate", "carry_on", "smooth", "card", "more_options", "test_line", "upscale", "cutout", "crop")
+                   "animate", "carry_on", "smooth", "card", "more_options", "test_line", "upscale", "cutout", "crop",
+                   "cast")
 
 
 def _plain_error(e: Exception) -> str:
@@ -1271,6 +1272,13 @@ def _library_action(app, iid, action, body):
             raise ApiError(409, "There's no picture to animate.")
         return job("Animate", "video.animate", {"image": iid, "motion": str(body.get("motion", "")).strip()[:1500],
                                                 "seconds": float(body.get("seconds") or 5)}, "heavy")
+    if action == "cast":   # Who's in this video?: the cards, or a change to them
+        from . import video_cast
+        if not item["files"].get("video"):
+            raise ApiError(409, "There's no video here.")
+        if body.get("op"):
+            return video_cast.change(app, item, body)
+        return video_cast.get(app, item, rebuild=bool(body.get("again")))
     if action in ("carry_on", "smooth"):
         if not item["files"].get("video"):
             raise ApiError(409, "There's no video here.")

@@ -1,0 +1,57 @@
+"""Who's in this video? The cards of a video's people (made-up only)."""
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+
+from app import video_cast
+from tests.test_carry_on import pattern_video, post, two_people
+from tests.test_video_audio import Base
+
+
+class Cards(Base):
+    def setUp(self):
+        super().setUp()
+        video = pattern_video(self.root / "made_up.mp4", 2)
+        self.iid = self.app.library.add("result", "made-up upload", files={"video": [str(video)]}, recipe={"uploaded": "x"})
+        self.people = two_people(self.root / "people")
+
+    def cast(self, body=None):
+        with mock.patch("app.video_people.people_of_video", return_value=self.people):
+            return post(self.app, f"library/{self.iid}/cast", body or {})
+
+    def test_the_people_of_a_video_get_cards_kept_with_it(self):
+        cast = self.cast()
+        self.assertEqual([(c["name"], c["kind"], c["private"]) for c in cast["cards"]],
+                         [("Person 1", "person", True), ("Person 2", "person", True)])
+        self.assertEqual(self.app.library.get(self.iid)["data"]["cast"]["cards"][0]["id"], "c1")
+
+    def test_rename_same_and_not_this_one_are_kept_when_the_list_is_made_again(self):
+        self.cast()
+        self.cast({"op": "rename", "id": "c1", "name": "Mona"})
+        with self.assertRaises(Exception):
+            self.cast({"op": "rename", "id": "c2", "name": "mona"})      # one name, one card
+        cast = self.cast({"op": "same", "id": "c1", "other": "c2"})
+        self.assertEqual([c["name"] for c in cast["cards"]], ["Mona"])
+        self.assertEqual(len(cast["cards"][0]["pictures"]), 2)
+        self.assertEqual(len(np.load(cast["cards"][0]["vectors"])), 4)  # both looks known to the check
+        again = self.cast({"again": True})
+        self.assertEqual([c["name"] for c in again["cards"]], ["Mona"])
+        self.people["people"].append({**self.people["people"][0], "name": "Person 3"})
+        self.cast({"again": True})
+        gone = self.cast({"op": "remove", "id": "c3"})
+        self.assertNotIn("Person 3", [c["auto_name"] for c in gone["cards"]])
+        self.assertNotIn("Person 3", [c["auto_name"] for c in self.cast({"again": True})["cards"]])
+
+    def test_carrying_on_uses_the_names(self):
+        self.cast()
+        cast = self.cast({"op": "rename", "id": "c2", "name": "Omar"})
+        people = video_cast.labelled_people(self.people, cast)
+        from app.video_blocks import reference_pictures
+        _, words = reference_pictures(people, None)
+        self.assertIn("(Omar) is the person in", words)
+
+
+if __name__ == "__main__":
+    unittest.main()
