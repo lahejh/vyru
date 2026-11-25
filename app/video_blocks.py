@@ -35,6 +35,10 @@ WAN22_QUALITY = {"draft": 0.4, "normal": 0.9, "high": 0.9}   # 1280×704 (0.9 MP
 WAN22_MAX_SECONDS = 5.0   # the example's 121 frames; longer videos are made of pieces
 MAX_SECONDS = 10
 
+# one MOSS picture takes about a minute (loading included); past ten minutes it is stuck, not slow, and is stopped
+# so the job can say so instead of holding the card for an hour
+MOSS_TIMEOUT = 600
+
 
 def _seconds(v) -> float:
     try:
@@ -297,7 +301,7 @@ def reanchor(ctx, frame: Path, refs: list[str], style: str | None, poll: float |
     prompt = (f"Keep Picture 1 exactly as it is: same pose, framing, camera angle, light and background. {words} "
               "Change nothing else.")
     got, _ = run_comfy(ctx, graph, prompt=prompt, negative=MOSS_EDIT_NEGATIVE, images=[str(frame)] + refs[:2],
-                       poll=poll)
+                       poll=poll, timeout=MOSS_TIMEOUT)
     return Path(got[0])
 
 
@@ -437,7 +441,8 @@ def _bring_back(ctx, frame: Path, people: dict, style: str | None, start_count: 
     # pushing the video model around (a real check, 23 Nov 2026: 12 GB card full, 4 GB of memory left, 15+ minutes)
     _free_comfy(ctx)
     got, _ = run_comfy(ctx, moss_edit(1 + len(sheets), size_from_image=True, megapixels=0.6), prompt=prompt,
-                       negative=MOSS_EDIT_NEGATIVE, images=[str(frame)] + sheets, poll=poll)
+                       negative=MOSS_EDIT_NEGATIVE, images=[str(frame)] + sheets, poll=poll,
+                       timeout=MOSS_TIMEOUT)
     _free_comfy(ctx)
     fixed = Path(got[0])
     after = vp.check_frames(ctx.app, [fixed], people, start_count, style, end_matters=False)
@@ -495,7 +500,8 @@ def _fresh_start(ctx, frame: Path, people: dict, cast: list[dict], details: dict
     for attempt in range(3):
         ctx.safe_point()
         got, _ = run_comfy(ctx, moss_edit(1 + len(sheets), size_from_image=True), prompt=prompt,
-                           negative=MOSS_EDIT_NEGATIVE, images=[str(frame)] + sheets, poll=poll)
+                           negative=MOSS_EDIT_NEGATIVE, images=[str(frame)] + sheets, poll=poll,
+                           timeout=MOSS_TIMEOUT)
         still = Path(got[0])
         rep = vp.check_frames(ctx.app, [still], people, n, style, end_matters=False)
         seen = _shown(rep) & names
@@ -744,7 +750,8 @@ def _video_new_place(ctx, params):
     for attempt in range(3):
         ctx.safe_point()
         got, recipe = run_comfy(ctx, moss_edit(len(sheets), size_from_image=False), prompt=prompt,
-                                negative=MOSS_EDIT_NEGATIVE, width=w, height=h, images=sheets, poll=params.get("poll"))
+                                negative=MOSS_EDIT_NEGATIVE, width=w, height=h, images=sheets, poll=params.get("poll"),
+                                timeout=MOSS_TIMEOUT)
         still = Path(got[0])
         rep = vp.check_frames(ctx.app, [still], people, len(scene) or None, style, end_matters=False)
         tries.append((still, rep))

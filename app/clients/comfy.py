@@ -54,12 +54,15 @@ class ComfyClient(JsonClient):
         return self.get("/queue") or {}
 
     def interrupt(self) -> None:
-        if self.current:
-            try:
-                self.post("/queue", {"delete": [self.current]})
-            except ServiceError:
-                pass
-        self.post("/interrupt", {})
+        """Stop Vyru's own prompt only: take it off the queue if it is waiting, stop it if it is running. Another
+        Vyru (a real check's test copy, or yours while a check runs) shares ComfyUI, and its prompt is left alone."""
+        if not self.current:
+            return
+        try:
+            self.post("/queue", {"delete": [self.current]})
+        except ServiceError:
+            pass
+        self.post("/interrupt", {"prompt_id": self.current})
 
     def folders(self) -> dict:
         """Where ComfyUI keeps its output and temp copies, worked out from how it was started

@@ -89,6 +89,11 @@ def run_comfy(ctx, graph: dict, *, prompt=None, negative=None, seed=None, width=
         seed = random.randint(1, 2**48)
     if ctx.lighter and width and height:  # retry after out-of-memory: smaller, upscale later
         width, height = int(width * 0.75) // 8 * 8, int(height * 0.75) // 8 * 8
+    if ctx.lighter:   # ... and the pictures it is given too (a MOSS edit's size comes from its pictures)
+        graph = json.loads(json.dumps(graph))
+        for node in graph.values():
+            if node.get("class_type") == "ImageScaleToTotalPixels":
+                node["inputs"]["megapixels"] = round(float(node["inputs"].get("megapixels", 1.0)) * 0.6, 2)
     comfy = ctx.app.comfy
     uploaded = [comfy.upload_file(p, f"vyru_{Path(p).name}") for p in (images or [])]
     filled = fill_workflow(graph, info, prompt=prompt, negative=negative, seed=seed, width=width, height=height,
@@ -106,6 +111,14 @@ def run_comfy(ctx, graph: dict, *, prompt=None, negative=None, seed=None, width=
                              safe_point=ctx.poll_point)
     except (InterruptForPause, JobStopped):
         comfy.interrupt()  # frees the card now; this piece is redone after the pause
+        raise
+    except TimeoutError:
+        # far too long: stop it in ComfyUI too, or it keeps the card and everything after it waits behind it (a real
+        # check, 25 Nov 2026: Vyru's retry queued behind its own stuck picture)
+        try:
+            comfy.interrupt()
+        except Exception:  # noqa: BLE001
+            pass
         raise
     saved = []
     for f in comfy.outputs(history):

@@ -159,6 +159,21 @@ class PauseTests(AppTestCase):
         self.assertEqual(len(self.comfy.prompts), 2)  # the interrupted picture was drawn again
         self.assertEqual(job["steps"][0]["attempts"], 1)
 
+    def test_a_picture_that_takes_far_too_long_is_stopped_in_comfyui(self):
+        """A real check, 25 Nov 2026: a stuck MOSS picture ran on after Vyru's time limit and its retry queued behind
+        it. Now the time limit stops Vyru's own prompt in ComfyUI (by its id, so another Vyru's prompt is left
+        alone) and the retry is lighter."""
+        self.comfy.run_seconds = 1.5
+        jid = self.app.jobs.create("made-up picture", [{"name": "draw", "block": "comfy.workflow", "params": {
+            "workflow": "test_txt2img", "prompt": "fox", "poll": 0.05, "timeout": 0.3}}], "standard")
+        self.app.runner.run_next()
+        job = self.app.jobs.get(jid)
+        self.assertEqual(job["state"], "failed")
+        self.assertEqual(job["steps"][0]["attempts"], 2)          # tried once more, lighter
+        self.assertTrue(self.app.log.find("retry_lighter"))
+        self.assertEqual(self.comfy.interrupts, 2)
+        self.assertEqual(sorted(self.comfy.interrupted), sorted(self.comfy.prompts))   # each its own prompt only
+
     def test_game_pause_can_be_switched_off(self):
         """With Pause for games off, a running game doesn't pause Vyru (Pause everything still works)"""
         self.app.settings.set("game_pause", "off")

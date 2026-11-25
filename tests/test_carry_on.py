@@ -408,6 +408,26 @@ class People(unittest.TestCase):
         self.assertAlmostEqual(look["torso_floor"], vp.TORSO_MOST, places=3)   # they agree too well: capped
         self.assertLess(vp.skin_distance(look["skin"], vp.lab(np.array([200, 150, 120]))), 2.0)
 
+    def test_moss_gets_no_more_than_it_can_draw_on_the_card(self):
+        """A real check, 25 Nov 2026: a new start picture for two people (the frame and two sheets, each 1 MP, and a
+        1 MP result) sat on step 2 of 30 for over half an hour; one sheet fewer took 48 s. The pictures MOSS is given
+        now stay within 3 MP with the result, and a lighter retry makes them smaller still."""
+        from app.graphs import MOSS_BUDGET_MP, moss_edit
+
+        def total(g, result):
+            return result + sum(n["inputs"]["megapixels"] for n in g.values()
+                                if n["class_type"] == "ImageScaleToTotalPixels")
+        for n in (1, 2, 3):
+            g = moss_edit(n, size_from_image=True)
+            first = g["30"]["inputs"]["megapixels"]
+            self.assertEqual(first, 1.0)                                # an edit keeps its picture's size
+            self.assertLessEqual(total(g, first), MOSS_BUDGET_MP + 0.01)
+            self.assertLessEqual(total(moss_edit(n, size_from_image=False), 1.0), MOSS_BUDGET_MP + 0.01)
+        self.assertEqual([moss_edit(3)[f"3{i}"]["inputs"]["megapixels"] for i in range(3)], [1.0, 0.5, 0.5])
+        self.assertEqual([moss_edit(2)[f"3{i}"]["inputs"]["megapixels"] for i in range(2)], [1.0, 1.0])   # as before
+        self.assertEqual([moss_edit(3, megapixels=0.6)[f"3{i}"]["inputs"]["megapixels"] for i in range(3)],
+                         [0.6, 0.6, 0.6])                               # bringing a piece's end back: as before
+
     def test_guests_far_behind_are_known_but_not_in_the_scene(self):
         """A real check, 25 Nov 2026: a guest at the back (faces about 40 px beside the pair's 110 px) was drawn into the
         new start picture as a third person."""

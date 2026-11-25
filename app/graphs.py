@@ -34,6 +34,26 @@ def _n(class_type: str, title: str = "", **inputs) -> dict:
     return {"class_type": class_type, "inputs": inputs, "_meta": {"title": title or class_type}}
 
 
+# MOSS on the 12 GB card: about 3 megapixels in all, the picture it draws plus the pictures it is given. A real check
+# (25 Nov 2026): three pictures of 1 MP and a 1 MP result sat on step 2 of 30 for over half an hour (twice), while two
+# pictures of 1 MP and a 1 MP result took 48 s.
+MOSS_BUDGET_MP = 3.0
+
+
+def moss_picture_sizes(n_images: int, size_from_image: bool, megapixels: float = 1.0) -> list[float]:
+    """Megapixels for each picture MOSS is given, keeping the whole job within MOSS_BUDGET_MP. Picture 1 keeps its
+    size when the result takes its size (edits); the reference pictures get smaller (never below 0.4 MP)."""
+    sizes = [float(megapixels)] * n_images
+    result = float(megapixels) if size_from_image else 1.0   # a new picture is drawn at about 1 MP
+    fixed = result + (sizes[0] if size_from_image else 0.0)
+    flexible = list(range(1, n_images)) if size_from_image else list(range(n_images))
+    if flexible and fixed + sum(sizes[i] for i in flexible) > MOSS_BUDGET_MP:
+        each = max(0.4, int((MOSS_BUDGET_MP - fixed) / len(flexible) * 100) / 100)   # rounded down
+        for i in flexible:
+            sizes[i] = min(sizes[i], each)
+    return sizes
+
+
 def moss_edit(n_images: int = 1, size_from_image: bool = True, steps: int = 30, cfg: float = 4.0,
               megapixels: float = 1.0) -> dict:
     """MOSS image edit: a short instruction plus 1–3 pictures (Picture 1 is edited, or all are references).
@@ -41,11 +61,12 @@ def moss_edit(n_images: int = 1, size_from_image: bool = True, steps: int = 30, 
     (drawing a new scene from a character's reference sheet)."""
     if not 1 <= n_images <= 3:
         raise ValueError("MOSS edit takes one to three pictures")
+    sizes = moss_picture_sizes(n_images, size_from_image, megapixels)
     g: dict[str, dict] = {}
     for i in range(n_images):  # LoadImage nodes first, in order: they are filled with the pictures in this order
         g[f"2{i}"] = _n("LoadImage", f"Picture {i + 1}", image=f"vyru_picture_{i + 1}.png")
         g[f"3{i}"] = _n("ImageScaleToTotalPixels", f"Picture {i + 1} size", image=[f"2{i}", 0],
-                        upscale_method="lanczos", megapixels=megapixels, resolution_steps=16)
+                        upscale_method="lanczos", megapixels=sizes[i], resolution_steps=16)
     g["1"] = _n("UNETLoader", unet_name=MOSS_UNET, weight_dtype="default")
     g["2"] = _n("LoraLoaderModelOnly", "MOSS edit LoRA", model=["1", 0], lora_name=MOSS_EDIT_LORA, strength_model=1.0)
     g["3"] = _n("SkipLayerGuidanceDiTSimple", model=["2", 0], double_layers="", single_layers="22",

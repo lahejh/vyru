@@ -325,6 +325,7 @@ class FakeComfy(_Server):
         self.models_loaded = False
         self.free_calls = 0
         self.interrupts = 0
+        self.interrupted: list[str | None] = []   # the prompt each /interrupt named (None: whatever was running)
         self.uploads: dict[str, bytes] = {}
         self.video_from: dict[str, str] = {}   # a made clip -> the still it started from (its first picture)
         self.image_bytes: bytes | None = None   # what every drawn picture looks like (1 px unless a test sets one)
@@ -422,8 +423,9 @@ class _ComfyHandler(_Handler):
             c.models_loaded = False
             return self._json({})
         if url.path == "/interrupt":
-            self._body()
+            body = self._body()
             c.interrupts += 1
+            c.interrupted.append(body.get("prompt_id") if isinstance(body, dict) else None)
             return self._json({})
         if url.path == "/upload/image":
             raw = self._body()
