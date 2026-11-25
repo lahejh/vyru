@@ -87,9 +87,21 @@ class Cards(Base):
             cast = self.cast({"again": True})
         animals = [c for c in cast["cards"] if c["kind"] == "animal"]
         self.assertEqual([(c["name"], c["seen"], c["private"]) for c in animals], [("Animal 1", 4, False)])
+        with mock.patch("app.checks.measures.find_things", side_effect=lambda img, words, store, **k: dog + bird), \
+                mock.patch("app.checks.measures.image_vectors", side_effect=vec), \
+                mock.patch.object(self.app.ollama, "can_see", return_value=True), \
+                mock.patch.object(self.app.ollama, "generate", return_value='{"what": "Brown dog!"}') as asked:
+            cast = self.cast({"again": True})
+        animals = [c for c in cast["cards"] if c["kind"] == "animal"]
+        self.assertEqual([(c["name"], c["what"]) for c in animals], [("Brown dog", "brown dog")])   # Gemma's word
+        self.assertEqual(len(asked.call_args.kwargs["images"]), 2)
+        self.assertEqual(video_cast.things_named(animals, "the dog runs back in"), ["Brown dog"])
         self.assertTrue(all(Path(p).is_file() for p in animals[0]["pictures"]))
         renamed = self.cast({"op": "rename", "id": animals[0]["id"], "name": "Biscuit"})
         self.assertIn("Biscuit", [c["name"] for c in renamed["cards"]])
+        two = video_cast._apply({"cards": [{"auto_name": "Animal 1", "what": "dog"}, {"auto_name": "Animal 2", "what": "dog"},
+                                           {"auto_name": "Creature 1"}], "renamed": {}, "not_these": [], "same": []})
+        self.assertEqual([c["name"] for c in two["cards"]], ["Dog 1", "Dog 2", "Creature 1"])
 
     def test_an_animal_on_the_cards_comes_back_from_its_own_pictures(self):
         from app.video_blocks import reference_pictures

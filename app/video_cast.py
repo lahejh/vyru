@@ -99,7 +99,32 @@ def things(app, people: dict) -> list[dict]:
         out.append({"id": f"a{k}", "name": f"{kind.capitalize()} {k}", "auto_name": f"{kind.capitalize()} {k}",
                     "kind": kind, "pictures": pics, "sheet": pics[0], "vectors": str(folder / f"{kind}_{k}.npy"),
                     "seen": len(g), "in_scene": True, "private": False})
+        what = what_is_it(app, pics)   # Gemma's word for it ("dog"): the card's name until you rename it
+        if what:
+            out[-1]["what"] = what
     return out
+
+
+WHAT_SYSTEM = """Say what animal or creature is in these pictures, in one to three everyday words for its kind, the
+way someone would talk about it (like "dog", "black cat", "green dragon"). No name and no breed.
+Reply with JSON only: {"what": "..."}"""
+
+
+def what_is_it(app, pictures: list) -> str | None:
+    """Gemma's everyday word for an animal or creature from its pictures, or None (Gemma can't see, or isn't there)."""
+    import re
+    from .guide.gemma import parse_json
+    try:
+        model = app.guide_model()
+        if not app.ollama.can_see(model):
+            return None
+        raw = app.ollama.generate(model, "What is it?", system=WHAT_SYSTEM, json_format=True,
+                                  images=[vp._b64(Path(p)) for p in pictures[:2]])
+        what = str((parse_json(raw) or {}).get("what") or "").lower()
+    except Exception as e:  # noqa: BLE001 - it keeps its number ("Animal 1")
+        app.log.write("cast_what_failed", error=type(e).__name__)
+        return None
+    return " ".join(re.findall(r"[a-z]+", what)[:3]) or None
 
 
 # checking an animal or creature in a carry-on (25 Nov 2026). Measured on a made-up beagle and green dragon: the same
@@ -170,7 +195,7 @@ def things_named(cards: list[dict], words: str) -> list[str]:
     said = (words or "").lower()
     out = []
     for c in cards:
-        names = [c["name"]] + ([c["what"]] if c.get("what") else [])
+        names = [c["name"]] + ([c["what"], c["what"].split()[-1]] if c.get("what") else [])   # "the dragon" too
         if any(n and re.search(r"\b" + re.escape(n.lower()) + r"\b", said) for n in names):
             out.append(c["name"])
     return out
@@ -228,8 +253,14 @@ def _apply(cast: dict) -> dict:
             cast["cards"].remove(gone)
             by_auto[b] = keep
     cast["cards"] = [c for c in cast["cards"] if c["auto_name"] not in set(cast.get("not_these") or [])]
+    whats = [c.get("what") for c in cast["cards"] if c.get("what")]
+    count = {}
     for c in cast["cards"]:
-        c["name"] = cast["renamed"].get(c["auto_name"], c["auto_name"])
+        name = c["auto_name"]
+        if c.get("what"):   # "Dog", or "Dog 1" and "Dog 2"
+            count[c["what"]] = count.get(c["what"], 0) + 1
+            name = c["what"].capitalize() + (f" {count[c['what']]}" if whats.count(c["what"]) > 1 else "")
+        c["name"] = cast["renamed"].get(c["auto_name"], name)
         if (cast.get("looks") or {}).get(c["auto_name"]):
             c["looks"] = cast["looks"][c["auto_name"]]
             c["wearing"] = (cast.get("wearing") or {}).get(c["auto_name"])
