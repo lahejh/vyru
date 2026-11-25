@@ -367,7 +367,7 @@ function cropPicture(id, label, done) {
 // Who's in this video?: a card for each person (or cartoon character) found over the whole video; rename, say two
 // are the same, move a picture, or "Not this one". Carrying on uses the names.
 async function whoIsIn(id) {
-  const box = h("div", { class: "card", style: "max-width:900px" }, h("p", { class: "muted", role: "status" }, "Looking through the whole video…"));
+  const box = h("div", { class: "card castbox" }, h("p", { class: "muted", role: "status" }, "Looking through the whole video…"));
   let close = dialog(box);
   const draw = (cast) => {
     const cards = cast.cards || [];
@@ -382,7 +382,7 @@ async function whoIsIn(id) {
           change({ op: "look", id: c.id, picture: up.item, ...take }); } },
         h("div", { class: "row between" }, h("strong", {}, c.name),
           h("span", { class: "muted small" }, `${{ character: "Character", animal: "Animal", creature: "Creature" }[c.kind] || "Person"} · seen ${c.seen} times${c.private ? " · private" : ""}`)),
-        h("div", { class: "onerow" }, c.pictures.map((_, n) => h("img", { src: `/api/library/${id}/cast/${c.id}/${n}`, alt: `${c.name}, picture ${n + 1}`, style: "height:96px;border-radius:8px" }))),
+        h("div", { class: "onerow" }, c.pictures.map((_, n) => h("img", { src: `/api/library/${id}/cast/${c.id}/${n}`, alt: `${c.name}, picture ${n + 1}`, class: "castpic" }))),
         h("div", { class: "row small" },
           h("button", { class: "btn small", onclick: async () => { const name = await askText(`A name for ${c.name}`, "for example Mona", c.name); if (name) change({ op: "rename", id: c.id, name }); } }, "Rename"),
           cards.length > 1 ? h("select", { "aria-label": `${c.name} is the same as…`, onchange: (e) => e.target.value && change({ op: "same", id: c.id, other: e.target.value }) },
