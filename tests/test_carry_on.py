@@ -408,6 +408,40 @@ class People(unittest.TestCase):
         self.assertAlmostEqual(look["torso_floor"], vp.TORSO_MOST, places=3)   # they agree too well: capped
         self.assertLess(vp.skin_distance(look["skin"], vp.lab(np.array([200, 150, 120]))), 2.0)
 
+    def test_guests_far_behind_are_known_but_not_in_the_scene(self):
+        """A real check, 25 Nov 2026: a guest at the back (faces about 40 px beside the pair's 110 px) was drawn into the
+        new start picture as a third person."""
+        from types import SimpleNamespace
+        rng = np.random.default_rng(11)
+        a, b, g = rng.normal(size=64), rng.normal(size=64), rng.normal(size=64)
+        sightings = []
+        for k in range(8):
+            for vec, side in ((a, 110), (b, 105), (g, 42)):
+                v = vec + rng.normal(scale=0.05, size=64)
+                sightings.append({"vec": v / np.linalg.norm(v), "frame": f"f{k}", "t": k * 0.5, "side": side, "score": 0.9,
+                                  "front": 0.2, "quality": side * 0.9, "box": [0, 0, side, side], "kps": None})
+        frames = [(k * 0.5, Path(f"f{k}")) for k in range(8)]
+        app = SimpleNamespace(paths=SimpleNamespace(cache=Path(self.tmp)), check_models=SimpleNamespace(has=lambda *n: True),
+                              log=SimpleNamespace(write=lambda *a, **k: None))
+        with mock.patch("app.media.probe", return_value={"duration": 4.0}), \
+                mock.patch("app.video_people._frames", side_effect=lambda app, video, until, folder: (folder.mkdir(parents=True, exist_ok=True), frames)[1]), \
+                mock.patch("app.checks.measures.load_rgb", return_value=Image.new("RGB", (64, 64), (90, 90, 90))), \
+                mock.patch("app.video_people._face_sightings", return_value=sightings), \
+                mock.patch("app.video_people._references", return_value=[str(self.pic)]), \
+                mock.patch("app.video_people.sheet_of", return_value=self.pic), \
+                mock.patch("app.video_people._person_look", return_value={}), \
+                mock.patch("app.video_people._colour_limit", return_value=8.0):
+            got = vp.people_of_video(app, self.pic, 4.0, "realistic")
+        self.assertEqual(len(got["people"]), 3)
+        self.assertEqual(sorted(p["size"] for p in got["people"] if p["in_scene"]), [105.0, 110.0])
+        self.assertEqual(len(vp.scene_people(got)), 2)
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp()
+        self.pic = Path(self.tmp) / "made_up.png"
+        Image.new("RGB", (32, 32)).save(self.pic)
+
     def test_guests_far_behind_are_not_main_people(self):
         """A real check, 25 Nov 2026: in a made-up cafe the pair stood 410-460 px tall in 512, guests behind 84-158 px."""
         boxes = [[375, 35, 767, 445], [0, 43, 386, 504], [307, 131, 382, 230], [359, 147, 449, 231], [706, 119, 767, 265]]

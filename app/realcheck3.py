@@ -777,10 +777,13 @@ def small_tests(say=print, parts=("home", "books", "videos", "mic", "person")) -
     except Exception as e:  # noqa: BLE001
         report(False, f"Everyday: {type(e).__name__}: {str(e)[:300]}")
     # 10. The carry-on fixes of 25 Nov 2026 (made-up only): an animated still, two close-ups and three carry-ons
+    #     ("carry_fixes" for all of them, or "carry_fixes:closeups", "carry_fixes:chain", "carry_fixes:still")
     try:
-        if "carry_fixes" not in parts:
+        picked = [p.split(":", 1)[1] for p in parts if p.startswith("carry_fixes:")]
+        if "carry_fixes" not in parts and not picked:
             raise LookupError
-        _carry_fixes_test(app, api, run, files_of, items_of, report, say, out, pid)
+        _carry_fixes_test(app, api, run, files_of, items_of, report, say, out, pid,
+                          **({"scenes": tuple(picked)} if picked else {}))
     except LookupError:
         pass
     except Exception as e:  # noqa: BLE001

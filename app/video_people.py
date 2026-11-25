@@ -58,7 +58,11 @@ MAIN_OF_TALLEST = 0.45  # ... and at least this share of the tallest person ther
                         # at the back of a made-up cafe, 99-158 px of 512, counted as main people beside the pair)
 MAX_CARRY = 120.0       # the longest carry-on, in seconds (made as pieces of about PIECE seconds)
 PIECE = 5.0
-VERSION = 2             # 2: the whole person (skin tone, upper body) and the video's own colour spread
+VERSION = 3             # 2: the whole person (skin tone, upper body) and the video's own colour spread; 3: guests
+                        # far behind aren't in the scene
+SCENE_SIZE = 0.45       # someone is in the scene (drawn into a new start picture) when their face is at least this
+                        # share of the biggest face there (a real check, 25 Nov 2026: a guest at the back of a made-up
+                        # cafe was drawn in as a third person of the scene)
 TURNED = 0.45           # a face turned further from the camera than this measures low: not judged as someone else,
                         # unless the video itself showed its people that turned (then turned faces can be told apart)
 SKIN_FLOOR = 10.0       # skin colour difference (Lab, light counted half) that always counts as the same skin
@@ -599,7 +603,11 @@ def people_of_video(app, video, until: float | None = None, style: str | None = 
         if len(ms) < 2 and not clear:
             continue   # one small glimpse: not enough to know someone
         people.append({"members": ms, "seen": len(ms), "first": min(s["t"] for s in ms),
-                       "last": max(s["t"] for s in ms), "in_scene": bool(seen_scene) and (clear or len(ms) >= 3)})
+                       "last": max(s["t"] for s in ms), "in_scene": bool(seen_scene) and (clear or len(ms) >= 3),
+                       "size": float(np.median([s["side"] for s in ms]))})
+    biggest = max((p["size"] for p in people if p["in_scene"]), default=0.0)
+    for p in people:   # the guests far behind stay known (not strangers), but aren't part of the scene
+        p["in_scene"] = p["in_scene"] and p["size"] >= SCENE_SIZE * biggest
     people.sort(key=lambda p: (not p["in_scene"], -p["last"] if p["in_scene"] else -p["seen"]))
     out_people = []
     for k, p in enumerate(people, 1):
@@ -613,7 +621,7 @@ def people_of_video(app, video, until: float | None = None, style: str | None = 
         look["least_front"] = round(min(float(s.get("front", 1.0)) for s in top), 3)   # how turned its known views go
         out_people.append({"name": f"Person {k}", "references": refs, "sheet": str(sheet_of([Path(r) for r in refs], folder / f"person_{k}_sheet.png")),
                            "vectors": str(vec_file), "seen": p["seen"], "first": p["first"], "last": p["last"],
-                           "in_scene": p["in_scene"], "look": look})
+                           "in_scene": p["in_scene"], "size": round(p["size"], 1), "look": look})
     scene = [p for p in out_people if p["in_scene"]]
     group = None
     if len(scene) > 2:   # MOSS takes three pictures: more than two people share one sheet
