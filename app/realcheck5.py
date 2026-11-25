@@ -62,7 +62,7 @@ BRING_BACK = ("Keep Picture 1 exactly as it is: same pose, framing, camera angle
 
 def characters_test(app, api, run, files_of, items_of, report, say, out, pid,
                     scenes=("cartoon", "dog", "creature", "anchors")) -> None:
-    """ref2va runs only when asked for by name ("characters:ref2va"): it needs the approved download first."""
+    """ref2va and ref2va_chain run only when asked for by name ("characters:ref2va"): they need the approved download."""
     for key in scenes:
         if key in SUBJECTS:
             try:
@@ -79,6 +79,11 @@ def characters_test(app, api, run, files_of, items_of, report, say, out, pid,
             _ref2va(app, run, report, say, out, pid)
         except Exception as e:  # noqa: BLE001
             report(False, f"Reference to video: {type(e).__name__}: {str(e)[:300]}")
+    if "ref2va_chain" in scenes:
+        try:
+            _ref2va_chain(app, run, report, say, out, pid)
+        except Exception as e:  # noqa: BLE001
+            report(False, f"Reference to video, three carry-ons: {type(e).__name__}: {str(e)[:300]}")
 
 
 # ------------------------------------------------------------------ whole-body measures (no fixed lists)
@@ -521,3 +526,87 @@ def _ref2va(app, run, report, say, out, pid) -> None:
            + "; ".join(f"{k} {r['like']} both {r['both']}/8 strangers {r['strangers']}"
                        + (f" join {r['join']}" if "join" in r else "") + (f" {r['minutes']} min" if "minutes" in r else "")
                        for k, r in rows.items()) + f"; least likeness {worst}")
+
+
+# ------------------------------------------------------------------ ref2va: three carry-ons in a row (the drift test)
+
+CHAIN_BEATS = ("they keep talking and the woman laughs",
+               "the woman laughs and the man smiles at her",
+               "the man lifts his glass and they both smile",
+               "the man drinks from his glass and puts it down",
+               "they put their glasses down on the table",
+               "they keep chatting, looking at each other")
+GUIDE_FRAMES = 22   # the last second carried into each piece (a valid H3 clip length: 17k + 5)
+
+
+def _ref2va_chain(app, run, report, say, out, pid) -> None:
+    """The drift test of 25 Nov 2026 again, with H3 reference to video: three carry-ons of 10 s (two 5 s pieces each)
+    from the made-up cafe pair. Every piece gets the same references (each person's clearest views from the upload,
+    and the upload's start frame for the place and framing) and the last second before it as a clip at frame 0, so
+    the people come from the upload every time, not from the piece before. Asks for one continuous shot. Measured like
+    the fl2va chain (0.72 -> 0.63 -> 0.55 against the upload, run 147)."""
+    from . import media
+    from . import video_people as vp
+    from .checks import measures as m
+    from .video_blocks import motion_prompt
+    _register_ref_block()
+    work = app.paths.cache / "ref2va_chain"
+    cafe = cafe_pair(app, work)
+    refs, tags = [], []
+    for k, p in enumerate(cafe["scene"][:2], 1):
+        mine = [r for r in p["references"]][:3]
+        tags.append(f"<Subject {k}> is the person in " + " and ".join(f"<Picture {len(refs) + i + 1}>" for i in range(len(mine))))
+        refs += mine
+    if not refs:
+        raise RuntimeError("no reference pictures of the made-up pair")
+    refs.append(str(cafe["start"]))
+    who = ". ".join(tags) + f". <Picture {len(refs)}> shows the place and how the shot is framed."
+    shot = ("One continuous shot with no cuts: a medium-wide shot of both of them at the table, both always fully in "
+            "view, framed as in <Picture %d>." % len(refs))
+
+    def last_second(video: Path, until: float, dest: Path) -> Path:
+        media.run_ffmpeg(app, ["-ss", f"{max(0.0, until - GUIDE_FRAMES / 24):.3f}", "-i", str(video), "-frames:v",
+                               str(GUIDE_FRAMES), "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "24", str(dest)])
+        return dest
+
+    guide = last_second(cafe["upload"], cafe["at"], work / "guide_0.mp4")
+    prev_end = cafe["start"]
+    parts, joins, times, cuts = [], [], [], []
+    for k, beat in enumerate(CHAIN_BEATS):
+        prompt = f"{who} {CAFE} {motion_prompt(beat, 'still', people=True)} {shot}"
+        params = {"refs": refs, "guide": "clip", "start": str(cafe["start"]), "clip": str(guide), "prompt": prompt,
+                  "seed": 101 * (k + 1), "w": cafe["w"], "h": cafe["h"]}
+        job, secs = run(app.jobs.create(f"made-up reference carry-on {k + 1}", [{"name": "Clip", "block": "test.h3_ref",
+                                                                                 "params": params}], "heavy",
+                                        project_id=pid, start_now=True), limit=3 * 3600)
+        res = job["steps"][0].get("result") or {}
+        if job["state"] != "done" or not res.get("files"):
+            raise RuntimeError(f"piece {k + 1} didn't finish ({job['state']}: {job.get('error_plain')})")
+        clip = Path(res["files"][0])
+        new = work / f"piece_{k + 1}.mp4"   # without the carried-in second it starts with
+        media.run_ffmpeg(app, ["-i", str(clip), "-ss", f"{GUIDE_FRAMES / 24:.4f}", "-c:v", "libx264", "-pix_fmt",
+                               "yuv420p", "-c:a", "aac", str(new)])
+        joins.append(frame_gap(prev_end, first_frame(app, new, work / f"piece_{k + 1}_begin.png")))
+        prev_end = media.last_frame(app, new, work / f"piece_{k + 1}_end.png")
+        frames = media.sample_frames(app, new, work / f"cut_check_{k + 1}", n=8)   # pushed in or cut to a close-up?
+        cuts.append(sum(1 for f in frames if (vp.main_people(app, m.load_rgb(f), "realistic") or 0) < 2))
+        parts.append(new)
+        times.append(round(secs / 60, 1))
+        guide = last_second(new, media.probe(app, new)["duration"], work / f"guide_{k + 1}.mp4")
+    rows = []
+    for c in range(3):
+        seg = media.join_clips(app, parts[2 * c:2 * c + 2], work / f"carry_on_{c + 1}.mp4", work / f"join_{c + 1}")
+        shutil.copyfile(seg, out / f"rc_carry_on_{c + 1}.mp4")
+        rows.append(measure_people(app, seg, cafe, work, out, f"rc_carry_on_{c + 1}"))
+    joined = media.join_clips(app, parts, work / "chain.mp4", work / "join_all")
+    shutil.copyfile(joined, out / "rc_chain_joined.mp4")
+    base = measure_people(app, cafe["upload"], cafe, work, out, "rc_0_upload")
+    names = cafe["names"]
+    worst = min((v for r in rows for v in r["like"].values() if v is not None), default=0.0)
+    say(f"INFO  Reference to video, three carry-ons: minutes per piece {times}; joins (0-255) {joins}; frames with "
+        f"fewer than both people per piece (of 8) {cuts}")
+    report(worst >= 0.65 and all(r["strangers"] == 0 for r in rows),
+           "Reference to video, three carry-ons of 10 s, likeness per person, upload → 1 → 2 → 3: "
+           + "; ".join(f"{x} {base['like'].get(x)} → " + " → ".join(str(r["like"].get(x)) for r in rows) for x in names)
+           + f"; both seen {[r['both'] for r in rows]} of 8; strangers {[r['strangers'] for r in rows]}; least {worst:.3f} "
+           "(fl2va, run 147: 0.72 → 0.63 → 0.55)")

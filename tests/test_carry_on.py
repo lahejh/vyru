@@ -907,3 +907,41 @@ class CharactersRealCheck(Base):
         self.assertEqual(json.loads((folder / "abcdef_fresh_start_1.json").read_text())["rows"][0]["unknown"], 1)
         _keep_for_look(SimpleNamespace(app=SimpleNamespace(), job={"id": "x"}), Path(self.still()), "y")  # nothing set
         self.assertEqual(len(list(folder.iterdir())), 2)
+
+    def test_the_reference_chain_check_runs_six_pieces_with_the_stand_ins(self):
+        import shutil as _sh
+        from app import realcheck5
+        logs = Path(self.app.paths.root) / "logs" / "small-tests-20261125-0001"
+        logs.mkdir(parents=True, exist_ok=True)
+        res = self.run_job("video.animate", {"image": self.still(), "motion": "made-up pair talk", "seconds": 5,
+                                             "checks": []}, "heavy")
+        _sh.copyfile(res["files"][0], logs / "carry_upload.mp4")
+        out = Path(self.root) / "out"
+        out.mkdir()
+        folder = Path(self.root) / "people"
+        folder.mkdir()
+        refs = [self.still(f"r{i}.png") for i in range(4)]
+        people = {"people": [{"name": "Person 1", "in_scene": True, "sheet": refs[0], "references": refs[:2]},
+                             {"name": "Person 2", "in_scene": True, "sheet": refs[2], "references": refs[2:]}],
+                  "folder": str(folder), "family": "realistic"}
+        reports, said = [], []
+
+        def run(jid, limit=3600):
+            self.app.runner.run_next()
+            return self.app.jobs.get(jid), 60.0
+        row = {"rows": [{"scores": {"Person 1": 0.8, "Person 2": 0.7}, "unknown": 0}]}
+        with mock.patch("app.video_people.people_of_video", return_value=people), \
+                mock.patch("app.video_people.check_frames", return_value=row), \
+                mock.patch("app.video_people.main_people", return_value=2), \
+                mock.patch("app.video_people.contact_sheet"), mock.patch("app.modelcheck.check_graph"):
+            realcheck5.characters_test(self.app, None, run, None, None, lambda ok, t: reports.append((ok, t)),
+                                       said.append, out, None, scenes=("ref2va_chain",))
+        self.assertEqual(len(reports), 1, reports)
+        self.assertTrue(reports[0][0], reports[0][1])
+        self.assertIn("Person 1 0.8 → 0.8 → 0.8 → 0.8", reports[0][1])
+        self.assertTrue((out / "rc_chain_joined.mp4").is_file())
+        r2v = [g for g in self.comfy.prompts.values() if "10" in g and g["10"]["class_type"] == "MiniMaxH3ReferenceToVideo"]
+        self.assertEqual(len(r2v), 6)
+        self.assertEqual(len([k for k in r2v[0]["10"]["inputs"] if k.startswith("ref_images.")]), 5)   # 4 views + place
+        self.assertIn("One continuous shot", r2v[0]["10"]["inputs"]["prompt"])
+        self.assertTrue(all(g["31"]["inputs"]["image"] == ["33", 0] for g in r2v))   # the last second each time
