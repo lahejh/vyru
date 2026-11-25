@@ -110,6 +110,27 @@ class Cards(Base):
         self.assertEqual(set(kinds), {"MiniMaxH3ReferenceToVideo"})
         self.assertTrue(self.app.library.get(res["items"][0])["recipe"]["faces"]["kept"])
 
+    def test_a_look_from_a_dropped_picture_and_a_change_of_body(self):
+        from PIL import Image
+        from app.video_blocks import reference_pictures
+        armour = self.root / "armour.png"
+        Image.new("RGB", (64, 64), (190, 190, 200)).save(armour)
+        aid = self.app.library.add("result", "made-up silver armour", files={"image": [str(armour)]})
+        self.cast()
+        self.cast({"op": "rename", "id": "c1", "name": "Mona"})
+        cast = self.cast({"op": "look", "id": "c1", "picture": aid, "take": "clothes"})
+        card = cast["cards"][0]
+        self.assertEqual(card["looks"][0]["name"], "Mona – made-up silver armour")
+        _, words = reference_pictures(video_cast.labelled_people(self.people, cast), None)
+        self.assertIn("(Mona) wears the clothes from <Picture 2>, keeping their own face, hair and body", words)
+        cast = self.cast({"op": "body", "id": "c1", "words": "more muscular"})
+        _, words = reference_pictures(video_cast.labelled_people(self.people, cast), None)
+        self.assertIn("(Mona) is now more muscular, keeping their own face and hair", words)
+        cast = self.cast({"op": "wear", "id": "c1", "look": None})
+        _, words = reference_pictures(video_cast.labelled_people(self.people, cast), None)
+        self.assertNotIn("Mona) is now", words)
+        self.assertEqual(len(self.cast({"again": True})["cards"][0]["looks"]), 2)   # kept when looked at again
+
     def test_carrying_on_uses_the_names(self):
         self.cast()
         cast = self.cast({"op": "rename", "id": "c2", "name": "Omar"})

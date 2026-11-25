@@ -374,7 +374,12 @@ async function whoIsIn(id) {
     const change = async (body) => { try { draw(await api(`library/${id}/cast`, body)); } catch (e) { toast(e.message || "That didn't work."); } };
     box.replaceChildren(h("h3", {}, "Who's in this video?"),
       cards.length ? null : h("p", { class: "muted" }, "Vyru didn't find anyone it could tell apart in this video."),
-      ...cards.map((c) => h("section", { class: "card" },
+      ...cards.map((c) => h("section", { class: "card", title: c.kind === "person" || c.kind === "character" ? "Drop a picture here (clothes, armour) to give them a new look" : null,
+        ondragover: (e) => e.preventDefault(),
+        ondrop: async (e) => { e.preventDefault(); const f = [...(e.dataTransfer.files || [])].find((x) => x.type.startsWith("image/")); if (!f) return;
+          const up = (await uploadFiles([f], { purpose: "look" }))[0]; if (!up) return;
+          const take = await chooseTake(c.name); if (!take) return;
+          change({ op: "look", id: c.id, picture: up.item, ...take }); } },
         h("div", { class: "row between" }, h("strong", {}, c.name),
           h("span", { class: "muted small" }, `${{ character: "Character", animal: "Animal", creature: "Creature" }[c.kind] || "Person"} · seen ${c.seen} times${c.private ? " · private" : ""}`)),
         h("div", { class: "onerow" }, c.pictures.map((_, n) => h("img", { src: `/api/library/${id}/cast/${c.id}/${n}`, alt: `${c.name}, picture ${n + 1}`, style: "height:96px;border-radius:8px" }))),
@@ -384,11 +389,33 @@ async function whoIsIn(id) {
             h("option", { value: "" }, "These two are the same…"), cards.filter((o) => o.id !== c.id).map((o) => h("option", { value: o.id }, o.name))) : null,
           (cast.saved || {})[c.auto_name] ? h("span", { class: "muted small" }, "Saved to the Library")
             : h("button", { class: "btn small", onclick: () => change({ op: "save", id: c.id }).then(() => toast(`${c.name} is in the Library now, to use in other videos.`)) }, "Save to Library"),
-          h("button", { class: "btn small ghost", onclick: () => change({ op: "remove", id: c.id }) }, "Not this one")),
+          h("button", { class: "btn small ghost", onclick: () => change({ op: "remove", id: c.id }) }, "Not this one"),
+          c.kind === "person" || c.kind === "character" ? h("button", { class: "btn small", onclick: async () => { const w = await askText(`How does ${c.name}'s body change?`, "for example thinner, or more muscular"); if (w) change({ op: "body", id: c.id, words: w }); } }, "Change body") : null),
+        (c.looks || []).length ? h("div", { class: "row small" }, h("span", { class: "muted" }, "Next carry-on:"),
+          h("select", { "aria-label": `${c.name}'s look`, onchange: (e) => change({ op: "wear", id: c.id, look: e.target.value }) },
+            h("option", { value: "", selected: c.wearing == null || null }, "As in the video"),
+            c.looks.map((l, n) => h("option", { value: String(n), selected: c.wearing === n || null }, l.name)))) : null,
         c.looks_like ? h("div", { class: "row small" }, h("span", {}, `Looks like ${c.looks_like.name}?`),
           h("button", { class: "btn small", onclick: () => change({ op: "looks_like", id: c.id, yes: true }) }, "Yes"),
           h("button", { class: "btn small ghost", onclick: () => change({ op: "looks_like", id: c.id, yes: false }) }, "No")) : null)),
       h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: () => change({ again: true }) }, "Look again"), h("button", { class: "btn", onclick: () => close() }, "Done")));
   };
   try { draw(await api(`library/${id}/cast`, {})); } catch (e) { box.replaceChildren(h("p", {}, e.message || "Vyru couldn't look through the video."), h("button", { class: "btn", onclick: () => close() }, "Close")); }
+}
+
+
+// "What should Mona take?" from a picture dropped on her card
+function chooseTake(name) {
+  return new Promise((ok) => {
+    let close;
+    const pick = (v) => { close(); ok(v); };
+    const box = h("div", { class: "card" }, h("h3", {}, `What should ${name} take from this picture?`),
+      h("div", { class: "row" },
+        h("button", { class: "btn", onclick: () => pick({ take: "clothes" }) }, "Only the clothes"),
+        h("button", { class: "btn", onclick: () => pick({ take: "clothes_body" }) }, "Clothes and body shape"),
+        h("button", { class: "btn", onclick: () => pick({ take: "all_but_face" }) }, "Everything except the face"),
+        h("button", { class: "btn ghost", onclick: async () => { const w = await askText("What should they take?", "for example only the helmet"); pick(w ? { take: "typed", words: w } : null); } }, "Something else…"),
+        h("button", { class: "btn ghost", onclick: () => pick(null) }, "Cancel")));
+    close = dialog(box);
+  });
 }

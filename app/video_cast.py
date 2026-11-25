@@ -39,7 +39,8 @@ def build(app, item: dict) -> dict:
     cards += things(app, people)
     cast = {"version": CAST_VERSION, "video": str(video), "style": people.get("style"), "cards": cards,
             "renamed": old.get("renamed") or {}, "not_these": old.get("not_these") or [], "same": old.get("same") or [],
-            "answered": old.get("answered") or {}}
+            "answered": old.get("answered") or {}, "looks": old.get("looks") or {}, "wearing": old.get("wearing") or {},
+            "saved": old.get("saved") or {}}
     cast = _apply(cast)
     if not drawn:
         _looks_like(app, cast)
@@ -135,6 +136,9 @@ def _apply(cast: dict) -> dict:
     cast["cards"] = [c for c in cast["cards"] if c["auto_name"] not in set(cast.get("not_these") or [])]
     for c in cast["cards"]:
         c["name"] = cast["renamed"].get(c["auto_name"], c["auto_name"])
+        if (cast.get("looks") or {}).get(c["auto_name"]):
+            c["looks"] = cast["looks"][c["auto_name"]]
+            c["wearing"] = (cast.get("wearing") or {}).get(c["auto_name"])
     return cast
 
 
@@ -209,6 +213,18 @@ def change(app, item: dict, body: dict) -> dict:
             cast["renamed"][card["auto_name"]] = guess["name"]
             card["name"] = guess["name"]
             card["library"] = guess["id"]
+    elif op in ("look", "body"):   # a look: from a picture you dropped on the card, or a change of body in words
+        card = _card(cast, str(body.get("id")))
+        look = new_look(app, card, op, body)
+        card.setdefault("looks", []).append(look)
+        card["wearing"] = len(card["looks"]) - 1
+        cast.setdefault("looks", {})[card["auto_name"]] = card["looks"]
+        cast.setdefault("wearing", {})[card["auto_name"]] = card["wearing"]
+    elif op == "wear":   # which look the next carry-on uses (none: as in the video)
+        card = _card(cast, str(body.get("id")))
+        n = body.get("look")
+        card["wearing"] = int(n) if n not in (None, "") and 0 <= int(n) < len(card.get("looks") or []) else None
+        cast.setdefault("wearing", {})[card["auto_name"]] = card["wearing"]
     else:
         raise PlainError("Vyru doesn't know that change to the list.", "bad_op")
     app.library.update(item["id"], data={"cast": cast})
@@ -222,8 +238,10 @@ def labelled_people(people: dict, cast: dict | None) -> dict:
     names = {c.get("auto_name", c["name"]): c["name"] for c in cast.get("cards") or []}
     gone = set(cast.get("not_these") or [])
     out = dict(people)
-    out["people"] = [{**p, "label": names.get(p["name"], p["name"])} for p in people.get("people") or []
-                     if p["name"] not in gone]
+    looks = {c.get("auto_name", c["name"]): (c.get("looks") or [None])[c["wearing"]]
+             for c in cast.get("cards") or [] if c.get("wearing") is not None and c.get("looks")}
+    out["people"] = [{**p, "label": names.get(p["name"], p["name"]), "look": looks.get(p["name"])}
+                     for p in people.get("people") or [] if p["name"] not in gone]
     return out
 
 
@@ -249,3 +267,41 @@ def save_card(app, item: dict, card: dict) -> str:
         data["vectors"] = str(folder / "faces.npy")
     return app.library.add("character", card["name"], data=data, files={"image": pics[:1], "reference": pics},
                            tags=["from a video", card["kind"]], project_id=item.get("project_id"))
+
+
+TAKES = {   # what a card takes from a picture you dropped on it (the user's choices of 25 Nov 2026)
+    "clothes": ("only the clothes", "wears the clothes from <Picture {n}>, keeping their own face, hair and body"),
+    "clothes_body": ("the clothes and body shape", "wears the clothes from <Picture {n}> and has the body shape of the "
+                     "person there, keeping their own face and hair"),
+    "all_but_face": ("everything except the face", "looks like <Picture {n}> in everything except the face, which stays "
+                     "their own"),
+}
+
+
+def new_look(app, card: dict, op: str, body: dict) -> dict:
+    words = " ".join(str(body.get("words") or "").split())[:200]
+    if op == "body":   # "Change body": thinner, muscular, typed
+        if not words:
+            raise PlainError("Say how the body changes, for example thinner or more muscular.", "no_words")
+        return {"name": f"{card['name']} – {words}", "take": "body", "words": words, "picture": None}
+    take = str(body.get("take") or "clothes")
+    pic_item = app.library.get(str(body.get("picture") or ""))
+    pics = ((pic_item or {}).get("files") or {}).get("image") or []
+    if not pics or not Path(pics[0]).is_file():
+        raise PlainError("Drop a picture on the card first.", "no_picture")
+    if take not in TAKES and not words:
+        raise PlainError("Say what to take from the picture.", "no_words")
+    label = words if take not in TAKES else (pic_item.get("name") or TAKES[take][0])
+    return {"name": f"{card['name']} – {label}"[:80], "take": take if take in TAKES else "typed", "words": words,
+            "picture": pics[0], "from": pic_item["id"]}
+
+
+def look_words(look: dict | None, n: int | None) -> str:
+    """The words for a look in a clip's description (n: the look picture's number among the references)."""
+    if not look:
+        return ""
+    if look["take"] == "body":
+        return f"is now {look['words']}, keeping their own face and hair"
+    if look["take"] == "typed":
+        return f"takes this from <Picture {n}>: {look['words']}"
+    return TAKES[look["take"]][1].format(n=n)
