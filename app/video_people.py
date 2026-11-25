@@ -387,6 +387,21 @@ def frame_cast(img: Image.Image) -> np.ndarray:
     return lab(small).reshape(-1, 3)[:, 1:].mean(axis=0)
 
 
+def cell_casts(img: Image.Image, n: int = 4) -> np.ndarray:
+    """The colour of each part of the picture (an n x n grid): mean a, b of Lab per part."""
+    small = lab(np.asarray(img.convert("RGB").resize((64, 64), Image.BILINEAR)))[:, :, 1:]
+    k = 64 // n
+    return np.stack([small[r * k:(r + 1) * k, c * k:(c + 1) * k].reshape(-1, 2).mean(axis=0)
+                     for r in range(n) for c in range(n)])
+
+
+def colour_shift(cells: np.ndarray, start_cells: np.ndarray) -> float:
+    """How far the colours moved from the start, part by part, the middle value: a whole picture turning warmer moves
+    every part, while something you asked for coming into the picture (a red umbrella opening, a real check of 25
+    Nov 2026) moves only the parts it covers and isn't a colour change."""
+    return float(np.median(np.linalg.norm(cells - start_cells, axis=1)))
+
+
 FROZEN_DIFF = 4.0       # brightness steps (0-255): frames that never differ by more than this (99.9 % of pixels) froze
 
 
@@ -806,7 +821,7 @@ def check_frames(app, frames: list[Path], people: dict, start_count: int | None,
     start_cast = None
     if start is not None and Path(start).is_file():
         try:
-            start_cast = frame_cast(m.load_rgb(start))
+            start_cast = cell_casts(m.load_rgb(start))
         except Exception:  # noqa: BLE001 - no starting colours: the colours aren't compared
             start_cast = None
     colour_limit = float(people.get("colour_limit") or COLOUR_FLOOR)
@@ -858,7 +873,7 @@ def check_frames(app, frames: list[Path], people: dict, start_count: int | None,
                             row["scores"]["someone else"] = round(best, 3)
         row["main"] = main_people(app, img, family) if m.measurable(img) else None
         if start_cast is not None and m.measurable(img):
-            row["colour_shift"] = round(float(np.linalg.norm(frame_cast(img) - start_cast)), 2)
+            row["colour_shift"] = round(colour_shift(cell_casts(img), start_cast), 2)
             row["colours"] = row["colour_shift"] > colour_limit
         extra = start_count is not None and row["main"] is not None and row["main"] > start_count
         row["extra"] = bool(extra)

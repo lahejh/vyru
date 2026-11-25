@@ -22,8 +22,6 @@ import re
 import time
 from pathlib import Path
 
-import numpy as np
-
 from . import media
 from . import video_people as vp
 from .blocks import REGISTRY, register, run_comfy
@@ -122,9 +120,9 @@ def check_clip(ctx, clip: Path, refs: list[dict], style: str | None, start: Path
     req = Request(subject="", style=style, characters=refs, people=people,
                   checks=["character_match", "blur"] + (["count"] if people is not None else []))
     reports = [ctx.app.check(str(f), req) for f in frames]
-    start_cast = vp.frame_cast(load_rgb(start)) if start is not None and Path(start).is_file() else None
+    start_cast = vp.cell_casts(load_rgb(start)) if start is not None and Path(start).is_file() else None
     failed = [{x["check"] for x in r["results"] if x["ok"] is False} for r in reports]
-    shifts = [round(float(np.linalg.norm(vp.frame_cast(load_rgb(f)) - start_cast)), 2) if start_cast is not None else 0.0
+    shifts = [round(vp.colour_shift(vp.cell_casts(load_rgb(f)), start_cast), 2) if start_cast is not None else 0.0
               for f in frames]
     faces = [i for i, f in enumerate(failed) if "character_match" in f]
     extra = [i for i, f in enumerate(failed) if "count" in f and not allow_new]

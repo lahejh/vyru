@@ -457,6 +457,16 @@ class People(unittest.TestCase):
         self.assertEqual([moss_edit(3, megapixels=0.6)[f"3{i}"]["inputs"]["megapixels"] for i in range(3)],
                          [0.6, 0.6, 0.6])                               # bringing a piece's end back: as before
 
+    def test_something_asked_for_coming_in_is_not_a_colour_change(self):
+        """A real check (25 Nov 2026): a red umbrella the request asked for opened and the clip failed for colours."""
+        start = Image.new("RGB", (256, 160), (90, 140, 200))
+        umbrella = start.copy()
+        umbrella.paste((220, 20, 30), (150, 10, 230, 90))          # a red thing over a corner of the picture
+        warmer = Image.new("RGB", (256, 160), (150, 130, 150))     # the whole picture turned warmer
+        s0 = vp.cell_casts(start)
+        self.assertLess(vp.colour_shift(vp.cell_casts(umbrella), s0), 1.0)
+        self.assertGreater(vp.colour_shift(vp.cell_casts(warmer), s0), 10.0)
+
     def test_a_slow_drift_fails_the_piece(self):
         """A real check (25 Nov 2026): faces drifted 0.89 -> 0.55 over three carry-ons and every frame passed the
         face limit. A piece now fails when a person looks clearly less like them than in the video itself."""
@@ -653,8 +663,9 @@ class CheckRules(Base):
     def test_changed_colours_fail(self):
         start = self.root / "start.png"
         Image.new("RGB", (32, 32), (90, 90, 90)).save(start)
-        casts = iter([np.array([0.0, 0.0])] + [np.array([1.0, 1.0])] * 11 + [np.array([12.0, 3.0])])
-        with mock.patch("app.video_people.frame_cast", side_effect=lambda img: next(casts)):
+        cells = lambda a, b: np.tile(np.array([a, b]), (16, 1))   # noqa: E731 - every part of the picture alike
+        casts = iter([cells(0.0, 0.0)] + [cells(1.0, 1.0)] * 11 + [cells(12.0, 3.0)])
+        with mock.patch("app.video_people.cell_casts", side_effect=lambda img: next(casts)):
             r = self.run_check([[self.same]] * 12, [1] * 12, start=start)
         self.assertFalse(r["ok"])
         self.assertTrue(r["rows"][11]["colours"])
