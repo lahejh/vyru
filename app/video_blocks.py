@@ -686,9 +686,9 @@ def _video_extend(ctx, params):
         people = vp.people_of_video(ctx.app, media.resolve_file(ctx.app, source["video"], ("video",)),
                                     source.get("until"), style)
         style = style or people["style"]
-        from .video_cast import labelled_people   # the names on the video's cards ("Mona"), in the words
+        from .video_cast import labelled_people, without_animal_faces   # the names on the video's cards ("Mona")
         cast = _cast_of(ctx, prev, params.get("video"))
-        people = labelled_people(people, cast)
+        people = labelled_people(without_animal_faces(ctx.app, people), cast)
         things = [c for c in (cast or {}).get("cards") or [] if c.get("kind") in ("animal", "creature", "thing")]
     params = {**params, "style": style}
     start, t0 = vp.clear_frame_before(ctx.app, prev, at, work / "start.png", (people or {}).get("typical"), dur)

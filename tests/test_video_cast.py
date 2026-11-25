@@ -112,7 +112,8 @@ class Cards(Base):
         with mock.patch.object(self.app.check_models, "has", side_effect=lambda *n: n == ("objects",)), \
                 mock.patch("app.checks.measures.objects", side_effect=found):
             cast = self.cast({"again": True})
-        self.assertEqual([c["auto_name"] for c in cast["cards"] if c["kind"] == "person"], ["Person 2"])
+            self.assertEqual([c["auto_name"] for c in cast["cards"] if c["kind"] == "person"], ["Person 2"])
+            self.assertEqual([p["name"] for p in video_cast.without_animal_faces(self.app, self.people)["people"]], ["Person 2"])
 
     def test_a_thing_gets_a_card_when_you_name_it(self):
         from PIL import Image

@@ -132,6 +132,15 @@ THING_FRAMES = 6         # pictures looked through for things (Grounding DINO to
 NAMED_LEAST = 0.05       # a thing you named may be small (a glass, a ring)
 
 
+def without_animal_faces(app, people: dict) -> dict:
+    """The people of a video minus faces that are an animal's (a carry-on of the made-up beagle was "unsure" because
+    the dog's face counted as a person whose face it couldn't see)."""
+    if people.get("family") != "realistic":
+        return people
+    keep = [p for p in people.get("people") or [] if not _animal_not_person(app, people, {"auto_name": p["name"]})]
+    return people if len(keep) == len(people.get("people") or []) else {**people, "people": keep}
+
+
 def _animal_not_person(app, people: dict, card: dict) -> bool:
     """A face card whose whole-body picture shows an animal and no person (the face model read a beagle's face as a
     person in run 160). False when it can't be measured."""
