@@ -103,6 +103,42 @@ class Cards(Base):
                                            {"auto_name": "Creature 1"}], "renamed": {}, "not_these": [], "same": []})
         self.assertEqual([c["name"] for c in two["cards"]], ["Dog 1", "Dog 2", "Creature 1"])
 
+    def test_a_thing_gets_a_card_when_you_name_it(self):
+        from PIL import Image
+        from app.video_blocks import reference_pictures
+        frames = []
+        for k in range(3):
+            f = self.root / f"u{k}.png"
+            Image.new("RGB", (200, 120), (90, 140, 60)).save(f)
+            frames.append([k * 0.5, str(f)])
+        self.people["frames"] = frames
+        umbrella = [{"label": "red umbrella", "score": 0.8, "box": [20, 10, 120, 110]}]
+        vec = lambda crops, store: np.stack([np.eye(8)[0] for _ in crops])   # noqa: E731
+        self.cast()
+        with mock.patch("app.checks.measures.find_things", side_effect=lambda img, words, store, **k: umbrella if words == ["red umbrella"] else []), \
+                mock.patch("app.checks.measures.image_vectors", side_effect=vec):
+            cast = self.cast({"op": "find", "words": "the red umbrella"})
+            things = [c for c in cast["cards"] if c["kind"] == "thing"]
+            self.assertEqual([(c["name"], c["find"], c["seen"]) for c in things], [("Red umbrella", "red umbrella", 3)])
+            self.assertEqual(self.cast({"again": True})["named"], ["red umbrella"])   # found again when looked again
+            self.assertIn("Red umbrella", [c["name"] for c in self.cast()["cards"]])
+            self.assertEqual(video_cast.things_named(things, "she opens the red umbrella"), ["Red umbrella"])
+        _, words = reference_pictures({"people": []}, None, things=things)
+        self.assertIn("(Red umbrella) is the red umbrella in <Picture 1>", words)
+        with mock.patch("app.checks.measures.find_things", return_value=[]):
+            r = self.app_post_error({"op": "find", "words": "a green bicycle"})
+        self.assertIn("didn't find a green bicycle", r)
+
+    def app_post_error(self, body):
+        from app.engine.watchdog import PlainError
+        item = self.app.library.get(self.iid)
+        try:
+            with mock.patch("app.video_people.people_of_video", return_value=self.people):
+                video_cast.change(self.app, item, body)
+        except PlainError as e:
+            return str(e)
+        return ""
+
     def test_an_animal_on_the_cards_comes_back_from_its_own_pictures(self):
         from app.video_blocks import reference_pictures
         from PIL import Image

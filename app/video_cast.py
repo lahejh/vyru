@@ -37,10 +37,11 @@ def build(app, item: dict) -> dict:
                       "sheet": p.get("sheet"), "vectors": p.get("vectors"), "seen": p.get("seen", 0),
                       "in_scene": bool(p.get("in_scene")), "private": not drawn})
     cards += things(app, people)
+    cards += named_things(app, people, old.get("named") or [])
     cast = {"version": CAST_VERSION, "video": str(video), "style": people.get("style"), "cards": cards,
             "renamed": old.get("renamed") or {}, "not_these": old.get("not_these") or [], "same": old.get("same") or [],
             "answered": old.get("answered") or {}, "looks": old.get("looks") or {}, "wearing": old.get("wearing") or {},
-            "saved": old.get("saved") or {}}
+            "saved": old.get("saved") or {}, "named": old.get("named") or []}
     cast = _apply(cast)
     if not drawn:
         _looks_like(app, cast)
@@ -54,29 +55,29 @@ THING_SAME = 0.85        # two crops this alike (SigLIP 2) are the same animal o
 THING_LEAST = 0.15       # a thing smaller than this share of the picture's height is background
 
 
-def things(app, people: dict) -> list[dict]:
-    """Cards for the animals and creatures over the video: found by kind in the video's pictures, grouped by how
-    alike they look, a card for each one seen at least twice. [] without the measuring models."""
+def _find_groups(app, people: dict, phrases) -> tuple[list, np.ndarray, list[list[int]]]:
+    """Everything the words find in the video's pictures (Grounding DINO, big enough to matter), grouped by how alike
+    the crops look (SigLIP 2). ([], [], []) without the measuring models."""
     from .checks import measures as m
     store = app.check_models
     frames = [Path(f) for _, f in people.get("frames") or [] if Path(f).is_file()]
     if not frames or not people.get("folder"):
-        return []
+        return [], np.zeros((0, 1)), []
     found = []
     try:
         for f in frames:
             img = m.load_rgb(f)
-            for hit in m.find_things(img, list(THING_WORDS), store, box_threshold=0.35):
+            for hit in m.find_things(img, list(phrases), store, box_threshold=0.35):
                 x0, y0, x1, y1 = hit["box"]
                 if y1 - y0 < THING_LEAST * img.height:
                     continue
                 found.append({"crop": m.crop(img, hit["box"]), "score": hit["score"], "label": hit["label"]})
         if not found:
-            return []
+            return [], np.zeros((0, 1)), []
         vecs = m.image_vectors([x["crop"] for x in found], store)
     except Exception as e:  # noqa: BLE001 - no measuring models (or a bad picture): only the people get cards
         app.log.write("cast_things_failed", error=type(e).__name__)
-        return []
+        return [], np.zeros((0, 1)), []
     groups: list[list[int]] = []
     for i, v in enumerate(vecs):
         best = max(((g, float(np.mean([vecs[j] @ v for j in g]))) for g in groups), key=lambda x: x[1], default=None)
@@ -84,24 +85,49 @@ def things(app, people: dict) -> list[dict]:
             best[0].append(i)
         else:
             groups.append([i])
-    out = []
+    return found, vecs, groups
+
+
+def _thing_card(people: dict, found: list, vecs, g: list[int], cid: str, stem: str, kind: str, name: str) -> dict:
     folder = Path(people["folder"]) / "things"
     folder.mkdir(parents=True, exist_ok=True)
+    pics = []
+    for n, i in enumerate(sorted(g, key=lambda i: -found[i]["score"])[:4]):
+        path = folder / f"{stem}_{n}.png"
+        found[i]["crop"].save(path)
+        pics.append(str(path))
+    np.save(folder / f"{stem}.npy", np.stack([vecs[i] for i in g]).astype(np.float32))
+    return {"id": cid, "name": name, "auto_name": name, "kind": kind, "pictures": pics, "sheet": pics[0],
+            "vectors": str(folder / f"{stem}.npy"), "seen": len(g), "in_scene": True, "private": False}
+
+
+def things(app, people: dict) -> list[dict]:
+    """Cards for the animals and creatures over the video: found by kind in the video's pictures, grouped by how
+    alike they look, a card for each one seen at least twice. [] without the measuring models."""
+    found, vecs, groups = _find_groups(app, people, THING_WORDS)
+    out = []
     for g in [g for g in groups if len(g) >= 2]:
         k = len(out) + 1
         kind = max(THING_WORDS, key=lambda w: sum(1 for i in g if found[i]["label"] == w))
-        pics = []
-        for n, i in enumerate(sorted(g, key=lambda i: -found[i]["score"])[:4]):
-            path = folder / f"{kind}_{k}_{n}.png"
-            found[i]["crop"].save(path)
-            pics.append(str(path))
-        np.save(folder / f"{kind}_{k}.npy", np.stack([vecs[i] for i in g]).astype(np.float32))
-        out.append({"id": f"a{k}", "name": f"{kind.capitalize()} {k}", "auto_name": f"{kind.capitalize()} {k}",
-                    "kind": kind, "pictures": pics, "sheet": pics[0], "vectors": str(folder / f"{kind}_{k}.npy"),
-                    "seen": len(g), "in_scene": True, "private": False})
-        what = what_is_it(app, pics)   # Gemma's word for it ("dog"): the card's name until you rename it
+        out.append(_thing_card(people, found, vecs, g, f"a{k}", f"{kind}_{k}", kind, f"{kind.capitalize()} {k}"))
+        what = what_is_it(app, out[-1]["pictures"])   # Gemma's word for it ("dog"): the card's name until you rename it
         if what:
             out[-1]["what"] = what
+    return out
+
+
+def named_things(app, people: dict, words: list[str]) -> list[dict]:
+    """Cards for things you named ("the red umbrella"): objects get a card only when you ask for them by name."""
+    import re
+    out = []
+    for w in words:
+        found, vecs, groups = _find_groups(app, people, [w])
+        groups = sorted(groups, key=len, reverse=True)
+        slug = "_".join(re.findall(r"[a-z0-9]+", w.lower()))[:30] or "thing"
+        for n, g in enumerate(groups[:3], 1):
+            name = w[:1].upper() + w[1:] + (f" {n}" if len(groups) > 1 else "")
+            card = _thing_card(people, found, vecs, g, f"t{len(out) + 1}", f"named_{slug}_{n}", "thing", name)
+            out.append({**card, "find": w, "what": w})
     return out
 
 
@@ -157,8 +183,8 @@ def thing_likeness(app, picture, cards: list[dict]) -> dict:
     store = app.check_models
     img = m.load_rgb(picture)
     out = {c["name"]: None for c in cards}
-    for kind in dict.fromkeys(c["kind"] for c in cards):
-        mine = [(c, _thing_vectors(c)) for c in cards if c["kind"] == kind]
+    for kind in dict.fromkeys(c.get("find") or c["kind"] for c in cards):   # "animal", or a thing's own words
+        mine = [(c, _thing_vectors(c)) for c in cards if (c.get("find") or c["kind"]) == kind]
         mine = [(c, v) for c, v in mine if v is not None]
         hits = [h for h in m.find_things(img, [kind], store, box_threshold=0.35)
                 if h["box"][3] - h["box"][1] >= THING_LEAST * img.height]
@@ -296,7 +322,8 @@ def _card(cast: dict, cid: str) -> dict:
 
 
 def change(app, item: dict, body: dict) -> dict:
-    """rename (id, name) · same (id, other: they're one person) · remove (id: "Not this one") · move (id, picture, to)."""
+    """rename (id, name) · same (id, other: they're one person) · remove (id: "Not this one") · move (id, picture, to)
+    · find (words: a thing you name) · save · looks_like · look / body / wear."""
     cast = get(app, item)
     op = str(body.get("op") or "")
     if op == "rename":
@@ -320,6 +347,23 @@ def change(app, item: dict, body: dict) -> dict:
         card = _card(cast, str(body.get("id")))
         cast["not_these"].append(card["auto_name"])
         cast["cards"].remove(card)
+    elif op == "find":   # an object gets a card only when you name it ("the red umbrella")
+        words = " ".join(str(body.get("words") or "").split())[:60]
+        words = words[4:] if words.lower().startswith("the ") else words
+        if not words:
+            raise PlainError("Type what to look for, for example the red umbrella.", "no_words")
+        if words.lower() in [w.lower() for w in cast.get("named") or []]:
+            raise PlainError(f"There's already a card for {words}.", "already_named")
+        people = vp.people_of_video(app, _video_of(item), None, None)
+        new = named_things(app, people, [words])
+        if not new:
+            raise PlainError(f"Vyru didn't find {words} in this video. Try other words for it.", "not_found")
+        taken = {c["id"] for c in cast["cards"]}
+        for c in new:
+            c["id"] = next(f"t{n}" for n in range(1, 999) if f"t{n}" not in taken)
+            taken.add(c["id"])
+        cast.setdefault("named", []).append(words)
+        cast["cards"] += new
     elif op == "move":
         src, dst = _card(cast, str(body.get("id"))), _card(cast, str(body.get("to")))
         pic = str(body.get("picture") or "")

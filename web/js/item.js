@@ -364,8 +364,8 @@ function cropPicture(id, label, done) {
 }
 
 
-// Who's in this video?: a card for each person (or cartoon character) found over the whole video; rename, say two
-// are the same, move a picture, or "Not this one". Carrying on uses the names.
+// Who's in this video?: a card for each person (or cartoon character), animal and creature found over the whole video,
+// and things you name; rename, say two are the same, move a picture, or "Not this one". Carrying on uses the names.
 async function whoIsIn(id) {
   const box = h("div", { class: "card castbox" }, h("p", { class: "muted", role: "status" }, "Looking through the whole video…"));
   let close = dialog(box);
@@ -381,8 +381,10 @@ async function whoIsIn(id) {
           const take = await chooseTake(c.name); if (!take) return;
           change({ op: "look", id: c.id, picture: up.item, ...take }); } },
         h("div", { class: "row between" }, h("strong", {}, c.name),
-          h("span", { class: "muted small" }, `${{ character: "Character", animal: "Animal", creature: "Creature" }[c.kind] || "Person"} · seen ${c.seen} times${c.private ? " · private" : ""}`)),
-        h("div", { class: "onerow" }, c.pictures.map((_, n) => h("img", { src: `/api/library/${id}/cast/${c.id}/${n}`, alt: `${c.name}, picture ${n + 1}`, class: "castpic" }))),
+          h("span", { class: "muted small" }, `${{ character: "Character", animal: "Animal", creature: "Creature", thing: "Thing" }[c.kind] || "Person"} · seen ${c.seen} times${c.private ? " · private" : ""}`)),
+        h("div", { class: "onerow" }, c.pictures.map((pic, n) => h("img", { src: `/api/library/${id}/cast/${c.id}/${n}`, alt: `${c.name}, picture ${n + 1}`, class: "castpic",
+          title: cards.length > 1 ? "Click to move this picture to another card" : null,
+          onclick: cards.length > 1 ? async () => { const to = await pickCard(`Who is in ${c.name}'s picture ${n + 1}?`, cards.filter((o) => o.id !== c.id)); if (to) change({ op: "move", id: c.id, picture: pic, to }); } : null }))),
         h("div", { class: "row small" },
           h("button", { class: "btn small", onclick: async () => { const name = await askText(`A name for ${c.name}`, "for example Mona", c.name); if (name) change({ op: "rename", id: c.id, name }); } }, "Rename"),
           cards.length > 1 ? h("select", { "aria-label": `${c.name} is the same as…`, onchange: (e) => e.target.value && change({ op: "same", id: c.id, other: e.target.value }) },
@@ -398,9 +400,31 @@ async function whoIsIn(id) {
         c.looks_like ? h("div", { class: "row small" }, h("span", {}, `Looks like ${c.looks_like.name}?`),
           h("button", { class: "btn small", onclick: () => change({ op: "looks_like", id: c.id, yes: true }) }, "Yes"),
           h("button", { class: "btn small ghost", onclick: () => change({ op: "looks_like", id: c.id, yes: false }) }, "No")) : null)),
+      findRow(change),
       h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: () => change({ again: true }) }, "Look again"), h("button", { class: "btn", onclick: () => close() }, "Done")));
   };
   try { draw(await api(`library/${id}/cast`, {})); } catch (e) { box.replaceChildren(h("p", {}, e.message || "Vyru couldn't look through the video."), h("button", { class: "btn", onclick: () => close() }, "Close")); }
+}
+
+
+// Something that isn't a person or an animal gets a card only when you name it ("the red umbrella")
+function findRow(change) {
+  const words = h("input", { class: "grow", "aria-label": "Something else in the video", placeholder: "Something else? Name it, for example the red umbrella" });
+  const find = () => { const w = words.value.trim(); if (w) change({ op: "find", words: w }); };
+  words.addEventListener("keydown", (e) => { if (e.key === "Enter") find(); });
+  return h("div", { class: "row" }, words, h("button", { class: "btn", onclick: find }, "Find"));
+}
+
+
+// "Move to…": which card a picture belongs on
+function pickCard(question, cards) {
+  return new Promise((ok) => {
+    let close;
+    const pick = (v) => { close(); ok(v); };
+    close = dialog(h("div", { class: "card" }, h("h3", {}, question),
+      h("div", { class: "row" }, cards.map((o) => h("button", { class: "btn", onclick: () => pick(o.id) }, o.name)),
+        h("button", { class: "btn ghost", onclick: () => pick(null) }, "Cancel"))));
+  });
 }
 
 

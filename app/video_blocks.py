@@ -486,7 +486,8 @@ def reference_pictures(people: dict | None, place: Path | None, most: int = REF_
     (two pictures each), and a picture of the place and framing, and the words that tie them together (<Subject 1>
     is the person in <Picture 1> and <Picture 2>...). changing: the names whose new look comes on during this shot."""
     scene = list(vp.scene_people(people or {"people": []})) + [
-        {"name": t["name"], "label": t["name"], "references": t["pictures"][:2], "thing": t["kind"]} for t in things or []]
+        {"name": t["name"], "label": t["name"], "references": t["pictures"][:2],
+         "thing": t["kind"] if t["kind"] != "thing" else (t.get("what") or "thing")} for t in things or []]
     room = most - (1 if place else 0)
     each = max(1, min(3, room // max(1, len(scene))))
     pics, words = [], []
@@ -688,7 +689,7 @@ def _video_extend(ctx, params):
         from .video_cast import labelled_people   # the names on the video's cards ("Mona"), in the words
         cast = _cast_of(ctx, prev, params.get("video"))
         people = labelled_people(people, cast)
-        things = [c for c in (cast or {}).get("cards") or [] if c.get("kind") in ("animal", "creature")]
+        things = [c for c in (cast or {}).get("cards") or [] if c.get("kind") in ("animal", "creature", "thing")]
     params = {**params, "style": style}
     start, t0 = vp.clear_frame_before(ctx.app, prev, at, work / "start.png", (people or {}).get("typical"), dur)
     if things:   # the animals and creatures in the frame where it starts, or named in the request ("Rex comes back")
