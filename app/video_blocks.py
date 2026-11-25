@@ -338,6 +338,20 @@ def _source_item(ctx, video: Path, given=None) -> dict | None:
     return ctx.app.library.get(iid) if iid else None
 
 
+def _cast_of(ctx, video: Path, given=None) -> dict | None:
+    """The cards of a video ("Who's in this video?"): its own, or those of the video it carries on from (a carried-on
+    card is the same video going on: the names and looks go with it)."""
+    item = _source_item(ctx, video, given)
+    for _ in range(20):
+        if not item:
+            return None
+        cast = (item.get("data") or {}).get("cast")
+        if cast:
+            return cast
+        item = ctx.app.library.get(str((item.get("recipe") or {}).get("continues") or ""))
+    return None
+
+
 def _say(ctx, note: str) -> None:
     """A short note on what the job is doing now (part 2 of 6), shown where you are; empty clears it."""
     runner, job = getattr(ctx, "runner", None), getattr(ctx, "job", None)
@@ -467,10 +481,10 @@ def frame_with_everyone(app, people: dict) -> Path | None:
 
 
 def reference_pictures(people: dict | None, place: Path | None, most: int = REF_MAX_PICTURES,
-                       things: list | None = None) -> tuple[list[str], str]:
+                       things: list | None = None, changing=()) -> tuple[list[str], str]:
     """Each person's clearest views from the video (three at most each), each animal or creature on the video's cards
     (two pictures each), and a picture of the place and framing, and the words that tie them together (<Subject 1>
-    is the person in <Picture 1> and <Picture 2>...)."""
+    is the person in <Picture 1> and <Picture 2>...). changing: the names whose new look comes on during this shot."""
     scene = list(vp.scene_people(people or {"people": []})) + [
         {"name": t["name"], "label": t["name"], "references": t["pictures"][:2], "thing": t["kind"]} for t in things or []]
     room = most - (1 if place else 0)
@@ -490,7 +504,7 @@ def reference_pictures(people: dict | None, place: Path | None, most: int = REF_
             from .video_cast import look_words
             if look.get("picture"):
                 pics.append(look["picture"])
-            words.append(f"<Subject {k}> ({label}) " + look_words(look, len(pics)))
+            words.append(f"<Subject {k}> ({label}) " + look_words(look, len(pics), during=label in changing))
     if place and pics:
         pics.append(str(place))
         words.append(f"<Picture {len(pics)}> shows the place and how the shot is framed")
@@ -543,6 +557,12 @@ def _people_check(ctx, people: dict, start_count: int | None, style: str | None,
                           shifts=[r.get("colour_shift") for r in report["rows"]])
         return report
     return check
+
+
+def _looks_on(people: dict | None) -> dict:
+    """{name: look} for the people wearing a new look from their card (kept with the clip it went into)."""
+    return {p.get("label") or p["name"]: p["new_look"]["name"] for p in (people or {}).get("people") or []
+            if p.get("new_look")}
 
 
 def _with_things(ctx, check, things: list[dict], work: Path):
@@ -666,7 +686,7 @@ def _video_extend(ctx, params):
                                     source.get("until"), style)
         style = style or people["style"]
         from .video_cast import labelled_people   # the names on the video's cards ("Mona"), in the words
-        cast = ((_source_item(ctx, prev, params.get("video")) or {}).get("data") or {}).get("cast")
+        cast = _cast_of(ctx, prev, params.get("video"))
         people = labelled_people(people, cast)
         things = [c for c in (cast or {}).get("cards") or [] if c.get("kind") in ("animal", "creature")]
     params = {**params, "style": style}
@@ -720,6 +740,11 @@ def _video_extend(ctx, params):
     if keep:
         place = (frame_with_everyone(ctx.app, people) if wider else None) or start
         pics, ref_words = reference_pictures(people, place, things=things)
+        # a new look picked on a card comes on during the first piece (the scene goes on without a cut), unless the
+        # clip it carries on from already had it on
+        changing = {p["label"] for p in (people or {}).get("people") or []
+                    if p.get("new_look") and (made.get("looks") or {}).get(p.get("label")) != p["new_look"]["name"]}
+        first_words = reference_pictures(people, place, things=things, changing=changing)[1] if changing else ref_words
         keep = bool(pics)
     ctx.app.log.write("keep_faces", job=ctx.job["id"], on=keep, why=why, pictures=len(pics))
     n = max(1, math.ceil(total / vp.PIECE - 0.01))
@@ -762,7 +787,7 @@ def _video_extend(ctx, params):
         if keep:   # the last second before it carried in, the people from their own pictures
             until = t0 if k == 0 else (lengths[-1] or media.probe(ctx.app, clips[-1])["duration"])
             guide = last_second(ctx.app, prev if k == 0 else clips[-1], until, work / f"guide_{k}.mp4")
-            prompt = f"{ref_words} {prompt} {one_shot(len(pics), wider and k == 0)}"
+            prompt = f"{first_words if k == 0 else ref_words} {prompt} {one_shot(len(pics), wider and k == 0)}"
             piece_params["reference"] = {"pictures": pics, "guide": str(guide)}
         clip, recipe, report = _animate(ctx, piece_params, frame, prompt, people_from=frame, check=check)
         clips.append(clip)
@@ -788,6 +813,9 @@ def _video_extend(ctx, params):
                    "first_frame": str(start), "motion": carry_prompt(what, details, camera, present),
                    "sound": ctx.app.settings.get("carry_on_sound") or "original"})
     recipe["faces"] = {"kept": keep, "why": why}
+    looks = _looks_on(people)
+    if looks and keep:
+        recipe["looks"] = looks
     if source:
         recipe.update({"people_from": source, "details": details})
     if params.get("anchor"):
@@ -837,6 +865,8 @@ def _video_new_place(ctx, params):
     source = params.get("people_from") or made.get("people_from") or {"video": str(prev), "until": None}
     people = vp.people_of_video(ctx.app, media.resolve_file(ctx.app, source["video"], ("video",)), source.get("until"), style)
     style = style or people["style"]
+    from .video_cast import labelled_people   # the names and looks on the video's cards (after a cut, a look is on)
+    people = labelled_people(people, _cast_of(ctx, prev, params.get("video")))
     end, _ = vp.clear_frame_before(ctx.app, prev, 1e9, work / "end.png", people.get("typical"))
     details = dict((params["details"] if "details" in params else made.get("details")) or (
         {} if "details" in params else vp.video_details(ctx, people, end)))
@@ -857,6 +887,8 @@ def _video_new_place(ctx, params):
     clip = _sound_for(ctx, clip, source, prev, float(source.get("until") or 0) or media.probe(ctx.app, prev)["duration"],
                       float(params.get("seconds") or vp.PIECE), work)
     recipe.update({"people_from": source, "details": details, "place": place})
+    if _looks_on(people):
+        recipe["looks"] = _looks_on(people)
     iid = _keep_clip(ctx, clip, recipe, report, f"New place: {place}"[:80], params)
     ctx.progress(1.0)
     return {"files": [str(clip)], "items": [iid], "checks": [report] if report else []}

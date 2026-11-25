@@ -218,6 +218,35 @@ class Cards(Base):
         self.assertNotIn("Mona) is now", words)
         self.assertEqual(len(self.cast({"again": True})["cards"][0]["looks"]), 2)   # kept when looked at again
 
+    def test_a_look_comes_on_during_a_carry_on_and_stays_on_in_the_next(self):
+        import json
+        from PIL import Image
+        armour = self.root / "armour.png"
+        Image.new("RGB", (64, 64), (190, 190, 200)).save(armour)
+        aid = self.app.library.add("result", "made-up silver armour", files={"image": [str(armour)]})
+        self.cast()
+        self.cast({"op": "rename", "id": "c1", "name": "Mona"})
+        self.cast({"op": "look", "id": "c1", "picture": aid, "take": "clothes"})
+
+        def carry(video):
+            before = set(self.comfy.prompts)
+            with mock.patch("app.video_people.people_of_video", return_value=self.people), \
+                    mock.patch("app.video_people.check_frames", return_value={"ok": True, "rows": [], "why": [],
+                                                                              "extra_people_frames": 0, "scores": []}):
+                res = self.run_job("video.extend", {"video": video, "motion": "they walk on", "seconds": 10,
+                                                    "keep_faces": "on"}, "heavy")
+            texts = [json.dumps(g) for k, g in self.comfy.prompts.items() if k not in before]
+            return res, texts
+        res, texts = carry(self.iid)
+        self.assertEqual(len(texts), 2)
+        self.assertIn("(Mona) changes during this shot into the clothes from <Picture", texts[0])
+        self.assertIn("(Mona) wears the clothes from <Picture", texts[1])
+        item = self.app.library.get(res["items"][0])
+        self.assertEqual(item["recipe"]["looks"], {"Mona": "Mona – made-up silver armour"})
+        _, again = carry(res["items"][0])   # the joined video: same cards, the look already on
+        self.assertIn("(Mona) wears the clothes from <Picture", again[0])
+        self.assertNotIn("changes during this shot", again[0])
+
     def test_with_a_new_look_only_the_face_is_checked(self):
         from app import video_people as vp
         p = {**self.people["people"][0], "new_look": {"take": "clothes", "picture": None, "words": ""}}

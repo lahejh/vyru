@@ -421,12 +421,23 @@ def new_look(app, card: dict, op: str, body: dict) -> dict:
             "picture": pics[0], "from": pic_item["id"]}
 
 
-def look_words(look: dict | None, n: int | None) -> str:
-    """The words for a look in a clip's description (n: the look picture's number among the references)."""
+CHANGES = {   # the same, while it happens during a continuous shot (a carry-on picks up a new look)
+    "clothes": "changes during this shot into the clothes from <Picture {n}>, keeping their own face, hair and body",
+    "clothes_body": "changes during this shot into the clothes from <Picture {n}> and the body shape of the person "
+                    "there, keeping their own face and hair",
+    "all_but_face": "changes during this shot to look like <Picture {n}> in everything except the face, which stays "
+                    "their own",
+}
+
+
+def look_words(look: dict | None, n: int | None, during: bool = False) -> str:
+    """The words for a look in a clip's description (n: the look picture's number among the references). during: the
+    look comes on during the shot (a carry-on of a continuous scene), not already there (after a cut, a new place)."""
     if not look:
         return ""
     if look["take"] == "body":
-        return f"is now {look['words']}, keeping their own face and hair"
+        return (f"changes during this shot to be {look['words']}" if during else f"is now {look['words']}") + \
+            ", keeping their own face and hair"
     if look["take"] == "typed":
-        return f"takes this from <Picture {n}>: {look['words']}"
-    return TAKES[look["take"]][1].format(n=n)
+        return f"{'changes during this shot, taking' if during else 'takes'} this from <Picture {n}>: {look['words']}"
+    return (CHANGES if during else {k: v[1] for k, v in TAKES.items()})[look["take"]].format(n=n)
