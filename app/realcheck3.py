@@ -788,6 +788,20 @@ def small_tests(say=print, parts=("home", "books", "videos", "mic", "person")) -
         pass
     except Exception as e:  # noqa: BLE001
         report(False, f"Carry-on fixes: {type(e).__name__}: {str(e)[:300]}")
+    # 11. The characters build, tests first (agreed 25 Nov 2026; made-up only): a cartoon character, a dog and a
+    #     creature carried on, a whole-body measure against a lookalike, and H3 pieces with their ends pinned
+    #     ("characters" for all of them, or "characters:cartoon", ":dog", ":creature", ":anchors")
+    try:
+        picked = [p.split(":", 1)[1] for p in parts if p.startswith("characters:")]
+        if "characters" not in parts and not picked:
+            raise LookupError
+        from .realcheck5 import characters_test
+        characters_test(app, api, run, files_of, items_of, report, say, out, pid,
+                        **({"scenes": tuple(picked)} if picked else {}))
+    except LookupError:
+        pass
+    except Exception as e:  # noqa: BLE001
+        report(False, f"Characters: {type(e).__name__}: {str(e)[:300]}")
     # 9. Wan 2.2 beside MiniMax H3 (24 Nov 2026): the same made-up still made into 5 s by each, then a 5 s carry-on
     #    with Wan; time, size, sharpness at the same screen size, and whether the faces stay the people's
     try:

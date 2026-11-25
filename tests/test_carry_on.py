@@ -752,3 +752,124 @@ class PromptBar(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CharactersRealCheck(Base):
+    """The characters build's real check (made-up only) runs its own pieces through Vyru's job runner: its blocks and
+    measures are tried here with the stand-ins, so the real run doesn't stop on a slip."""
+
+    def test_a_pinned_piece_brings_the_end_back_and_pins_it(self):
+        from app import realcheck5
+        from app.graphs import moss_edit  # noqa: F401
+        realcheck5._register_piece_block()
+        people = Path(self.root) / "people.json"
+        people.write_text(json.dumps({"people": [{"name": "Person 1", "in_scene": True}], "family": "realistic"}))
+        with mock.patch("app.video_people.check_frames", return_value={"rows": []}), \
+                mock.patch("app.video_people.likeness", side_effect=[0.2, 0.6]):
+            res = self.run_job("test.h3_piece", {"work": str(Path(self.root) / "piece"), "first": self.still(), "w": 832,
+                                                 "h": 480, "seed": 101, "prompt": "made-up pair keep talking", "pin": True,
+                                                 "draft": None, "people": str(people), "sheets": [self.still("sheet.png")]},
+                               "heavy")
+        self.assertTrue(res["pin_from_moss"])
+        self.assertTrue(Path(res["pinned"]).is_file())
+        graphs = list(self.comfy.prompts.values())
+        self.assertEqual([("MiniMaxH3AddGuide" in {n["class_type"] for n in g.values()}) for g in graphs], [False, False, True])
+        pinned = graphs[-1]
+        self.assertEqual(pinned["31"]["inputs"]["frame_idx"], -1)
+        self.assertEqual(pinned["12"]["inputs"]["conditioning"], ["31", 0])
+        self.assertEqual(pinned["31"]["inputs"]["latent"], ["10", 1])
+        self.assertNotEqual(pinned["20"]["inputs"]["image"], pinned["30"]["inputs"]["image"])   # first frame and pin
+        self.assertGreaterEqual(self.comfy.free_calls, 2)        # H3 and MOSS never share the card
+
+    def test_whole_body_measures_compare_with_the_upload(self):
+        from PIL import Image
+        from app import realcheck5
+        rng = np.random.default_rng(3)
+        ref = [Image.new("RGB", (40, 60), (200, 120, 40)) for _ in range(4)]
+        new = [Image.new("RGB", (40, 60), (200, 120, 40)), None]
+        vec = rng.normal(size=8)
+        vecs = lambda crops, store: np.stack([vec + rng.normal(scale=0.01, size=8) for _ in crops])   # noqa: E731
+        with mock.patch("app.checks.measures.image_vectors", side_effect=lambda crops, store: (lambda v: v / np.linalg.norm(v, axis=1, keepdims=True))(vecs(crops, store))), \
+                mock.patch("app.checks.measures.character_vectors", side_effect=vecs), \
+                mock.patch("app.checks.measures.character_differences",
+                           side_effect=lambda v, store: np.linalg.norm(v[:, None] - v[None], axis=2)):
+            self.app.check_models.has = lambda *names: True
+            got = realcheck5.compare_crops(self.app, ref, {"new": new, "lookalike_b": [ref[0]]})
+        self.assertEqual(got["refs"], 4)
+        self.assertEqual(got["new"]["n"], 1)
+        self.assertGreater(got["upload"]["siglip"][0], 0.9)
+        self.assertEqual(len(got["lookalike_b"]["ccip"]), 3)
+        with mock.patch("app.checks.measures.find_things", side_effect=[[{"box": [0, 0, 10, 10], "score": 0.8}], []]):
+            crops, scores = realcheck5.thing_crops(self.app, [self.still("x.png"), self.still("y.png")], "dog",
+                                                   Path(self.root) / "crops")
+        self.assertIsNone(crops[1])
+        self.assertEqual(scores, [0.8, 0.0])
+
+    def test_the_anchors_check_runs_both_chains_with_the_stand_ins(self):
+        import shutil as _sh
+        from app import realcheck5
+        logs = Path(self.app.paths.root) / "logs" / "small-tests-20261125-0000"
+        logs.mkdir(parents=True, exist_ok=True)
+        res = self.run_job("video.animate", {"image": self.still(), "motion": "made-up pair talk", "seconds": 5,
+                                             "checks": []}, "heavy")
+        _sh.copyfile(res["files"][0], logs / "carry_upload.mp4")
+        out = Path(self.root) / "out"
+        out.mkdir()
+        folder = Path(self.root) / "people"
+        folder.mkdir()
+        (folder / "people.json").write_text(json.dumps({"people": [{"name": "Person 1", "in_scene": True}]}))
+        people = {"people": [{"name": "Person 1", "in_scene": True, "sheet": self.still("sheet.png")}],
+                  "folder": str(folder), "family": "realistic"}
+        said, reports = [], []
+
+        def run(jid, limit=3600):
+            self.app.runner.run_next()
+            return self.app.jobs.get(jid), 1.0
+        files_of = lambda job: [f for s in job["steps"] for f in ((s.get("result") or {}).get("files") or [])]  # noqa: E731
+        row = {"rows": [{"scores": {"Person 1": 0.8}, "unknown": 0}]}
+        with mock.patch("app.video_people.people_of_video", return_value=people), \
+                mock.patch("app.video_people.check_frames", return_value=row), \
+                mock.patch("app.video_people.likeness", return_value=0.5), \
+                mock.patch("app.video_people.contact_sheet"):
+            realcheck5.characters_test(self.app, None, run, files_of, None, lambda ok, t: reports.append((ok, t)),
+                                       said.append, out, None, scenes=("anchors",))
+        self.assertEqual(len(reports), 1, reports)
+        self.assertTrue(reports[0][0], reports[0][1])
+        self.assertIn("Person 1 0.8 → plain 0.8 → 0.8 → 0.8 | pinned 0.8 → 0.8 → 0.8", reports[0][1])
+        self.assertTrue((out / "an_pinned_joined.mp4").is_file())
+        mh3 = [g for g in self.comfy.prompts.values() if "10" in g and g["10"]["class_type"] == "MiniMaxH3ImageToVideo"]
+        self.assertEqual(len(mh3), 1 + 3 + 2 + 3)     # the clip, 3 plain, 2 drafts (the first is plain's), 3 pinned
+
+    def test_a_subject_check_runs_from_stills_to_measures(self):
+        from app import realcheck5
+        clip = self.run_job("video.animate", {"image": self.still(), "motion": "made-up dog", "seconds": 5,
+                                              "checks": []}, "heavy")["files"][0]
+        pic = self.still("dog.png")
+        item = self.app.library.add("result", "made-up", files={"video": [clip]}, tags=["made", "video"])
+        jobs = {}
+
+        def make(state, files, items):
+            jid = self.app.jobs.create("made-up", [{"name": "s", "block": "test.wait", "params": {}}], "light")
+            self.app.jobs.set(jid, state=state)
+            self.app.jobs.set_step(jid, 0, state="done", result={"files": files, "items": items})
+            return jid
+        draws = iter([make("done", [pic], ["a"]), make("done", [pic], ["b"]), make("done", [clip], [item])])
+        carry = make("done", [clip, clip], [item])
+        self.app.jobs.create = lambda *a, **k: next(draws)
+        run = lambda jid, limit=3600: (self.app.jobs.get(jid), 60.0)   # noqa: E731
+        files_of = lambda job: [f for s in job["steps"] for f in ((s.get("result") or {}).get("files") or [])]  # noqa: E731
+        items_of = lambda job: [i for s in job["steps"] for i in ((s.get("result") or {}).get("items") or [])]  # noqa: E731
+        out = Path(self.root) / "out"
+        out.mkdir()
+        reports, said = [], []
+        found = [{"box": [0, 0, 20, 20], "score": 0.7}]
+        with mock.patch("app.video_people.people_of_video", return_value={"people": [], "style": "realistic", "family": "realistic"}), \
+                mock.patch("app.checks.measures.find_things", return_value=found), \
+                mock.patch("app.realcheck5.compare_crops", return_value={"refs": 8}):
+            realcheck5.characters_test(self.app, lambda m, p, b=None: {"job": carry}, run, files_of, items_of,
+                                       lambda ok, t: reports.append((ok, t)), said.append, out, None, scenes=("dog",))
+        self.assertEqual(len(reports), 1, reports)
+        self.assertTrue(reports[0][0], reports[0][1])
+        self.assertIn("'dog' found in 8/8 upload frames", reports[0][1])
+        self.assertTrue((out / "ch_dog_crops.jpg").is_file())
+        self.assertTrue((out / "ch_dog_b.png").is_file())

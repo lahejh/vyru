@@ -335,7 +335,7 @@ class FakeComfy(_Server):
                                          "ComfySwitchNode", "UpscaleModelLoader", "ImageUpscaleWithModel",
                                          "LoadBackgroundRemovalModel", "RemoveBackground", "InvertMask",
                                          "JoinImageWithAlpha", "LoraLoaderModelOnly", "ImageScaleToTotalPixels",
-                                         "GetImageSize", "TextEncodeMOSSImageEdit", "MiniMaxH3ImageToVideo",
+                                         "GetImageSize", "TextEncodeMOSSImageEdit", "MiniMaxH3ImageToVideo", "MiniMaxH3AddGuide",
                                          "RandomNoise", "BasicGuider", "KSamplerSelect", "BasicScheduler",
                                          "SamplerCustomAdvanced", "VAEDecodeAudio", "CreateVideo", "SaveVideo",
                                          "EmptyLatentAudio", "SaveAudio", "LoadVideo", "GetVideoComponents",
