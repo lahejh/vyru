@@ -139,6 +139,7 @@ and looks below.
   looks on a card (drop a picture → What should Mona take? clothes / clothes and body shape / all but face / typed;
   Change body in words; "Next carry-on:" picks the look), sent as one more reference picture + words; with a look on,
   only the face is checked (no skin/clothes limits). No preview picture (MOSS doesn't keep the person).
+- Windows self-check 156 (stages 1–4): 561 passed, 0 failed. Last request number: 156.
 - Not done yet: head crops for checking animals and creatures in a carry-on (Vyru's check still finds no "people" in
   them); Gemma naming animal cards; a look changing mid-clip (H3 start and end picture). Then: Windows self-check and
   real checks (small-tests `carry_fixes:closeups`, `characters:ref2va_chain`, a made-up dog video for the cards, a
