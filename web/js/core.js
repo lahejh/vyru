@@ -190,7 +190,9 @@ function askText(title, placeholder = "", value = "") {
     let close;
     const inp = h("input", { "aria-label": title, placeholder, value, class: "wide" });
     const done = (v) => { close(); ok(v); };
-    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") done(inp.value.trim() || null); });
+    // Enter's own click is stopped: focus goes back to the button that opened this, which would open it again
+    // (a click-through of 25 Nov 2026: renaming a card with Enter asked for the name twice)
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); done(inp.value.trim() || null); } });
     close = dialog(h("div", { class: "card" }, h("h3", {}, title), inp,
       h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => done(inp.value.trim() || null) }, "OK"),
         h("button", { class: "btn ghost", onclick: () => done(null) }, "Cancel"))), inp);

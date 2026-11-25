@@ -434,3 +434,12 @@ class PageScript(unittest.TestCase):
         out = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=60)
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertEqual(out.stdout.count("ok "), 4, out.stdout)
+
+    def test_enter_in_a_name_box_doesnt_open_it_again(self):
+        """A click-through (25 Nov 2026): Enter closed the name box, focus went back to Rename, and Enter's own click
+        opened it again."""
+        import re
+        from pathlib import Path
+        core = (Path(__file__).resolve().parents[1] / "web" / "js" / "core.js").read_text(encoding="utf-8")
+        body = core[core.index("function askText"):core.index("function railOn")]
+        self.assertRegex(body, re.compile(r'e\.key === "Enter"\) \{ e\.preventDefault\(\);'))
