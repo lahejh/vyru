@@ -380,6 +380,14 @@ class SetupRunner(unittest.TestCase):
         self.assertIn("  done", log)
         self.assertFalse(any("stopped" in x for x in log))
 
+    def test_windows_line_endings_keep_their_lines(self):
+        """The Windows self-check (run 146): every line ending in \\r\\n came out empty."""
+        code = ("import sys\n"
+                "sys.stdout.buffer.write(b'made-up 50%\\rmade-up 100%\\r\\nmade-up line two\\r\\n'); sys.stdout.flush()")
+        rc, log = self.run_cmd(code, quiet=5.0)
+        self.assertEqual(rc, 0)
+        self.assertEqual(log[1:], ["  made-up 100%", "  made-up line two"])
+
     def test_a_silent_command_is_stopped(self):
         t0 = time.monotonic()
         rc, log = self.run_cmd("import time; time.sleep(30)", quiet=0.8)

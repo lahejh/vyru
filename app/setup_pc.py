@@ -107,10 +107,10 @@ class Runner:
                 last[0] = time.monotonic()
                 pending += chunk
                 *lines, pending = pending.split(b"\n")
-                for ln in lines:
-                    show(ln.split(b"\r")[-1])   # a progress bar's redraws: only its last state
+                for ln in lines:   # Windows ends lines with \r\n; a progress bar redraws with \r alone
+                    show(ln.rstrip(b"\r").split(b"\r")[-1])   # only its last state
             if pending:
-                show(pending.split(b"\r")[-1])
+                show(pending.rstrip(b"\r").split(b"\r")[-1])
         reader = threading.Thread(target=read, daemon=True)
         reader.start()
         start = time.monotonic()
