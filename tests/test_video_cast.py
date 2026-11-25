@@ -139,6 +139,46 @@ class Cards(Base):
             return str(e)
         return ""
 
+    def test_a_back_view_goes_on_a_card_by_the_clothes_or_is_asked_about(self):
+        from PIL import Image
+        from app.video_blocks import reference_pictures
+        root = Path(self.people["folder"])
+        a = np.eye(8)[0]
+        b = 0.9 * a + 0.436 * np.eye(8)[1]   # two people in alike clothes
+        for k, v in ((0, a), (1, b)):
+            np.save(root / f"t{k}.npy", np.stack([v, v]))
+            self.people["people"][k]["look"] = {"torso": str(root / f"t{k}.npy"), "torso_floor": 0.85}
+        frames = []
+        for k in range(3):
+            f = self.root / f"b{k}.png"
+            Image.new("RGB", (200, 200), (90, 90, 90)).save(f)
+            frames.append([k * 0.5, str(f)])
+        self.people["frames"] = frames
+        seen = iter([a, (a + b) / np.linalg.norm(a + b), np.eye(8)[3]])   # Person 1 clearly, can't tell, nobody known
+        body = [{"label": "person", "box": [40, 10, 160, 190], "score": 0.9}]
+        with mock.patch.object(self.app.check_models, "has", return_value=True), \
+                mock.patch("app.checks.measures.objects", return_value=body), \
+                mock.patch("app.checks.measures.faces", return_value=[]), \
+                mock.patch("app.checks.measures.image_vectors", side_effect=lambda crops, store: np.stack([next(seen)])):
+            cast = self.cast({"again": True})
+        one = next(c for c in cast["cards"] if c["auto_name"] == "Person 1")
+        self.assertEqual([Path(x).name for x in one["backs"]], ["back_0.00_0.png"])
+        self.assertEqual(len(cast["questions"]), 1)
+        q = cast["questions"][0]
+        self.assertEqual(q["id"], "back_0.50_0.png")
+        self.assertEqual(sorted(q["choices"]), ["c1", "c2"])
+        from app.server import route
+        self.assertEqual(Path(route(self.app, "GET", f"/api/library/{self.iid}/cast/q/{q['id']}", {}, {}).path), Path(q["picture"]))
+        self.cast({"op": "rename", "id": "c2", "name": "Omar"})
+        cast = self.cast({"op": "answer", "q": q["id"], "id": "c2"})
+        self.assertEqual(cast["questions"], [])
+        omar = next(c for c in cast["cards"] if c["name"] == "Omar")
+        self.assertEqual([Path(x).name for x in omar["backs"]], ["back_0.50_0.png"])
+        self.assertEqual(cast["placed"], {"back_0.50_0.png": "Person 2"})
+        people = video_cast.labelled_people(self.people, cast)
+        pics, words = reference_pictures(people, None)
+        self.assertIn(one["backs"][0], pics)   # a view from behind goes to the reference model
+
     def test_an_animal_on_the_cards_comes_back_from_its_own_pictures(self):
         from app.video_blocks import reference_pictures
         from PIL import Image

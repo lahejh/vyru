@@ -45,7 +45,77 @@ def build(app, item: dict) -> dict:
     cast = _apply(cast)
     if not drawn:
         _looks_like(app, cast)
+        _backs(app, people, cast, old.get("placed") or {})
     return cast
+
+
+# a body without a face (a back view, the head cut off) goes on a card by the clothes (SigLIP 2 of the upper body
+# against each person's own upper-body pictures from the video); Vyru asks only when it can't tell ("Mona or
+# Person 2?"). Placed pictures are kept on the card and one goes to the reference model as a view from behind.
+BACK_CLEAR = 0.04        # the best person this much ahead of the next one: placed without asking
+BACK_ASK = 0.1           # under the person's own floor by up to this much: asked about; further under: someone else
+BACK_MOST = 2            # back views kept on a card
+ASK_MOST = 4             # questions at a time
+
+
+def _backs(app, people: dict, cast: dict, placed: dict) -> None:
+    from .checks import measures as m
+    store = app.check_models
+    cast["placed"] = dict(placed)
+    cast["questions"] = []
+    torsos = []
+    for c in cast["cards"]:
+        p = next((x for x in people.get("people") or [] if x["name"] == c["auto_name"]), None)
+        look = (p or {}).get("look") or {}
+        if c["kind"] == "person" and look.get("torso") and Path(look["torso"]).is_file():
+            torsos.append((c, np.load(look["torso"]), float(look.get("torso_floor") or 0.85)))
+    if not torsos or not people.get("folder") or not store.has("objects", "face_detect", "prompt_image"):
+        return
+    folder = Path(people["folder"]) / "backs"
+    folder.mkdir(parents=True, exist_ok=True)
+    by_auto = {c["auto_name"]: c for c in cast["cards"]}
+    try:
+        for t, f in people.get("frames") or []:
+            if not Path(f).is_file():
+                continue
+            img = m.load_rgb(f)
+            bodies = vp._main_boxes([d["box"] for d in m.objects(img, store, 0.5) if d["label"] == "person"], img.height)
+            centres = [((x["box"][0] + x["box"][2]) / 2, (x["box"][1] + x["box"][3]) / 2) for x in m.faces(img, store, conf=0.3)]
+            for n, (x0, y0, x1, y1) in enumerate(bodies):
+                top = y0 + 0.45 * (y1 - y0)
+                if any(x0 <= cx <= x1 and y0 - 0.05 * (y1 - y0) <= cy <= top for cx, cy in centres):
+                    continue   # the face shows: the person's own card has it
+                crop = m.crop(img, [x0, y0, x1, y0 + 0.55 * (y1 - y0)], pad=0)
+                v = m.image_vectors([crop], store)[0]
+                scores = sorted(((float((tv @ v).max()), floor, c) for c, tv, floor in torsos), key=lambda x: -x[0])
+                best, floor, who = scores[0]
+                second = scores[1][0] if len(scores) > 1 else -1.0
+                key = f"back_{float(t):.2f}_{n}.png"
+                path = folder / key
+                if key in cast["placed"]:   # you said who it is
+                    target = by_auto.get(cast["placed"][key])
+                    if target:
+                        if not path.is_file():
+                            m.crop(img, [x0, y0, x1, y1], pad=0.03).save(path)
+                        _add_back(target, str(path))
+                    continue
+                if best < floor - BACK_ASK:
+                    continue   # someone else, or not a person we know
+                m.crop(img, [x0, y0, x1, y1], pad=0.03).save(path)
+                if best >= floor and best - second >= BACK_CLEAR:
+                    _add_back(who, str(path))
+                elif len(cast["questions"]) < ASK_MOST:
+                    cast["questions"].append({"id": key, "picture": str(path),
+                                              "choices": [c["id"] for _, _, c in scores[:2]]})
+    except Exception as e:  # noqa: BLE001 - no detectors: the cards stay as they are
+        app.log.write("cast_backs_failed", error=type(e).__name__)
+
+
+def _add_back(card: dict, path: str) -> None:
+    backs = card.setdefault("backs", [])
+    if path not in backs and len(backs) < BACK_MOST:
+        backs.append(path)
+        card["pictures"].append(path)
 
 
 # what kind of thing, never which: Grounding DINO finds any animal or creature by these words; you (or Gemma, when
@@ -364,6 +434,16 @@ def change(app, item: dict, body: dict) -> dict:
             taken.add(c["id"])
         cast.setdefault("named", []).append(words)
         cast["cards"] += new
+    elif op == "answer":   # "Mona or Person 2?" for a picture Vyru couldn't place (a back view)
+        q = next((x for x in cast.get("questions") or [] if x["id"] == str(body.get("q"))), None)
+        if not q:
+            raise PlainError("That question was already answered.", "no_question")
+        cast["questions"].remove(q)
+        who = str(body.get("id") or "")
+        if who:
+            card = _card(cast, who)
+            cast.setdefault("placed", {})[q["id"]] = card["auto_name"]
+            _add_back(card, q["picture"])
     elif op == "move":
         src, dst = _card(cast, str(body.get("id"))), _card(cast, str(body.get("to")))
         pic = str(body.get("picture") or "")
@@ -409,9 +489,18 @@ def labelled_people(people: dict, cast: dict | None) -> dict:
     out = dict(people)
     looks = {c.get("auto_name", c["name"]): (c.get("looks") or [None])[c["wearing"]]
              for c in cast.get("cards") or [] if c.get("wearing") is not None and c.get("looks")}
-    out["people"] = [{**p, "label": names.get(p["name"], p["name"]), "new_look": looks.get(p["name"])}
+    backs = {c.get("auto_name", c["name"]): c.get("backs") or [] for c in cast.get("cards") or []}
+    out["people"] = [{**p, "label": names.get(p["name"], p["name"]), "new_look": looks.get(p["name"]),
+                      "references": _with_back(p.get("references") or [], backs.get(p["name"]))}
                      for p in people.get("people") or [] if p["name"] not in gone]
     return out
+
+
+def _with_back(refs: list, backs: list | None) -> list:
+    """A view from behind as the third of a person's pictures for the reference model (it shows how they look from
+    the back; the other two keep their face)."""
+    backs = [b for b in backs or [] if Path(b).is_file() and b not in refs]
+    return list(refs) if not backs else list(refs[:2]) + backs[:1] + list(refs[2:])
 
 
 def save_card(app, item: dict, card: dict) -> str:

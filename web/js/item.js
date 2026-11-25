@@ -372,8 +372,14 @@ async function whoIsIn(id) {
   const draw = (cast) => {
     const cards = cast.cards || [];
     const change = async (body) => { try { draw(await api(`library/${id}/cast`, body)); } catch (e) { toast(e.message || "That didn't work."); } };
+    const byId = Object.fromEntries(cards.map((c) => [c.id, c]));
     box.replaceChildren(h("h3", {}, "Who's in this video?"),
       cards.length ? null : h("p", { class: "muted" }, "Vyru didn't find anyone it could tell apart in this video."),
+      ...(cast.questions || []).map((q) => h("section", { class: "card" },
+        h("div", { class: "row" }, h("img", { src: `/api/library/${id}/cast/q/${encodeURIComponent(q.id)}`, alt: "Someone Vyru couldn't place", class: "castpic" }),
+          h("strong", {}, `${q.choices.map((c) => (byId[c] || {}).name).filter(Boolean).join(" or ")}?`)),
+        h("div", { class: "row small" }, q.choices.filter((c) => byId[c]).map((c) => h("button", { class: "btn small", onclick: () => change({ op: "answer", q: q.id, id: c }) }, byId[c].name)),
+          h("button", { class: "btn small ghost", onclick: () => change({ op: "answer", q: q.id, id: "" }) }, "Neither")))),
       ...cards.map((c) => h("section", { class: "card", title: c.kind === "person" || c.kind === "character" ? "Drop a picture here (clothes, armour) to give them a new look" : null,
         ondragover: (e) => e.preventDefault(),
         ondrop: async (e) => { e.preventDefault(); const f = [...(e.dataTransfer.files || [])].find((x) => x.type.startsWith("image/")); if (!f) return;

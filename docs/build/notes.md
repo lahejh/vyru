@@ -150,3 +150,34 @@ different people when faces weren't in the start frame; a photo of a baby blinki
   ComfyUI's models are left alone.
 - A carry-on logs how long it took to get ready (`carry_ready`: people, Gemma's look, the plan); the Wan real check
   saves the test copy's timings (`wan_events.json`) before the copy is wiped.
+
+## Characters build (agreed 25 Nov 2026 by voice, built 25 Nov)
+- Carry on has two ways, picked automatically with a chip to choose: keep faces (MiniMax H3 reference to video,
+  `ref2va`, from each person's own pictures in the video: up to 3 each, a picture of the place and framing, the last
+  second before the new part carried in and cut off after, "one continuous shot"; about 4.5 min per 5 s piece) or
+  fast (H3 first/last frame from the frame before, about 1.5 min). Automatic keeps faces when there are people (or
+  animals on the cards) and the carry-on is longer than one piece, or someone to show isn't in the frame (zoom out,
+  "show everyone", a body without a face). Wan 2.2 carries on with itself. MOSS's new start picture and H3's
+  end-pinning are gone (MOSS draws generic people; pinning didn't help). A new place is H3 reference too.
+- Drift limit: a piece fails when a face's mean likeness is 0.2 under that person's own likeness in the video.
+  Colours are compared part by part (a 4×4 grid, the middle value), so something asked for coming in isn't a colour
+  change; when the framing changes (a zoom, a wider start) the colours may match any of the video's own pictures, and
+  frames in the first two thirds of the piece get 1.5 times the limit (they're half one framing, half the other).
+- Each keep-faces try keeps its own file (ComfyUI names every try the same once its copy is deleted; run 157 lost
+  the kept clip that way).
+- Who's in this video?: cards kept with the video (people, cartoon characters, animals and creatures by kind, and
+  things you name, e.g. "the red umbrella"); Rename, These two are the same, Move a picture (click it), Not this one,
+  Look again (what you said is kept), Save to Library (real people private), Looks like Mona? in another video.
+  Gemma names an animal or creature card with its everyday word ("dog", "green dragon") until you rename it. A
+  carried-on video uses the cards of the video it carries on from.
+- Animals, creatures and named things in a carry-on: only those in the start frame or named in the request ("Rex
+  comes back", "the dog", "the dragon") go to the reference model. A piece fails when one is missing from more than
+  half its frames or looks like something else (SigLIP 2 middle value 0.1 under the card's own). Measured on the
+  made-up beagle and dragon: whole-body or head crops can't tell a lookalike of the same kind (head crops: 0.968
+  for both; "dragon head" finds the whole dragon), so the check doesn't claim to; identity comes from his pictures.
+- Looks on a card: drop a picture (only the clothes / clothes and body shape / all but the face / typed) or Change
+  body in words; "Next carry-on:" picks one. It goes to the reference model as one more picture and words; with a
+  look on, only the face is checked. In a carry-on (no cut) the look comes on during the first piece and stays on
+  (kept with the clip as `looks`, so the next carry-on doesn't change it again); in a new place it's on from the start.
+- Not built: Vyru asking about pictures it's unsure of (a back view: "Mona or Character 2?"), a preview of a look
+  (MOSS doesn't keep the person), and an H3 start/end picture for a look change (there's no picture of her in it).
