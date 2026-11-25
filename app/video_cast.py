@@ -102,6 +102,100 @@ def things(app, people: dict) -> list[dict]:
     return out
 
 
+# checking an animal or creature in a carry-on (25 Nov 2026). Measured on a made-up beagle and green dragon: the same
+# one in its own video 0.98-0.996 alike (whole body, SigLIP 2), carried on and turning around 0.88-0.995 (median
+# 0.96-0.98); a lookalike of the same kind 0.95-0.98, so this can't tell a lookalike (head crops didn't either: the
+# beagle's head 0.968 for both, and "dragon head" found the whole dragon). What it can tell: the animal is gone, or
+# turned into something else. Identity comes from the reference model drawing him from his own pictures.
+THING_DRIFT = 0.1       # a piece's middle likeness this far under the card's own: it changed into something else
+THING_GONE = 0.5        # not found in more than half of a piece's frames: it went missing
+
+
+def _thing_vectors(card: dict):
+    v = card.get("vectors")
+    return np.load(v) if v and Path(v).is_file() else None
+
+
+def own_likeness(vectors) -> float | None:
+    """How alike a card's own pictures are (each one's closest other one, the middle value)."""
+    if vectors is None or len(vectors) < 2:
+        return None
+    S = vectors @ vectors.T
+    np.fill_diagonal(S, -1.0)
+    return float(np.median(S.max(axis=1)))
+
+
+def thing_likeness(app, picture, cards: list[dict]) -> dict:
+    """{card name: how alike the closest animal or creature of its kind in the picture is, or None}. Each one found
+    goes to one card at most (the most alike first), so two dogs aren't both "seen" in one."""
+    from .checks import measures as m
+    store = app.check_models
+    img = m.load_rgb(picture)
+    out = {c["name"]: None for c in cards}
+    for kind in dict.fromkeys(c["kind"] for c in cards):
+        mine = [(c, _thing_vectors(c)) for c in cards if c["kind"] == kind]
+        mine = [(c, v) for c, v in mine if v is not None]
+        hits = [h for h in m.find_things(img, [kind], store, box_threshold=0.35)
+                if h["box"][3] - h["box"][1] >= THING_LEAST * img.height]
+        if not mine or not hits:
+            continue
+        vecs = m.image_vectors([m.crop(img, h["box"]) for h in hits], store)
+        pairs = sorted(((float((v @ vecs[i]).max()), c["name"], i) for c, v in mine for i in range(len(hits))), reverse=True)
+        used = set()
+        for like, name, i in pairs:
+            if out[name] is None and i not in used:
+                out[name] = round(like, 3)
+                used.add(i)
+    return out
+
+
+def things_in(app, picture, cards: list[dict]) -> list[str]:
+    """The cards' animals and creatures that are in a picture (found by kind, and looking like their card)."""
+    try:
+        got = thing_likeness(app, picture, cards)
+    except Exception as e:  # noqa: BLE001 - no measuring models: none can be told apart, so none are left out
+        app.log.write("things_in_failed", error=type(e).__name__)
+        return [c["name"] for c in cards]
+    out = []
+    for c in cards:
+        own = own_likeness(_thing_vectors(c))
+        if got.get(c["name"]) is not None and (own is None or got[c["name"]] >= own - THING_DRIFT):
+            out.append(c["name"])
+    return out
+
+
+def things_named(cards: list[dict], words: str) -> list[str]:
+    """The cards a request names ("Rex comes back", or the animal's own word once it has one: "the dog")."""
+    import re
+    said = (words or "").lower()
+    out = []
+    for c in cards:
+        names = [c["name"]] + ([c["what"]] if c.get("what") else [])
+        if any(n and re.search(r"\b" + re.escape(n.lower()) + r"\b", said) for n in names):
+            out.append(c["name"])
+    return out
+
+
+def check_things(app, frames: list, cards: list[dict]) -> dict:
+    """A piece's frames against the animals and creatures that should be in it: one that's gone in most frames, or
+    looks like something else, fails the piece."""
+    rows = [thing_likeness(app, f, cards) for f in frames]
+    why, gone, changed, measures = [], [], [], {}
+    for c in cards:
+        own = own_likeness(_thing_vectors(c))
+        seen = [r[c["name"]] for r in rows if r.get(c["name"]) is not None]
+        mid = float(np.median(seen)) if seen else None
+        measures[c["name"]] = {"seen": len(seen), "own": None if own is None else round(own, 3),
+                               "middle": None if mid is None else round(mid, 3)}
+        if len(seen) < (1 - THING_GONE) * len(frames):
+            gone.append(c["name"])
+            why.append(f"{c['name']} is missing in {len(frames) - len(seen)} of {len(frames)} frames.")
+        elif own is not None and mid is not None and mid < own - THING_DRIFT:
+            changed.append(c["name"])
+            why.append(f"{c['name']} looks like something else ({mid:.2f} against {own:.2f} in your video).")
+    return {"ok": not why, "why": why, "gone": gone, "changed": changed, "measures": measures}
+
+
 LOOKS_LIKE = 0.5   # a face this alike (the face model's own scale: the same person 0.6-0.9 in the real checks)
 
 

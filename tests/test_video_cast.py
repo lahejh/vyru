@@ -103,12 +103,87 @@ class Cards(Base):
         with mock.patch("app.video_people.people_of_video", return_value={**self.people, "people": []}), \
                 mock.patch("app.video_people.check_frames", return_value={"ok": True, "rows": [], "why": []}):
             self.app.library.update(self.iid, data={"cast": {"version": 1, "cards": [dog]}})
-            res = self.run_job("video.extend", {"video": self.iid, "motion": "the dog comes back", "seconds": 10}, "heavy")
+            res = self.run_job("video.extend", {"video": self.iid, "motion": "Biscuit comes back", "seconds": 10}, "heavy")
         kinds = [next((n["class_type"] for n in g.values() if n["class_type"].startswith("MiniMaxH3")), None)
                  for g in self.comfy.prompts.values()]
         self.assertGreaterEqual(len(kinds), 2)
         self.assertEqual(set(kinds), {"MiniMaxH3ReferenceToVideo"})
         self.assertTrue(self.app.library.get(res["items"][0])["recipe"]["faces"]["kept"])
+
+    def dog_card(self, name="Biscuit", seed=3):
+        rng = np.random.default_rng(seed)
+        base = rng.normal(size=8)
+        base /= np.linalg.norm(base)
+        own = np.stack([base + rng.normal(scale=0.01, size=8) for _ in range(3)])
+        own /= np.linalg.norm(own, axis=1, keepdims=True)
+        np.save(self.root / f"{name}.npy", own)
+        return {"id": "a1", "name": name, "kind": "animal", "pictures": [], "vectors": str(self.root / f"{name}.npy")}, base
+
+    def frames(self, n=8):
+        from PIL import Image
+        out = []
+        for k in range(n):
+            f = self.root / f"t{k}.png"
+            Image.new("RGB", (200, 120), (90, 140, 60)).save(f)
+            out.append(f)
+        return out
+
+    def test_an_animal_gone_from_most_frames_or_turned_into_something_else_fails_a_piece(self):
+        dog, base = self.dog_card()
+        frames = self.frames()
+        other = np.roll(base, 3)
+        box = [{"label": "animal", "score": 0.9, "box": [10, 10, 90, 100]}]
+
+        def check(found, vec):
+            seen = iter(found)
+            with mock.patch("app.checks.measures.find_things", side_effect=lambda img, words, store, **k: box if next(seen) else []), \
+                    mock.patch("app.checks.measures.image_vectors", side_effect=lambda crops, store: np.stack([vec for _ in crops])):
+                return video_cast.check_things(self.app, frames, [dog])
+        ok = check([True] * 8, base)
+        self.assertTrue(ok["ok"], ok)
+        self.assertGreater(ok["measures"]["Biscuit"]["own"], 0.95)
+        gone = check([True, True, True] + [False] * 5, base)
+        self.assertEqual((gone["ok"], gone["gone"]), (False, ["Biscuit"]))
+        self.assertIn("Biscuit is missing in 5 of 8 frames.", gone["why"])
+        turned = check([True] * 8, other)
+        self.assertEqual((turned["ok"], turned["changed"]), (False, ["Biscuit"]))
+        one_frame = check([False] + [True] * 7, base)   # a close-up of a wing, or a frame where it turns away
+        self.assertTrue(one_frame["ok"])
+
+    def test_only_the_animals_in_the_frame_or_named_come_into_a_carry_on(self):
+        dog, base = self.dog_card("Biscuit", 3)
+        cat, cbase = self.dog_card("Rex", 4)
+        cat["what"] = "cat"
+        box = [{"label": "animal", "score": 0.9, "box": [10, 10, 90, 100]}]
+        start = self.frames(1)[0]
+        with mock.patch("app.checks.measures.find_things", side_effect=lambda img, words, store, **k: box), \
+                mock.patch("app.checks.measures.image_vectors", side_effect=lambda crops, store: np.stack([base for _ in crops])):
+            self.assertEqual(video_cast.things_in(self.app, start, [dog, cat]), ["Biscuit"])
+        self.assertEqual(video_cast.things_named([dog, cat], "Rex jumps on the sofa"), ["Rex"])
+        self.assertEqual(video_cast.things_named([dog, cat], "the cat comes back"), ["Rex"])
+        self.assertEqual(video_cast.things_named([dog, cat], "Rexford waves"), [])
+
+    def test_a_piece_with_the_animal_missing_is_made_again(self):
+        from PIL import Image
+        pic = self.root / "dog.png"
+        Image.new("RGB", (64, 64), (150, 100, 60)).save(pic)
+        dog, _ = self.dog_card()
+        dog["pictures"] = [str(pic)]
+        bad = {"ok": False, "why": ["Biscuit is missing in 6 of 8 frames."], "gone": ["Biscuit"], "changed": [],
+               "measures": {}}
+        good = {"ok": True, "why": [], "gone": [], "changed": [], "measures": {"Biscuit": {"seen": 8}}}
+        with mock.patch("app.video_people.people_of_video", return_value={**self.people, "people": []}), \
+                mock.patch("app.video_cast.things_in", return_value=["Biscuit"]), \
+                mock.patch("app.video_blocks.check_clip", return_value={"ok": True, "why": [], "scores": []}), \
+                mock.patch("app.video_cast.check_things", side_effect=[bad, good]) as checked:
+            self.app.library.update(self.iid, data={"cast": {"version": 1, "cards": [dog]}})
+            res = self.run_job("video.extend", {"video": self.iid, "motion": "the dog wags its tail", "seconds": 5,
+                                                "keep_faces": "on"}, "heavy")
+        self.assertEqual(checked.call_count, 2)
+        self.assertEqual(len(self.comfy.prompts), 2)
+        item = self.app.library.get(res["items"][0])
+        self.assertEqual(item["recipe"]["tries"], 2)
+        self.assertTrue(item["data"]["checks"]["ok"])
 
     def test_a_look_from_a_dropped_picture_and_a_change_of_body(self):
         from PIL import Image

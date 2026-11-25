@@ -542,6 +542,27 @@ def _people_check(ctx, people: dict, start_count: int | None, style: str | None,
     return check
 
 
+def _with_things(ctx, check, things: list[dict], work: Path):
+    """A piece's check with the animals and creatures that should be in it: one gone in most frames, or turned into
+    something else, fails the piece (a lookalike of the same kind can't be told apart by measure: see video_cast)."""
+    from .video_cast import check_things
+
+    def both(clip: Path) -> dict:
+        report = check(clip)
+        try:
+            frames = media.sample_frames(ctx.app, clip, work / "things" / clip.stem, n=8)
+            got = check_things(ctx.app, frames, things)
+        except Exception as e:  # noqa: BLE001 - no measuring models: the people's check stands alone
+            ctx.app.log.write("carry_things_failed", job=ctx.job["id"], error=type(e).__name__)
+            return report
+        ctx.app.log.write("carry_on_things", job=ctx.job["id"], ok=got["ok"], measures=got["measures"])
+        if got["ok"]:
+            return {**report, "things": got["measures"]}
+        return {**report, "ok": False, "why": list(report.get("why") or []) + got["why"], "things": got["measures"],
+                "drifting": report.get("drifting", 0) + len(got["gone"]) + len(got["changed"])}
+    return both
+
+
 def _bring_back(ctx, frame: Path, people: dict, style: str | None, start_count: int | None, poll=None) -> Path:
     """A piece's last frame, brought back to the people of the video before the next piece starts from it: only
     when a face there drifted (a frame whose faces still match is left alone, so the joins don't jump), and the
@@ -647,6 +668,11 @@ def _video_extend(ctx, params):
         things = [c for c in (cast or {}).get("cards") or [] if c.get("kind") in ("animal", "creature")]
     params = {**params, "style": style}
     start, t0 = vp.clear_frame_before(ctx.app, prev, at, work / "start.png", (people or {}).get("typical"), dur)
+    if things:   # the animals and creatures in the frame where it starts, or named in the request ("Rex comes back")
+        from .video_cast import things_in, things_named
+        here = set(things_in(ctx.app, start, things)) | set(things_named(things, str(params.get("motion") or "")))
+        ctx.app.log.write("carry_things", job=ctx.job["id"], cards=len(things), wanted=len(here))
+        things = [t for t in things if t["name"] in here]
     from .checks.measures import load_rgb
     if people:
         details = (params["details"] if "details" in params else made.get("details")) or (
@@ -721,6 +747,10 @@ def _video_extend(ctx, params):
         prompt = carry_prompt(beats[k], details, move, present)
         check = (_people_check(ctx, people, start_count, style, work, allow_new, start=frame)
                  if people and people["people"] else None)
+        if things:   # the animals and creatures beside the people (or beside the clip's own check)
+            base = check or (lambda clip, f=frame: check_clip(ctx, clip, _anchor_refs(ctx, params, f)[0], style, f,   # noqa: E731
+                                                              allow_new=allow_new))
+            check = _with_things(ctx, base, things, work)
         piece_params = {**params, "seconds": piece}
         if keep:   # the last second before it carried in, the people from their own pictures
             until = t0 if k == 0 else (lengths[-1] or media.probe(ctx.app, clips[-1])["duration"])
