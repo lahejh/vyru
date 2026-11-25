@@ -31,6 +31,12 @@ Made-up material only, in test copies wiped afterwards; Claude looked at every p
   second as a clip 0.84 / 0.78; the same pair in a new place (a park) is clearly them by eye (0.61 / 0.54 in the new
   light). Colours stayed. But it pushes in to a close-up, or cuts to one, although the words asked for a still camera.
 - ComfyUI exited once (exit code 3) during the dog test; Claude restarted it from Comfy Desktop's own button.
+- Run 153 (the user's go-ahead): the three 10 s carry-ons again with H3 reference to video — every piece gets each
+  person's three clearest views from the upload plus its start frame (place and framing), the last second carried in
+  at frame 0, and "one continuous shot, both always in view". Likeness 0.94 → 0.82 → 0.75 → 0.80 (man), 0.93 → 0.83 →
+  0.77 → 0.75 (woman); fl2va was 0.89 → 0.72 → 0.63 → 0.55. Both people in every frame looked at, no cuts or push-ins,
+  no strangers, joins 3–10 (0-255), colours steady (a drink turned amber once). By eye the same two people at the end.
+  4.3–5.0 min per 5 s piece (20 steps), without Vyru's own checks.
 
 ## Code review fixes — 25 Nov 2026 (automatic tests; Windows self-check waiting)
 
