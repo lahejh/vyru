@@ -140,10 +140,22 @@ and looks below.
   Change body in words; "Next carry-on:" picks the look), sent as one more reference picture + words; with a look on,
   only the face is checked (no skin/clothes limits). No preview picture (MOSS doesn't keep the person).
 - Windows self-check 156 (stages 1–4): 561 passed, 0 failed. Last request number: 156.
-- Not done yet: head crops for checking animals and creatures in a carry-on (Vyru's check still finds no "people" in
-  them); Gemma naming animal cards; a look changing mid-clip (H3 start and end picture). Then: Windows self-check and
-  real checks (small-tests `carry_fixes:closeups`, `characters:ref2va_chain`, a made-up dog video for the cards, a
-  look on a made-up person).
+- After 156 (all in `C:\Vyru` main, 162223c): animals, creatures and named things checked in carry-on pieces (only
+  those in the start frame or named; gone from most frames or turned into something else fails; head crops don't tell
+  a lookalike apart, measured); Gemma names animal cards; each keep-faces try keeps its own file (run 157 lost the kept
+  clip: "ffmpeg couldn't make the file"); a zoom's colours compared with the video's own pictures; a look comes on during
+  a carry-on and stays on; cards follow a carried-on video; things by name, move a picture (click it), back views
+  placed by clothes or asked ("Mona or Person 2?"). Windows self-check 158: 570 passed, 0 failed.
+- Click-through 159 (made-up test copy): cards, move, Not this one, rename, Change body, Next carry-on all work.
+  Fixed after it: things looked for only in clear pictures (a black end frame came up as "glass of water"), 6 pictures
+  (Grounding DINO ~10 s a word a picture on PC one: the first look took ~4 min), busy buttons, Enter in a name box
+  opened it again, Escape closed every open window. These fixes are in 162223c; a self-check after them is still due.
+- Run 157 (older code): close-ups failed on the file bug, but the pictures showed ref2va's zoom out working (both
+  people with their own looks, one shot). Run 160 (running, started ~18:45 PC time): carry_fixes:closeups,
+  carry_fixes:chain, characters:dog, characters:look; pictures to the newest `logs\small-tests-*`. Last request: 160.
+- Still to do: read 160 and look at every picture; Windows self-check; GitHub push only if asked.
+- Not built: a preview of a look (MOSS doesn't keep the person) and an H3 start/end picture for a look change (no
+  picture of her in it; the reference model gets the look picture and "changes during this shot").
 
 ## Next build: characters (agreed 25 Nov 2026; tests first)
 Order: tests done (runs 147–152, above) → the user decides what the build takes from them → one build.
