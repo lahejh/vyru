@@ -80,8 +80,8 @@ too; an animated photo of a baby blinking got a woman added and passed. Built in
   itself; all measures logged as `carry_on_check` for tuning.
 - One wrong frame or a stranger fails a piece or an animated clip, unless he asked for someone new.
 - Prompts: real camera moves (Gemma reads "zoom out" etc.), each person's action tied to them, no negative words.
-- 24 new automatic tests; every module passes in the Linux shell except the Windows-only ones. Not pushed to GitHub
-  yet; the PC's `main` has it. Not yet: Windows self-check, real check.
+- 24 new automatic tests; Windows self-check 146 passed apart from one Setup test (fixed). Not pushed to GitHub yet;
+  the PC's `main` has it. Real check: see "Real check of the carry-on fixes" below; tune the limits from its measures.
 
 ## Code review fixes (agreed 24 Nov, built overnight 25 Nov 2026; automatic tests only so far)
 All fixes from the 24 Nov code reviews in one go (details in `docs\build\notes.md`): timeline saves (whole-file
@@ -137,9 +137,6 @@ size and source for approval → one build.
 
 ## Waiting for the user
 - Cancel the stuck MOSS picture in ComfyUI's queue (request 147, see above), or let it time out.
-- Yes to a real check of the carry-on fixes on made-up clips (graphics card, about 30 min, in a test copy): a 30 s
-  carry-on, three carry-ons in a row, "zoom out" from a frame with one face, an animated still. Then tune the limits
-  from the logged measures.
 - In Settings, update the SketchUp add-on to 1.4 and restart SketchUp. (BuildHelper was started and Vyru restarted
   with the new code by Claude on 25 Nov.)
 - Try pictures and videos in the restarted Vyru (24 Nov): carry-on with its own sound, the new Videos page, crop, delete.
