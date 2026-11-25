@@ -69,6 +69,28 @@ class Cards(Base):
             self.assertEqual(yes["cards"][0]["name"], "Mona")
             self.assertNotIn("looks_like", post(self.app, f"library/{other}/cast", {"again": True})["cards"][0])
 
+    def test_animals_and_creatures_get_cards_too(self):
+        from PIL import Image
+        frames = []
+        for k in range(4):
+            f = self.root / f"f{k}.png"
+            Image.new("RGB", (200, 120), (90, 140, 60)).save(f)
+            frames.append([k * 0.5, str(f)])
+        self.people["frames"] = frames
+        dog = [{"label": "animal", "score": 0.9, "box": [10, 10, 90, 100]}]
+        bird = [{"label": "animal", "score": 0.6, "box": [120, 5, 130, 12]}]      # far behind: background
+        rng = np.random.default_rng(2)
+        base = rng.normal(size=8)
+        vec = lambda crops, store: np.stack([(base + rng.normal(scale=0.02, size=8)) / np.linalg.norm(base) for _ in crops])  # noqa: E731
+        with mock.patch("app.checks.measures.find_things", side_effect=lambda img, words, store, **k: dog + bird), \
+                mock.patch("app.checks.measures.image_vectors", side_effect=vec):
+            cast = self.cast({"again": True})
+        animals = [c for c in cast["cards"] if c["kind"] == "animal"]
+        self.assertEqual([(c["name"], c["seen"], c["private"]) for c in animals], [("Animal 1", 4, False)])
+        self.assertTrue(all(Path(p).is_file() for p in animals[0]["pictures"]))
+        renamed = self.cast({"op": "rename", "id": animals[0]["id"], "name": "Biscuit"})
+        self.assertIn("Biscuit", [c["name"] for c in renamed["cards"]])
+
     def test_carrying_on_uses_the_names(self):
         self.cast()
         cast = self.cast({"op": "rename", "id": "c2", "name": "Omar"})

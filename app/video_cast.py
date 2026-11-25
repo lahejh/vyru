@@ -36,6 +36,7 @@ def build(app, item: dict) -> dict:
                       "kind": "character" if drawn else "person", "pictures": list(p.get("references") or []),
                       "sheet": p.get("sheet"), "vectors": p.get("vectors"), "seen": p.get("seen", 0),
                       "in_scene": bool(p.get("in_scene")), "private": not drawn})
+    cards += things(app, people)
     cast = {"version": CAST_VERSION, "video": str(video), "style": people.get("style"), "cards": cards,
             "renamed": old.get("renamed") or {}, "not_these": old.get("not_these") or [], "same": old.get("same") or [],
             "answered": old.get("answered") or {}}
@@ -43,6 +44,61 @@ def build(app, item: dict) -> dict:
     if not drawn:
         _looks_like(app, cast)
     return cast
+
+
+# what kind of thing, never which: Grounding DINO finds any animal or creature by these words; you (or Gemma, when
+# carrying on) name it ("the dog", "the green dragon")
+THING_WORDS = ("animal", "creature")
+THING_SAME = 0.85        # two crops this alike (SigLIP 2) are the same animal or creature
+THING_LEAST = 0.15       # a thing smaller than this share of the picture's height is background
+
+
+def things(app, people: dict) -> list[dict]:
+    """Cards for the animals and creatures over the video: found by kind in the video's pictures, grouped by how
+    alike they look, a card for each one seen at least twice. [] without the measuring models."""
+    from .checks import measures as m
+    store = app.check_models
+    frames = [Path(f) for _, f in people.get("frames") or [] if Path(f).is_file()]
+    if not frames or not people.get("folder"):
+        return []
+    found = []
+    try:
+        for f in frames:
+            img = m.load_rgb(f)
+            for hit in m.find_things(img, list(THING_WORDS), store, box_threshold=0.35):
+                x0, y0, x1, y1 = hit["box"]
+                if y1 - y0 < THING_LEAST * img.height:
+                    continue
+                found.append({"crop": m.crop(img, hit["box"]), "score": hit["score"], "label": hit["label"]})
+        if not found:
+            return []
+        vecs = m.image_vectors([x["crop"] for x in found], store)
+    except Exception as e:  # noqa: BLE001 - no measuring models (or a bad picture): only the people get cards
+        app.log.write("cast_things_failed", error=type(e).__name__)
+        return []
+    groups: list[list[int]] = []
+    for i, v in enumerate(vecs):
+        best = max(((g, float(np.mean([vecs[j] @ v for j in g]))) for g in groups), key=lambda x: x[1], default=None)
+        if best and best[1] >= THING_SAME:
+            best[0].append(i)
+        else:
+            groups.append([i])
+    out = []
+    folder = Path(people["folder"]) / "things"
+    folder.mkdir(parents=True, exist_ok=True)
+    for g in [g for g in groups if len(g) >= 2]:
+        k = len(out) + 1
+        kind = max(THING_WORDS, key=lambda w: sum(1 for i in g if found[i]["label"] == w))
+        pics = []
+        for n, i in enumerate(sorted(g, key=lambda i: -found[i]["score"])[:4]):
+            path = folder / f"{kind}_{k}_{n}.png"
+            found[i]["crop"].save(path)
+            pics.append(str(path))
+        np.save(folder / f"{kind}_{k}.npy", np.stack([vecs[i] for i in g]).astype(np.float32))
+        out.append({"id": f"a{k}", "name": f"{kind.capitalize()} {k}", "auto_name": f"{kind.capitalize()} {k}",
+                    "kind": kind, "pictures": pics, "sheet": pics[0], "vectors": str(folder / f"{kind}_{k}.npy"),
+                    "seen": len(g), "in_scene": True, "private": False})
+    return out
 
 
 LOOKS_LIKE = 0.5   # a face this alike (the face model's own scale: the same person 0.6-0.9 in the real checks)
@@ -58,7 +114,7 @@ def _looks_like(app, cast: dict) -> None:
         if vec and Path(vec).is_file():
             saved.append((item["id"], item["name"], np.load(vec)))
     for c in cast["cards"]:
-        if c["auto_name"] in cast["answered"] or not c.get("vectors") or not Path(c["vectors"]).is_file():
+        if c["kind"] != "person" or c["auto_name"] in cast["answered"] or not c.get("vectors") or not Path(c["vectors"]).is_file():
             continue
         mine = np.load(c["vectors"])
         best = max(((iid, name, float((mine @ v.T).max(axis=1).mean())) for iid, name, v in saved),

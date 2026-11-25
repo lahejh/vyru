@@ -376,7 +376,7 @@ async function whoIsIn(id) {
       cards.length ? null : h("p", { class: "muted" }, "Vyru didn't find anyone it could tell apart in this video."),
       ...cards.map((c) => h("section", { class: "card" },
         h("div", { class: "row between" }, h("strong", {}, c.name),
-          h("span", { class: "muted small" }, `${c.kind === "character" ? "Character" : "Person"} · seen ${c.seen} times${c.private ? " · private" : ""}`)),
+          h("span", { class: "muted small" }, `${{ character: "Character", animal: "Animal", creature: "Creature" }[c.kind] || "Person"} · seen ${c.seen} times${c.private ? " · private" : ""}`)),
         h("div", { class: "onerow" }, c.pictures.map((_, n) => h("img", { src: `/api/library/${id}/cast/${c.id}/${n}`, alt: `${c.name}, picture ${n + 1}`, style: "height:96px;border-radius:8px" }))),
         h("div", { class: "row small" },
           h("button", { class: "btn small", onclick: async () => { const name = await askText(`A name for ${c.name}`, "for example Mona", c.name); if (name) change({ op: "rename", id: c.id, name }); } }, "Rename"),
