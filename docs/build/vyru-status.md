@@ -129,9 +129,15 @@ and looks below.
   person's own in the video); colours compared part by part, middle value (`cell_casts`, `colour_shift`), so an
   asked-for thing coming in isn't a colour change. Head crops for animals/creatures go with stage 3 (Vyru doesn't
   find animals until the cards exist).
-- Next: stage 3 ("Who's in this video?" cards: people via faces, cartoon via CCIP, animals/creatures via Gemma naming
-  what's there + Grounding DINO by name, compared on head crops), stage 4 (cards in carry-on, looks), then self-check
-  and real checks (small-tests `carry_fixes:closeups`, `characters:ref2va_chain`).
+- Stage 3 DONE (automatic tests, `app\video_cast.py`, `tests\test_video_cast.py`): "Who's in this video?" button on a
+  video's page; cards kept in the video item's data `cast` (people from `people_of_video`, cartoon characters on the
+  drawn path, animals/creatures by kind with Grounding DINO "animal"/"creature" grouped by SigLIP 0.85, seen twice);
+  Rename, These two are the same (vectors joined), Move a picture (API), Not this one, Look again; Save to Library
+  (a character with pictures + `faces.npy`, real people private); "Looks like Mona?" in another video (face 0.5);
+  carry-on words use the card names (`labelled_people`). Card pictures at `/api/library/<id>/cast/<card>/<n>`.
+- Next: stage 4 (cards in carry-on: an animal/creature card's pictures as references, "the dog comes back"; looks from
+  a dropped picture; Change body), head crops for checking animals, then self-check and real checks
+  (small-tests `carry_fixes:closeups`, `characters:ref2va_chain`, a made-up dog video for the cards).
 
 ## Next build: characters (agreed 25 Nov 2026; tests first)
 Order: tests done (runs 147–152, above) → the user decides what the build takes from them → one build.
