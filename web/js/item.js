@@ -407,7 +407,7 @@ async function whoIsIn(id) {
           h("button", { class: "btn small", onclick: () => change({ op: "looks_like", id: c.id, yes: true }) }, "Yes"),
           h("button", { class: "btn small ghost", onclick: () => change({ op: "looks_like", id: c.id, yes: false }) }, "No")) : null)),
       findRow(change),
-      h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: () => change({ again: true }) }, "Look again"), h("button", { class: "btn", onclick: () => close() }, "Done")));
+      h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: (e) => { const b = e.target; b.disabled = true; b.textContent = "Looking through the whole video…"; change({ again: true }).finally(() => { b.disabled = false; b.textContent = "Look again"; }); } }, "Look again"), h("button", { class: "btn", onclick: () => close() }, "Done")));
   };
   try { draw(await api(`library/${id}/cast`, {})); } catch (e) { box.replaceChildren(h("p", {}, e.message || "Vyru couldn't look through the video."), h("button", { class: "btn", onclick: () => close() }, "Close")); }
 }
@@ -416,9 +416,13 @@ async function whoIsIn(id) {
 // Something that isn't a person or an animal gets a card only when you name it ("the red umbrella")
 function findRow(change) {
   const words = h("input", { class: "grow", "aria-label": "Something else in the video", placeholder: "Something else? Name it, for example the red umbrella" });
-  const find = () => { const w = words.value.trim(); if (w) change({ op: "find", words: w }); };
+  const btn = h("button", { class: "btn" }, "Find");
+  const find = () => { const w = words.value.trim(); if (!w || btn.disabled) return;
+    btn.disabled = true; btn.textContent = "Looking…";   // a minute or so: it looks through the video's pictures
+    change({ op: "find", words: w }).finally(() => { btn.disabled = false; btn.textContent = "Find"; }); };
+  btn.onclick = find;
   words.addEventListener("keydown", (e) => { if (e.key === "Enter") find(); });
-  return h("div", { class: "row" }, words, h("button", { class: "btn", onclick: find }, "Find"));
+  return h("div", { class: "row" }, words, btn);
 }
 
 

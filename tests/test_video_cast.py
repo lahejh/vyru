@@ -74,7 +74,7 @@ class Cards(Base):
         frames = []
         for k in range(4):
             f = self.root / f"f{k}.png"
-            Image.new("RGB", (200, 120), (90, 140, 60)).save(f)
+            Image.fromarray(np.random.default_rng(k).integers(30, 220, (120, 200, 3), dtype=np.uint8)).save(f)   # a clear picture
             frames.append([k * 0.5, str(f)])
         self.people["frames"] = frames
         dog = [{"label": "animal", "score": 0.9, "box": [10, 10, 90, 100]}]
@@ -109,9 +109,11 @@ class Cards(Base):
         frames = []
         for k in range(3):
             f = self.root / f"u{k}.png"
-            Image.new("RGB", (200, 120), (90, 140, 60)).save(f)
+            Image.fromarray(np.random.default_rng(k).integers(30, 220, (120, 200, 3), dtype=np.uint8)).save(f)   # a clear picture
             frames.append([k * 0.5, str(f)])
-        self.people["frames"] = frames
+        black = self.root / "black.png"
+        Image.new("RGB", (200, 120), (0, 0, 0)).save(black)
+        self.people["frames"] = frames + [[2.0, str(black)]]   # a black end: nothing is found in it
         umbrella = [{"label": "red umbrella", "score": 0.8, "box": [20, 10, 120, 110]}]
         vec = lambda crops, store: np.stack([np.eye(8)[0] for _ in crops])   # noqa: E731
         self.cast()

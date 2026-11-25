@@ -125,21 +125,30 @@ THING_SAME = 0.85        # two crops this alike (SigLIP 2) are the same animal o
 THING_LEAST = 0.15       # a thing smaller than this share of the picture's height is background
 
 
-def _find_groups(app, people: dict, phrases) -> tuple[list, np.ndarray, list[list[int]]]:
-    """Everything the words find in the video's pictures (Grounding DINO, big enough to matter), grouped by how alike
-    the crops look (SigLIP 2). ([], [], []) without the measuring models."""
+THING_FRAMES = 6         # pictures looked through for things (Grounding DINO took about 10 s a word a picture on PC
+                         # one's processor in a click-through of 25 Nov 2026: 12 pictures × 2 words kept the dialog 4 min)
+NAMED_LEAST = 0.05       # a thing you named may be small (a glass, a ring)
+
+
+def _find_groups(app, people: dict, phrases, least: float = THING_LEAST) -> tuple[list, np.ndarray, list[list[int]]]:
+    """Everything the words find in the video's clear pictures (Grounding DINO, big enough to matter), grouped by how
+    alike the crops look (SigLIP 2). ([], [], []) without the measuring models."""
     from .checks import measures as m
     store = app.check_models
     frames = [Path(f) for _, f in people.get("frames") or [] if Path(f).is_file()]
     if not frames or not people.get("folder"):
         return [], np.zeros((0, 1)), []
+    frames = [frames[round(k * (len(frames) - 1) / max(1, THING_FRAMES - 1))]
+              for k in range(THING_FRAMES)] if len(frames) > THING_FRAMES else frames
     found = []
     try:
-        for f in frames:
+        for f in dict.fromkeys(frames):
             img = m.load_rgb(f)
+            if not vp.is_clear(vp.frame_stats(img), people.get("typical")):
+                continue   # a black or faded picture (a click-through found "a glass of water" filling a black one)
             for hit in m.find_things(img, list(phrases), store, box_threshold=0.35):
                 x0, y0, x1, y1 = hit["box"]
-                if y1 - y0 < THING_LEAST * img.height:
+                if y1 - y0 < least * img.height or (x1 - x0) * (y1 - y0) > 0.9 * img.width * img.height:
                     continue
                 found.append({"crop": m.crop(img, hit["box"]), "score": hit["score"], "label": hit["label"]})
         if not found:
@@ -191,7 +200,7 @@ def named_things(app, people: dict, words: list[str]) -> list[dict]:
     import re
     out = []
     for w in words:
-        found, vecs, groups = _find_groups(app, people, [w])
+        found, vecs, groups = _find_groups(app, people, [w], least=NAMED_LEAST)
         groups = sorted(groups, key=len, reverse=True)
         slug = "_".join(re.findall(r"[a-z0-9]+", w.lower()))[:30] or "thing"
         for n, g in enumerate(groups[:3], 1):
