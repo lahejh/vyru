@@ -159,7 +159,10 @@ and looks below.
   ComfyUI crash (rerun 162). Looks DON'T work yet: the armour never came on in a carry-on and the check passed it
   (face only). Next for looks: a check that the look shows; try it at a cut / new place and without the carried-in
   second; ask the user before more GPU time on it.
-- Self-check 161 and small-tests 162 (carry_fixes:closeups) queued after a1d81bb. Last request number: 162.
+- Self-check 161 (all fixes, c57e575): 572 passed, 0 failed. Run 162 (close-ups again): both zoom outs passed Vyru's
+  check first try (8.9 and 7.7 min); from her close-up the camera pulls back and the man comes in with his own look,
+  faces 0.80 / 0.79; from the hands both come in. Last request number: 162. The characters build is done apart from
+  looks (above) and the speed choices.
 - Speed (user asked): keep faces is ~7–8 min per 5 s piece (ref2va 21 GB on 12 GB, 20 steps, 7 pictures + carried
   second, checks, remakes). Offered: look for a ref2va turbo LoRA (show file, size, source first), and a looser colour
   limit for keep faces after looking at the remade pieces. Not done; user to decide.

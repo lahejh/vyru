@@ -40,6 +40,10 @@ Every full and wider test of Vyru, newest first, in one file (folded together on
     faces 0.85 / 0.83 — but the armour never came on: both people keep their own clothes in all 12 frames. The
     reference model ignores the look picture in a carry-on, and the check (face only with a look on) can't see that.
 
+- Self-check 161: 572 passed, 0 failed. Run 162 (close-ups again, `logs\small-tests-20261125-2034`): from one face,
+  passed first try in 8.9 min, the man comes in with his grey beard, glasses and navy sweater, faces 0.80 / 0.79; from
+  the hands, passed first try in 7.7 min. (The test's FAIL label is its old rule wanting both faces in most frames.)
+
 ## Carry-on fixes and the characters tests — real checks, 25 Nov 2026 (runs 147–152)
 
 Made-up material only, in test copies wiped afterwards; Claude looked at every picture (`logs\small-tests-20261125-0710`,
