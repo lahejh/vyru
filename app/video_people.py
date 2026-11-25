@@ -54,10 +54,13 @@ TRACK_FACE = 0.18       # ... and the faces must still be this alike (a cut to s
 TRACK_DRAWN = 0.35
 KEEP_VECTORS = 24
 MAIN_HEIGHT = 0.2       # a "main" person is at least a fifth of the frame tall (background people don't count)
+MAIN_OF_TALLEST = 0.45  # ... and at least this share of the tallest person there (a real check, 25 Nov 2026: guests
+                        # at the back of a made-up cafe, 99-158 px of 512, counted as main people beside the pair)
 MAX_CARRY = 120.0       # the longest carry-on, in seconds (made as pieces of about PIECE seconds)
 PIECE = 5.0
 VERSION = 2             # 2: the whole person (skin tone, upper body) and the video's own colour spread
-TURNED = 0.45           # a face turned further from the camera than this measures low: not judged as someone else
+TURNED = 0.45           # a face turned further from the camera than this measures low: not judged as someone else,
+                        # unless the video itself showed its people that turned (then turned faces can be told apart)
 SKIN_FLOOR = 10.0       # skin colour difference (Lab, light counted half) that always counts as the same skin
 SKIN_TIMES = 2.0        # ... or twice the most it moved in the video itself (90th percentile)
 TORSO_INSIDE = 0.6      # an upper body at least this much inside the picture is compared (a close-up's isn't)
@@ -409,7 +412,7 @@ def _person_look(k: int, members: list[dict], folder: Path, store) -> dict:
     look: dict = {}
     skins = []
     for s in sorted(members, key=lambda s: -s["quality"])[:30]:
-        if s.get("kps") and s["side"] >= GOOD_SIDE and s["front"] >= TURNED:
+        if s.get("kps") and s["side"] >= GOOD_SIDE:
             c = skin_colour(img(s["frame"]), s["kps"])
             if c is not None:
                 skins.append(c)
@@ -424,7 +427,7 @@ def _person_look(k: int, members: list[dict], folder: Path, store) -> dict:
     if store.has("prompt_image"):
         picked, last_t = [], None
         for s in sorted(members, key=lambda s: -s["t"]):   # nearest the start first (today's clothes), spread out
-            if not s.get("kps") or s["side"] < GOOD_SIDE or s["front"] < TURNED:
+            if not s.get("kps") or s["side"] < GOOD_SIDE:
                 continue
             box, inside = torso_box(s["box"], img(s["frame"]).size)
             if inside < TORSO_INSIDE or (last_t is not None and last_t - s["t"] < 1.5):
@@ -607,6 +610,7 @@ def people_of_video(app, video, until: float | None = None, style: str | None = 
         vec_file = folder / f"person_{k}.npy"
         np.save(vec_file, np.stack([s["vec"] for s in top]).astype(np.float32))
         look = _person_look(k, p["members"], folder, store) if family == "realistic" else {}
+        look["least_front"] = round(min(float(s.get("front", 1.0)) for s in top), 3)   # how turned its known views go
         out_people.append({"name": f"Person {k}", "references": refs, "sheet": str(sheet_of([Path(r) for r in refs], folder / f"person_{k}_sheet.png")),
                            "vectors": str(vec_file), "seen": p["seen"], "first": p["first"], "last": p["last"],
                            "in_scene": p["in_scene"], "look": look})
@@ -659,7 +663,37 @@ def main_people(app, img: Image.Image, family: str) -> int | None:
             return None
     except Exception:  # noqa: BLE001 - a detector that fails counts as "can't count"
         return None
-    return sum(1 for b in boxes if b[3] - b[1] >= MAIN_HEIGHT * img.height)
+    return len(_main_boxes(boxes, img.height))
+
+
+def _main_boxes(boxes: list, height: int) -> list:
+    """The main people among the people found: a fifth of the frame tall or more, and close in size to the tallest
+    one there (not the guests far behind)."""
+    tall = [b for b in boxes if b[3] - b[1] >= MAIN_HEIGHT * height]
+    top = max((b[3] - b[1] for b in tall), default=0)
+    return [b for b in tall if b[3] - b[1] >= MAIN_OF_TALLEST * top]
+
+
+def faceless_bodies(app, img: Image.Image, family: str) -> tuple[int, int] | None:
+    """(main people in the frame, how many of them show no face at all): a body whose top part holds no face of any
+    size or turn (the head cut off by the frame, seen from behind, a close-up of hands). None when it can't be
+    measured (no detectors, or a drawn video: the drawn-character check looks at whole characters)."""
+    from .checks import measures as m
+    store = app.check_models
+    if family != "realistic" or not store.has("objects", "face_detect"):
+        return None
+    try:
+        bodies = _main_boxes([d["box"] for d in m.objects(img, store, 0.5) if d["label"] == "person"], img.height)
+        faces = m.faces(img, store, conf=0.5)
+    except Exception:  # noqa: BLE001 - a detector that fails: can't tell
+        return None
+    centres = [((f["box"][0] + f["box"][2]) / 2, (f["box"][1] + f["box"][3]) / 2) for f in faces]
+    faceless = 0
+    for x0, y0, x1, y1 in bodies:
+        top = y0 + 0.45 * (y1 - y0)
+        if not any(x0 <= cx <= x1 and y0 - 0.05 * (y1 - y0) <= cy <= top for cx, cy in centres):
+            faceless += 1
+    return len(bodies), faceless
 
 
 def cast_at(people: dict, bodies: int | None) -> list[dict]:
@@ -700,7 +734,7 @@ def _whole_person(img: Image.Image, face: dict, look: dict, store, torso_ok: boo
             measured["skin"] = round(d, 2)
             if d > float(look.get("skin_limit") or SKIN_FLOOR):
                 changed.append("skin tone")
-    if torso_ok and look.get("torso") is not None and _frontal(face["kps"]) >= TURNED:
+    if torso_ok and look.get("torso") is not None:
         box, inside = torso_box(face["box"], img.size)
         if inside >= TORSO_INSIDE:
             sim = float((look["torso"] @ m.image_vector(m.crop(img, box, pad=0), store)).max())
@@ -730,6 +764,10 @@ def check_frames(app, frames: list[Path], people: dict, start_count: int | None,
         except (OSError, ValueError, KeyError):
             continue
         looks[p["name"]] = _look_of(p)
+    # a face turned away is let off only when it's more turned than the video ever showed its people (then it can't
+    # be told apart); in a video of two people talking side-on, side-on faces are judged like any other
+    least_front = min((float((p.get("look") or {}).get("least_front", 1.0)) for p in people.get("people", [])), default=1.0)
+    let_off = min(TURNED, least_front - 0.15)
     face_models = store.has("face_detect", "face_embed") if family == "realistic" else store.has("person", "ccip_feat", "ccip_metrics")
     torso_ok = family == "realistic" and store.has("prompt_image")
     start_cast = None
@@ -763,7 +801,7 @@ def check_frames(app, frames: list[Path], people: dict, start_count: int | None,
                         row["changed"] += [f"{name}: {c}" for c in changed]
                         if measured:
                             row["measures"][name] = measured
-                    elif _frontal(face["kps"]) < TURNED:
+                    elif _frontal(face["kps"]) < let_off:
                         row["turned"] += 1     # a face turned away measures low: not judged as someone else
                     else:
                         row["faces"] += 1

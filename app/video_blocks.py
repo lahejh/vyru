@@ -594,14 +594,22 @@ def _video_extend(ctx, params):
         seen = vp.check_frames(ctx.app, [start], people, None, style, end_matters=False)
         row = (seen.get("rows") or [None])[0]
         shown = _shown(seen)
-        visible = _faces_seen(row) if row else 0
-        bodies = start_count or 0
-        if params.get("show_everyone"):
-            bodies = max(bodies, len(vp.scene_people(people)), visible)
-        cast = vp.cast_at(people, bodies) if row else []
+        measured = vp.faceless_bodies(ctx.app, load_rgb(start), people["family"])
+        if measured:   # each main person in the frame: does their body show a face at all?
+            bodies, faceless = measured
+        else:          # can't tell per person: more people than faces
+            bodies = start_count or 0
+            faceless = max(0, bodies - (_faces_seen(row) if row else 0))
+        wanted = bodies
+        if params.get("show_everyone"):   # "zoom out, show the two of them": everyone in the scene
+            wanted = max(bodies, len(vp.scene_people(people)))
+            faceless = max(faceless, sum(1 for p in vp.scene_people(people) if p["name"] not in shown))
+        cast = vp.cast_at(people, wanted) if row else []
+        ctx.app.log.write("carry_start", job=ctx.job["id"], bodies=bodies, faceless=faceless, shown=len(shown),
+                          wanted=wanted, show_everyone=bool(params.get("show_everyone")))
         # someone in the frame shows no face (cut off, from behind, a close-up of hands); a face that's there but
         # drifted is brought back below instead, in the same framing
-        if cast and bodies > visible and any(p["name"] not in shown for p in cast):
+        if cast and faceless and any(p["name"] not in shown for p in cast):
             _say(ctx, "drawing a start picture with everyone in it")
             fresh = _fresh_start(ctx, start, people, cast, details, style, work, len(shown & {p["name"] for p in cast}),
                                  params.get("poll"))

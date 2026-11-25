@@ -776,6 +776,15 @@ def small_tests(say=print, parts=("home", "books", "videos", "mic", "person")) -
         pass
     except Exception as e:  # noqa: BLE001
         report(False, f"Everyday: {type(e).__name__}: {str(e)[:300]}")
+    # 10. The carry-on fixes of 25 Nov 2026 (made-up only): an animated still, two close-ups and three carry-ons
+    try:
+        if "carry_fixes" not in parts:
+            raise LookupError
+        _carry_fixes_test(app, api, run, files_of, items_of, report, say, out, pid)
+    except LookupError:
+        pass
+    except Exception as e:  # noqa: BLE001
+        report(False, f"Carry-on fixes: {type(e).__name__}: {str(e)[:300]}")
     # 9. Wan 2.2 beside MiniMax H3 (24 Nov 2026): the same made-up still made into 5 s by each, then a 5 s carry-on
     #    with Wan; time, size, sharpness at the same screen size, and whether the faces stay the people's
     try:
@@ -878,6 +887,227 @@ def _carry_test(app, api, run, files_of, items_of, report, say, out, pid) -> Non
     report(hum_new > 0.5 * hum_old and hum_new > 0.05, f"Carry on: the new part has the video's own background sound — the "
            f"made-up 523 Hz hum is {hum_new:.0%} of its sound ({hum_old:.0%} in the upload); sound setting "
            f"{app.settings.get('carry_on_sound')}")
+
+
+def _carry_fixes_test(app, api, run, files_of, items_of, report, say, out, pid,
+                      scenes=("still", "closeups", "chain")) -> None:
+    """The carry-on fixes of 25 Nov 2026, on made-up material only (the made-up cafe pair of the earlier carry-on
+    tests, and a made-up baby picture): an animated still that must stay one person; "zoom out, show the two people"
+    from a close-up with one face and from a close-up of bodies and hands; three carry-ons in a row of 10 s each.
+    Reports what Vyru's own checks said, and measures on its own how close the faces stay to the made-up upload; the
+    pictures go to the logs folder for Claude to look at."""
+    import shutil
+    from pathlib import Path as _P
+    from . import media
+    from . import video_people as vp
+    from .checks import measures as m
+    made = sorted((app.paths.root / "logs").glob("small-tests-*/carry_upload.mp4"))
+    if not made:
+        raise RuntimeError("no made-up upload from an earlier carry-on test")
+    work = app.paths.cache / "carry_fixes"
+    work.mkdir(parents=True, exist_ok=True)
+    upload = work / "made_up_upload.mp4"
+    shutil.copyfile(made[-1], upload)
+    info = media.probe(app, upload)
+    W, H = int(info["width"]), int(info["height"])
+    store = app.check_models
+    t0 = time.time()
+    people0 = vp.people_of_video(app, upload, 5.0, None)
+    names = [p["name"] for p in people0["people"] if p["in_scene"]]
+    say(f"INFO  Made-up upload: {info['duration']:.1f} s, {W}x{H}; people {[(p['name'], p['in_scene'], p['seen']) for p in people0['people']]}; "
+        f"looks {[{k: v for k, v in (p.get('look') or {}).items() if k != 'torso'} for p in people0['people']]} ({time.time() - t0:.0f} s)")
+
+    def segment(video, a, b, name):
+        seg = work / f"{name}.mp4"
+        media.run_ffmpeg(app, ["-ss", f"{a:.3f}", "-t", f"{max(0.5, b - a):.3f}", "-i", str(video), "-an", "-c:v", "libx264",
+                               "-pix_fmt", "yuv420p", str(seg)])
+        return seg
+
+    def measure(video, name, n=8):
+        """Frames of a clip against the made-up pair of the upload: likeness per person, frames with both, strangers."""
+        frames = media.sample_frames(app, video, work / f"frames_{name}", n=n)
+        rep = vp.check_frames(app, frames, people0, None, None, end_matters=False)
+        like = {}
+        for r in rep["rows"]:
+            for who, s in r["scores"].items():
+                if who != "someone else":
+                    like.setdefault(who, []).append(s)
+        both = sum(1 for r in rep["rows"] if all(x in r["scores"] for x in names))
+        skins = [r["measures"].get(x, {}).get("skin") for r in rep["rows"] for x in names if r["measures"].get(x, {}).get("skin") is not None]
+        bodies = [r["measures"].get(x, {}).get("body") for r in rep["rows"] for x in names if r["measures"].get(x, {}).get("body") is not None]
+        vp.contact_sheet(frames, out / f"cf_{name}.jpg", width=384, columns=4)
+        return {"like": {k: round(sum(v) / len(v), 3) for k, v in like.items()}, "seen": {k: len(v) for k, v in like.items()},
+                "both": both, "frames": len(frames), "strangers": sum(r["unknown"] for r in rep["rows"]),
+                "changed": sum(1 for r in rep["rows"] if r["changed"]),
+                "skin_max": round(max(skins), 1) if skins else None, "body_min": round(min(bodies), 3) if bodies else None}
+
+    def hum(video, out_file):
+        length = media.probe(app, video)["duration"]
+        wav = work / f"{out_file.stem}_hum.wav"
+        media.run_ffmpeg(app, ["-f", "lavfi", "-i", f"sine=frequency=523:duration={length:.2f}:sample_rate=48000",
+                               "-f", "lavfi", "-i", f"anoisesrc=color=pink:amplitude=0.02:duration={length:.2f}:sample_rate=48000",
+                               "-filter_complex", "[0:a]volume=0.3[a];[a][1:a]amix=inputs=2:normalize=0", "-ac", "2", str(wav)])
+        return media.replace_audio(app, video, wav, out_file)
+
+    def events(jid):
+        found = []
+        for f in sorted(app.paths.logs.glob("vyru-*.log")):
+            for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+                if f'"job": "{jid}"' in line and any(f'"event": "{e}"' in line for e in (
+                        "carry_start", "fresh_start", "fresh_start_skipped", "carry_on_check", "video_check", "reanchored",
+                        "reanchor_skipped", "carry_ready")):
+                    found.append(json.loads(line))
+        with open(out / "cf_events.jsonl", "a", encoding="utf-8") as fh:
+            for e in found:
+                fh.write(json.dumps(e) + "\n")
+        return found
+
+    base = measure(segment(upload, 0.0, 5.0, "upload_part"), "0_upload")
+    say(f"INFO  The upload itself against its own people (the baseline): {base}")
+
+    # 1. an animated still stays one person (the real case of 24 Nov 2026: a photo of a baby blinking got a woman
+    #    added and its colours changed, and the clip passed)
+    try:
+        if "still" not in scenes:
+            raise LookupError
+        job, secs = run(app.jobs.create("made-up baby", [{"name": "Draw", "block": "image.draw", "params": {
+            "prompt": "a realistic photo of a made-up baby lying on a soft cream blanket, looking up at the camera, "
+                      "close-up, soft daylight", "style": "realistic", "people": 1, "shape": "landscape"}}], "standard",
+            project_id=pid, start_now=True))
+        still = (items_of(job) or [None])[0]
+        pic = next((f for f in files_of(job) if f.lower().endswith((".png", ".jpg", ".webp"))), None)
+        if job["state"] != "done" or not still:
+            raise RuntimeError(f"no made-up picture ({job['state']}: {job.get('error_plain')})")
+        shutil.copyfile(pic, out / "cf_1_still.png")
+        job, secs = run(app.jobs.create("made-up blink", [{"name": "Animate", "block": "video.animate", "params": {
+            "image": still, "motion": "the baby blinking", "seconds": 5}}], "heavy", project_id=pid, start_now=True))
+        clip = next((f for f in files_of(job) if f.endswith(".mp4")), None)
+        if job["state"] != "done" or not clip:
+            raise RuntimeError(f"no clip ({job['state']}: {job.get('error_plain')})")
+        shutil.copyfile(clip, out / "cf_1_blink.mp4")
+        item = app.library.get((items_of(job) or [""])[0]) or {}
+        checks = (item.get("data") or {}).get("checks") or {}
+        frames = media.sample_frames(app, _P(clip), work / "frames_blink", n=12)
+        vp.contact_sheet(frames, out / "cf_1_blink.jpg", width=384, columns=4)
+        start_cast = vp.frame_cast(m.load_rgb(pic))
+        mains = [vp.main_people(app, m.load_rgb(f), "realistic") for f in frames]
+        big = [sum(1 for x in m.faces(m.load_rgb(f), store, conf=0.6) if min(x["box"][2] - x["box"][0], x["box"][3] - x["box"][1]) >= 80)
+               for f in frames]
+        shift = max(float(((vp.frame_cast(m.load_rgb(f)) - start_cast) ** 2).sum() ** 0.5) for f in frames)
+        alone = max(m_ or 0 for m_ in mains) <= 1 and max(big) <= 1
+        flagged = "review" in (item.get("tags") or [])
+        report(alone or flagged, f"Animated still: {secs / 60:.1f} min, tries {checks.get('tries')}; people per frame {mains}, "
+               f"big faces {big}, most colour shift {shift:.1f}; Vyru's check ok {checks.get('ok')} {checks.get('why')}"
+               + ("" if alone else " — someone else appeared" + (", and Vyru caught it" if flagged else ", and Vyru MISSED it")))
+    except LookupError:
+        pass
+    except Exception as e:  # noqa: BLE001
+        report(False, f"Animated still: {type(e).__name__}: {str(e)[:300]}")
+
+    # 2 and 3. "zoom out, show the two people" from a close-up: one with one face and the other person's shoulder,
+    #    one of bodies and hands only (the real cases of 24 Nov 2026: different people came back)
+    frame = work / "at_4_5.png"
+    media.run_ffmpeg(app, ["-ss", "4.5", "-i", str(upload), "-frames:v", "1", str(frame)])
+    img = m.load_rgb(frame)
+    pair = sorted((f["box"] for f in m.faces(img, store, conf=0.6) if f["box"][3] - f["box"][1] >= 80), key=lambda b: b[0])
+    if len(pair) < 2:
+        report(False, f"Close-ups: the pair's faces weren't found in the upload ({pair})")
+        pair = []
+    crops = []
+    if pair and "closeups" in scenes:
+        left, right = pair[0], pair[-1]
+        w = (right[0] - 10) // 2 * 2
+        h = int(round(w * H / W)) // 2 * 2
+        cy = (left[1] + left[3]) / 2
+        y0 = int(min(max(0, cy - 0.45 * h), H - h))
+        crops.append(("2_one_face", (0, y0, w, y0 + h), "just zoom out, show the two people"))
+        y0 = int(max(left[3], right[3]) + 12)
+        h = (H - y0) // 2 * 2
+        w = int(round(h * W / H)) // 2 * 2
+        x0 = int(min(max(0, W / 2 - w / 2), W - w))
+        crops.append(("3_hands", (x0, y0, x0 + w, y0 + h), "zoom out, show the two people"))
+    for name, (x0, y0, x1, y1), text in crops:
+        try:
+            full, close = work / f"{name}_full.mp4", work / f"{name}_close.mp4"
+            media.run_ffmpeg(app, ["-t", "4.5", "-i", str(upload), "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(full)])
+            media.run_ffmpeg(app, ["-ss", "2.5", "-t", "2.5", "-i", str(upload), "-an", "-vf",
+                                   f"crop={x1 - x0}:{y1 - y0}:{x0}:{y0},scale={W}:{H}:flags=lanczos", "-c:v", "libx264",
+                                   "-pix_fmt", "yuv420p", str(close)])
+            joined = media.join_clips(app, [full, close], work / f"{name}_joined.mp4", work / f"{name}_join")
+            video = hum(joined, work / f"{name}_upload.mp4")
+            shutil.copyfile(video, out / f"cf_{name}_upload.mp4")
+            iid = app.library.add("result", f"Made-up close-up {name}", files={"video": [str(video)]},
+                                  recipe={"uploaded": video.name}, tags=["uploaded", "video"], project_id=pid)
+            r = api("POST", f"library/{iid}/carry_on", {"motion": text, "seconds": 5})
+            if "job" not in r:
+                raise RuntimeError(f"asked instead of starting: {r.get('question')}")
+            params = app.jobs.get(r["job"])["steps"][0]["params"]
+            job, secs = run(r["job"], limit=3 * 3600)
+            res = job["steps"][0].get("result") or {}
+            if job["state"] != "done" or not res.get("files"):
+                raise RuntimeError(f"didn't finish ({job['state']}: {job.get('error_plain')})")
+            new = _P(res["files"][0])
+            shutil.copyfile(new, out / f"cf_{name}_new_part.mp4")
+            item = app.library.get(res["items"][0])
+            rec, checks = item["recipe"], (item.get("data") or {}).get("checks") or {}
+            ev = events(r["job"])
+            first = _P(rec.get("first_frame") or "")
+            if first.is_file():
+                shutil.copyfile(first, out / f"cf_{name}_start_picture.png")
+            start_ev = next((e for e in ev if e["event"] == "carry_start"), {})
+            tries = [e for e in ev if e["event"] == "fresh_start"]
+            got = measure(new, name)
+            report(bool(rec.get("new_start")) and got["both"] >= got["frames"] // 2 and not got["strangers"],
+                   f"Close-up {name}: Gemma read camera {params.get('camera')!r}, everyone {params.get('show_everyone')}; started at "
+                   f"{res.get('started_at')} s (close-up from 4.5 s); bodies {start_ev.get('bodies')}, faceless {start_ev.get('faceless')}, "
+                   f"shown {start_ev.get('shown')}; new start picture {bool(rec.get('new_start'))} after {len(tries)} tries; "
+                   f"{secs / 60:.1f} min; Vyru's check ok {checks.get('ok')} tries {checks.get('tries')} {checks.get('why')}; "
+                   f"against the upload's people: {got}")
+        except Exception as e:  # noqa: BLE001
+            report(False, f"Close-up {name}: {type(e).__name__}: {str(e)[:300]}")
+
+    # 4. three carry-ons in a row, 10 s each (the real case of 24 Nov 2026: faces and bodies drifted after 3-4)
+    try:
+        if "chain" not in scenes:
+            raise LookupError
+        iid = app.library.add("result", "Made-up cafe pair", files={"video": [str(upload)]}, recipe={"uploaded": upload.name},
+                              tags=["uploaded", "video"], project_id=pid)
+        cur, starts, final = iid, [], None
+        for k, text in enumerate(("they keep talking and the woman laughs, for 10 seconds",
+                                  "the man lifts his glass and they both smile, for 10 seconds",
+                                  "they put their glasses down and keep chatting, for 10 seconds"), 1):
+            r = api("POST", f"library/{cur}/carry_on", {"motion": text, "seconds": 5})
+            if "job" not in r:
+                raise RuntimeError(f"carry-on {k} asked instead of starting: {r.get('question')}")
+            job, secs = run(r["job"], limit=3 * 3600)
+            res = job["steps"][0].get("result") or {}
+            if job["state"] != "done" or len(res.get("files") or []) < 2:
+                raise RuntimeError(f"carry-on {k} didn't finish ({job['state']}: {job.get('error_plain')})")
+            item = app.library.get(res["items"][0])
+            checks = (item.get("data") or {}).get("checks") or {}
+            ev = events(r["job"])
+            redone = sum(1 for e in ev if e["event"] == "video_check") - (item["recipe"].get("pieces") or 0)
+            starts.append(float(res.get("started_at") or 0))
+            final, cur = _P(res["files"][1]), item["id"]
+            say(f"INFO  Carry-on {k} of 3: {secs / 60:.1f} min, {item['recipe'].get('pieces')} pieces, {max(0, redone)} remade; "
+                f"Vyru's check ok {checks.get('ok')} {checks.get('why')}; beats {item['recipe'].get('beats')}")
+        shutil.copyfile(final, out / "cf_4_chain_joined.mp4")
+        end = media.probe(app, final)["duration"]
+        rows = []
+        for k, a in enumerate(starts):
+            b = starts[k + 1] if k + 1 < len(starts) else end
+            rows.append(measure(segment(final, a, b, f"chain_{k + 1}"), f"4_chain_{k + 1}"))
+        drift = {x: [r["like"].get(x) for r in rows] for x in names}
+        worst = min((v for x in names for v in drift[x] if v is not None), default=0)
+        report(all(r["strangers"] == 0 for r in rows) and worst >= 0.35,
+               f"Three carry-ons: likeness per person, upload → 1 → 2 → 3: "
+               + "; ".join(f"{x} {base['like'].get(x)} → {' → '.join(str(v) for v in drift[x])}" for x in names)
+               + f"; both seen {[r['both'] for r in rows]} of {rows[0]['frames'] if rows else 0} frames; strangers {[r['strangers'] for r in rows]}; "
+               f"skin most {[r['skin_max'] for r in rows]}; body least {[r['body_min'] for r in rows]}")
+    except LookupError:
+        pass
+    except Exception as e:  # noqa: BLE001
+        report(False, f"Three carry-ons: {type(e).__name__}: {str(e)[:300]}")
 
 
 def _hum_share(app, video, wav) -> float:

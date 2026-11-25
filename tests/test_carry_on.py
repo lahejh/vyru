@@ -408,6 +408,24 @@ class People(unittest.TestCase):
         self.assertAlmostEqual(look["torso_floor"], vp.TORSO_MOST, places=3)   # they agree too well: capped
         self.assertLess(vp.skin_distance(look["skin"], vp.lab(np.array([200, 150, 120]))), 2.0)
 
+    def test_guests_far_behind_are_not_main_people(self):
+        """A real check, 25 Nov 2026: in a made-up cafe the pair stood 410-460 px tall in 512, guests behind 84-158 px."""
+        boxes = [[375, 35, 767, 445], [0, 43, 386, 504], [307, 131, 382, 230], [359, 147, 449, 231], [706, 119, 767, 265]]
+        self.assertEqual(len(vp._main_boxes(boxes, 512)), 2)
+        self.assertEqual(len(vp._main_boxes([[0, 0, 100, 150], [200, 0, 300, 140]], 512)), 2)   # a wide shot: both
+
+    def test_a_body_without_a_face_is_found(self):
+        from types import SimpleNamespace
+        app = SimpleNamespace(check_models=SimpleNamespace(has=lambda *n: True))
+        img = Image.new("RGB", (768, 512))
+        persons = [{"label": "person", "box": [0, 40, 380, 500], "score": 0.9},
+                   {"label": "person", "box": [380, 30, 767, 450], "score": 0.9}]
+        faces = [{"box": [160, 80, 260, 220], "kps": [[0, 0]] * 5, "score": 0.9}]   # only the left one's face
+        with mock.patch("app.checks.measures.objects", return_value=persons), \
+                mock.patch("app.checks.measures.faces", return_value=faces):
+            self.assertEqual(vp.faceless_bodies(app, img, "realistic"), (2, 1))
+            self.assertIsNone(vp.faceless_bodies(app, img, "drawn"))
+
     def test_times_from_gemma(self):
         self.assertEqual(vp._seconds_value("3:15"), 195)
         self.assertEqual(vp._seconds_value(195), 195)
@@ -511,6 +529,14 @@ class CheckRules(Base):
             r = self.run_check(faces[:5] + [[self.other]] + faces[6:], [1] * 12, kps=self.TURNED_AWAY)
         self.assertEqual(r["rows"][5]["turned"], 1)
         self.assertEqual(r["rows"][5]["unknown"], 0)
+
+    def test_side_on_faces_are_judged_when_the_video_showed_its_people_side_on(self):
+        faces = [[self.same]] * 12
+        with mock.patch("app.video_people._frontal", side_effect=lambda k: 0.1 if k[2][0] > 70 else 1.0):
+            r = self.run_check(faces[:5] + [[self.other]] + faces[6:], [1] * 12, kps=self.TURNED_AWAY,
+                               look={"least_front": 0.05})
+        self.assertEqual((r["rows"][5]["turned"], r["rows"][5]["unknown"]), (0, 1))
+        self.assertFalse(r["ok"])
 
     def test_someone_new_you_asked_for_doesnt_fail(self):
         faces = [[self.same]] * 6 + [[self.same, self.other]] * 6
