@@ -56,7 +56,8 @@ CAFE_SEEDS = (101, 202, 303)
 
 def characters_test(app, api, run, files_of, items_of, report, say, out, pid,
                     scenes=("cartoon", "dog", "creature")) -> None:
-    """ref2va and ref2va_chain run only when asked for by name ("characters:ref2va"): they need the approved download."""
+    """ref2va, ref2va_chain and look run only when asked for by name ("characters:look"): they need the approved
+    download."""
     for key in scenes:
         if key in SUBJECTS:
             try:
@@ -68,6 +69,11 @@ def characters_test(app, api, run, files_of, items_of, report, say, out, pid,
             _ref2va(app, run, report, say, out, pid)
         except Exception as e:  # noqa: BLE001
             report(False, f"Reference to video: {type(e).__name__}: {str(e)[:300]}")
+    if "look" in scenes:
+        try:
+            _look(app, api, run, files_of, items_of, report, say, out, pid)
+        except Exception as e:  # noqa: BLE001
+            report(False, f"Look on a made-up person: {type(e).__name__}: {str(e)[:300]}")
     if "ref2va_chain" in scenes:
         try:
             _ref2va_chain(app, run, report, say, out, pid)
@@ -168,6 +174,15 @@ def _subject(app, api, run, files_of, items_of, report, say, out, pid, key, spec
         f"{first_checks.get('ok')} {first_checks.get('why')}")
     iid = app.library.add("result", f"Made-up {key}", files={"video": [str(upload)]}, recipe={"uploaded": upload.name},
                           tags=["uploaded", "video"], project_id=pid)
+    if spec["people"] == 0:   # "Who's in this video?": the animal or creature gets a card (Gemma names it)
+        t1 = time.time()
+        cast = api("POST", f"library/{iid}/cast", {})
+        cards = cast.get("cards") or []
+        say(f"INFO  {key}: Who's in this video? ({time.time() - t1:.0f} s) "
+            f"{[(c['name'], c['kind'], c.get('what'), c.get('seen')) for c in cards]}")
+        pics = [Path(x) for c in cards for x in c.get("pictures") or [] if Path(x).is_file()]
+        if pics:
+            vp.contact_sheet(pics, out / f"ch_{key}_cards.jpg", width=192, columns=4)
     r = api("POST", f"library/{iid}/carry_on", {"motion": spec["more"] + ", for 10 seconds", "seconds": 5})
     if "job" not in r:
         raise RuntimeError(f"asked instead of starting: {r.get('question')}")
@@ -177,6 +192,7 @@ def _subject(app, api, run, files_of, items_of, report, say, out, pid, key, spec
         raise RuntimeError(f"the carry-on didn't finish ({job['state']}: {job.get('error_plain')})")
     new = Path(res["files"][0])
     shutil.copyfile(new, out / f"ch_{key}_new_part.mp4")
+    say(f"INFO  {key}: carry-on events {job_events(app, job['id'], ('keep_faces', 'carry_things', 'carry_on_things', 'video_check'))}")
     item = app.library.get(res["items"][0]) or {}
     checks = (item.get("data") or {}).get("checks") or {}
     people = vp.people_of_video(app, upload, None, None)
@@ -202,6 +218,79 @@ def _subject(app, api, run, files_of, items_of, report, say, out, pid, key, spec
            f"ok {checks.get('ok')} tries {checks.get('tries')} {checks.get('why')}; '{phrase}' found in {found_up}/{len(up_frames)} "
            f"upload frames {up_s}, {found_new}/{len(new_frames)} new frames {new_s}, still a {a_s}, lookalike b {b_s}; "
            f"measures [least, median, most]: {json.dumps(got)}")
+
+
+def job_events(app, jid: str, kinds) -> list[dict]:
+    found = []
+    for f in sorted(app.paths.logs.glob("vyru-*.log")):
+        for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+            if f'"job": "{jid}"' in line:
+                e = json.loads(line)
+                if e.get("event") in kinds:
+                    found.append({k: v for k, v in e.items() if k not in ("t", "job")})
+    return found
+
+
+def _look(app, api, run, files_of, items_of, report, say, out, pid) -> None:
+    """A look on a made-up person: the woman of the made-up cafe pair gets a made-up silver armour picture dropped on
+    her card (only the clothes), then a 10 s carry-on keeping faces: does the armour come on, does her face stay hers?"""
+    from . import media
+    from . import video_people as vp
+    made = sorted((app.paths.root / "logs").glob("small-tests-*/carry_upload.mp4"))
+    if not made:
+        raise RuntimeError("no made-up upload from an earlier carry-on test")
+    work = app.paths.cache / "look_test"
+    work.mkdir(parents=True, exist_ok=True)
+    upload = work / "made_up_upload.mp4"
+    shutil.copyfile(made[-1], upload)
+    people0 = vp.people_of_video(app, upload, None, None)
+    job, secs = run(app.jobs.create("made-up armour", [{"name": "Draw", "block": "image.draw", "params": {
+        "prompt": "a made-up suit of shining silver plate armour on a shop mannequin, full body, plain grey studio "
+                  "background, product photo", "style": "realistic", "people": 0, "shape": "portrait"}}], "standard",
+        project_id=pid, start_now=True))
+    armour = (items_of(job) or [None])[0]
+    pic = next((f for f in files_of(job) if f.lower().endswith((".png", ".jpg", ".webp"))), None)
+    if job["state"] != "done" or not armour:
+        raise RuntimeError(f"no made-up armour picture ({job['state']}: {job.get('error_plain')})")
+    shutil.copyfile(pic, out / "look_armour.png")
+    iid = app.library.add("result", "Made-up cafe", files={"video": [str(upload)]}, recipe={"uploaded": upload.name},
+                          tags=["uploaded", "video"], project_id=pid)
+    cast = api("POST", f"library/{iid}/cast", {})
+    persons = [c for c in cast.get("cards") or [] if c["kind"] == "person" and c.get("in_scene")]
+    if not persons:
+        raise RuntimeError(f"no person cards: {[(c['name'], c['kind']) for c in cast.get('cards') or []]}")
+    pics = [Path(x) for c in persons for x in (c.get("pictures") or [])[:2] if Path(x).is_file()]
+    if pics:
+        vp.contact_sheet(pics, out / "look_cards.jpg", width=192, columns=4)
+    who = persons[0]
+    api("POST", f"library/{iid}/cast", {"op": "rename", "id": who["id"], "name": "Mona"})
+    cast = api("POST", f"library/{iid}/cast", {"op": "look", "id": who["id"], "picture": armour, "take": "clothes"})
+    card = next(c for c in cast["cards"] if c["id"] == who["id"])
+    say(f"INFO  Look: cards {[(c['name'], c['kind']) for c in cast['cards']]}; Mona's looks "
+        f"{[x['name'] for x in card.get('looks') or []]}, wearing {card.get('wearing')}")
+    r = api("POST", f"library/{iid}/carry_on", {"motion": "they keep talking, for 10 seconds", "seconds": 10,
+                                                 "keep_faces": "on"})
+    if "job" not in r:
+        raise RuntimeError(f"asked instead of starting: {r.get('question')}")
+    job, secs = run(r["job"], limit=3 * 3600)
+    res = job["steps"][0].get("result") or {}
+    if job["state"] != "done" or not res.get("files"):
+        raise RuntimeError(f"the carry-on didn't finish ({job['state']}: {job.get('error_plain')})")
+    new = Path(res["files"][0])
+    shutil.copyfile(new, out / "look_new_part.mp4")
+    item = app.library.get(res["items"][0]) or {}
+    checks = (item.get("data") or {}).get("checks") or {}
+    frames = media.sample_frames(app, new, work / "frames_new", n=12)
+    vp.contact_sheet(frames, out / "look_new_part.jpg", width=384, columns=4)
+    rep = vp.check_frames(app, frames, people0, None, None, end_matters=False)
+    like = {}
+    for row in rep["rows"]:
+        for name, sc in row["scores"].items():
+            like.setdefault(name, []).append(sc)
+    report(True, f"Look on a made-up person: 10 s in {secs / 60:.1f} min; Vyru's check ok {checks.get('ok')} tries "
+                 f"{checks.get('tries')} {checks.get('why')}; looks kept {item.get('recipe', {}).get('looks')}; faces "
+                 f"{ {k: [round(min(v), 2), round(sum(v) / len(v), 2)] for k, v in like.items()} }; events "
+                 f"{job_events(app, job['id'], ('keep_faces', 'video_check'))}")
 
 
 # ------------------------------------------------------------------ the cafe pair: measures shared by anchors and ref2va

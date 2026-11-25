@@ -920,6 +920,44 @@ class CharactersRealCheck(Base):
         self.assertTrue((out / "ch_dog_crops.jpg").is_file())
         self.assertTrue((out / "ch_dog_b.png").is_file())
 
+    def test_a_look_check_drops_armour_on_a_card_and_carries_on(self):
+        from app import realcheck5
+        clip = self.run_job("video.animate", {"image": self.still(), "motion": "made-up pair", "seconds": 5,
+                                              "checks": []}, "heavy")["files"][0]
+        logs = self.app.paths.root / "logs" / "small-tests-20990101-0000"
+        logs.mkdir(parents=True)
+        shutil.copyfile(clip, logs / "carry_upload.mp4")
+        pic = self.still("armour.png")
+        armour = self.app.library.add("result", "made-up armour", files={"image": [pic]})
+        result = self.app.library.add("result", "made-up", files={"video": [clip]}, recipe={"looks": {"Mona": "x"}})
+
+        def make(files, items):
+            jid = self.app.jobs.create("made-up", [{"name": "s", "block": "test.wait", "params": {}}], "light")
+            self.app.jobs.set(jid, state="done")
+            self.app.jobs.set_step(jid, 0, state="done", result={"files": files, "items": items})
+            return jid
+        draw, carry = make([pic], [armour]), make([clip, clip], [result])
+        self.app.jobs.create = lambda *a, **k: draw
+        run = lambda jid, limit=3600: (self.app.jobs.get(jid), 60.0)   # noqa: E731
+        files_of = lambda job: [f for s in job["steps"] for f in ((s.get("result") or {}).get("files") or [])]  # noqa: E731
+        items_of = lambda job: [i for s in job["steps"] for i in ((s.get("result") or {}).get("items") or [])]  # noqa: E731
+        asked = []
+
+        def api(method, path, body=None):
+            asked.append((path, body))
+            return {"job": carry} if path.endswith("/carry_on") else post(self.app, path, body or {})
+        out = Path(self.root) / "out"
+        out.mkdir()
+        reports, said = [], []
+        with mock.patch("app.video_people.people_of_video", return_value=two_people(self.root / "people")):
+            realcheck5.characters_test(self.app, api, run, files_of, items_of, lambda ok, t: reports.append((ok, t)),
+                                       said.append, out, None, scenes=("look",))
+        self.assertEqual(len(reports), 1, reports)
+        self.assertTrue(reports[0][0], reports[0][1])
+        self.assertIn("Mona's looks ['Mona – made-up armour'], wearing 0", " ".join(said))
+        self.assertEqual(asked[-1][1]["keep_faces"], "on")
+        self.assertTrue((out / "look_new_part.jpg").is_file())
+
     def test_reference_clips_follow_comfyuis_example(self):
         from app import realcheck5
         from app.graphs import minimax_r2v
