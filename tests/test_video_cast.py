@@ -133,7 +133,7 @@ class Cards(Base):
 
     def test_with_a_new_look_only_the_face_is_checked(self):
         from app import video_people as vp
-        p = {**self.people["people"][0], "look": {"take": "clothes", "picture": None, "words": ""}}
+        p = {**self.people["people"][0], "new_look": {"take": "clothes", "picture": None, "words": ""}}
         captured = {}
         real = vp._look_of
         with mock.patch("app.video_people._look_of", side_effect=lambda x: captured.setdefault(x["name"], real(x))):

@@ -240,7 +240,7 @@ def labelled_people(people: dict, cast: dict | None) -> dict:
     out = dict(people)
     looks = {c.get("auto_name", c["name"]): (c.get("looks") or [None])[c["wearing"]]
              for c in cast.get("cards") or [] if c.get("wearing") is not None and c.get("looks")}
-    out["people"] = [{**p, "label": names.get(p["name"], p["name"]), "look": looks.get(p["name"])}
+    out["people"] = [{**p, "label": names.get(p["name"], p["name"]), "new_look": looks.get(p["name"])}
                      for p in people.get("people") or [] if p["name"] not in gone]
     return out
 

@@ -485,7 +485,7 @@ def reference_pictures(people: dict | None, place: Path | None, most: int = REF_
         words.append(f"<Subject {k}> ({label}) is {what} in "
                      + " and ".join(f"<Picture {len(pics) + i + 1}>" for i in range(len(mine))))
         pics += mine
-        look = p.get("look")   # a look on the card: the outfit picture as one more reference, and the words for it
+        look = p.get("new_look")   # a look on the card: the outfit picture as one more reference, and the words for it
         if look and (not look.get("picture") or (len(pics) < room and Path(look["picture"]).is_file())):
             from .video_cast import look_words
             if look.get("picture"):
