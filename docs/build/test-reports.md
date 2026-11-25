@@ -24,6 +24,22 @@ Every full and wider test of Vyru, newest first, in one file (folded together on
   both people in every frame, no strangers, same clothes and colours. The same file bug made each carry-on's second
   piece overwrite its first (the frames repeat), so these are rerun after the fix.
 
+- Run 160 (small-tests carry_fixes:closeups, carry_fixes:chain, characters:dog, characters:look; code 162223c;
+  pictures `logs\small-tests-20261125-1719`):
+  - Close-up from one face: ComfyUI failed mid-piece (500; it restarted on its own); rerun queued.
+  - Close-up of hands, "zoom out, show the two of them": passed Vyru's check first try in 8.1 min; the camera pulls
+    back from the hands and both people come in with their own faces and clothes, one shot (the test's own label
+    says FAIL only because both faces show in 4 of 8 frames, from halfway through, as asked).
+  - Three 10 s carry-ons with keep faces: 30.7, 22.8 and 22.9 min (4 of 6 pieces remade, on colours); same people,
+    clothes and colours, no cuts; faces 0.808 → 0.774 → 0.759 and 0.754 → 0.683 → 0.651 (fl2va reached 0.55).
+  - Made-up beagle: "Who's in this video?" (188 s) gave the dog a good card but also a "Person 1" (the face model read
+    the dog's face) and Gemma named it "Brown and white" (fixed: c5f0568, a1d81bb). Its 10 s carry-on (35 min): the same
+    beagle, blaze and markings, stands up and trots to the camera, one shot; found in 12 of 12 frames (0.95); sent to
+    Review as "faces hard to see" because of that dog-face person (fixed in a1d81bb).
+  - A look on a made-up person (silver armour picture, only the clothes, 10 s keep faces): 22 min, passed Vyru's check,
+    faces 0.85 / 0.83 — but the armour never came on: both people keep their own clothes in all 12 frames. The
+    reference model ignores the look picture in a carry-on, and the check (face only with a look on) can't see that.
+
 ## Carry-on fixes and the characters tests — real checks, 25 Nov 2026 (runs 147–152)
 
 Made-up material only, in test copies wiped afterwards; Claude looked at every picture (`logs\small-tests-20261125-0710`,

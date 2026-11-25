@@ -153,7 +153,16 @@ and looks below.
 - Run 157 (older code): close-ups failed on the file bug, but the pictures showed ref2va's zoom out working (both
   people with their own looks, one shot). Run 160 (running, started ~18:45 PC time): carry_fixes:closeups,
   carry_fixes:chain, characters:dog, characters:look; pictures to the newest `logs\small-tests-*`. Last request: 160.
-- Still to do: read 160 and look at every picture; Windows self-check; GitHub push only if asked.
+- Run 160 (details in test-reports): close-up of hands zoom out good first try; three carry-ons same people, faces
+  0.81 → 0.77 → 0.76 and 0.75 → 0.68 → 0.65, 23–31 min per 10 s (remakes on colours); made-up beagle carried on well
+  (fixed after: a dog's face counted as a person, Gemma named the card by its colours); one-face close-up hit a
+  ComfyUI crash (rerun 162). Looks DON'T work yet: the armour never came on in a carry-on and the check passed it
+  (face only). Next for looks: a check that the look shows; try it at a cut / new place and without the carried-in
+  second; ask the user before more GPU time on it.
+- Self-check 161 and small-tests 162 (carry_fixes:closeups) queued after a1d81bb. Last request number: 162.
+- Speed (user asked): keep faces is ~7–8 min per 5 s piece (ref2va 21 GB on 12 GB, 20 steps, 7 pictures + carried
+  second, checks, remakes). Offered: look for a ref2va turbo LoRA (show file, size, source first), and a looser colour
+  limit for keep faces after looking at the remade pieces. Not done; user to decide.
 - Not built: a preview of a look (MOSS doesn't keep the person) and an H3 start/end picture for a look change (no
   picture of her in it; the reference model gets the look picture and "changes during this shot").
 
