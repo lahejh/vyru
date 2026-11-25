@@ -1,4 +1,4 @@
-# Vyru — status (one file; replaces setup-and-status, build-handoff and the UI review; updated 25 Nov 2026)
+# Vyru — status (one file; replaces setup-and-status, build-handoff and the UI review; updated 25 Nov 2026, evening)
 Technical facts and decisions only. No story content. A new chat can carry on from here.
 
 ## Rules
@@ -20,7 +20,7 @@ Technical facts and decisions only. No story content. A new chat can carry on fr
 ## ComfyUI (Comfy Desktop, PC one)
 - Code `C:\Users\USER\AppData\Local\Comfy-Desktop\ComfyUI-Installs\ComfyUI\ComfyUI` (venv `.venv`), models `...\Comfy-Desktop\ComfyUI-Shared\models`, port 8188, `--enable-manager` (Manager 4.2.2; its registry and git fetch don't work on this PC).
 - Custom nodes added: ComfyUI-GGUF (23 Nov, approved; put in place by Vyru from GitHub, packages gguf and protobuf into ComfyUI's venv).
-- Model sets: MOSS (+ edit LoRA, colour/depth control LoRA), Anima Turbo v1.1, NovaAnime XL v19 + IP-Adapter + OpenPose ControlNet, MiniMax H3 (video), Wan 2.2 TI2V 5B (video, 24 Nov), Stable Audio 3 small (effects), Z-Image Turbo, FLUX.2 klein 4B, LTX-2.3 distilled GGUF + Gemma 3 12B GGUF (lip sync), FILM smoothing. The user's S3 character LoRAs are not part of this project.
+- Model sets: MOSS (+ edit LoRA, colour/depth control LoRA), Anima Turbo v1.1, NovaAnime XL v19 + IP-Adapter + OpenPose ControlNet, MiniMax H3 (video; fl2va, and ref2va for reference to video, 21 GB, approved and downloaded 25 Nov, model only, no turbo LoRA), Wan 2.2 TI2V 5B (video, 24 Nov), Stable Audio 3 small (effects), Z-Image Turbo, FLUX.2 klein 4B, LTX-2.3 distilled GGUF + Gemma 3 12B GGUF (lip sync), FILM smoothing. The user's S3 character LoRAs are not part of this project.
 - MiniMax H3 and MOSS don't fit together: switching between them without `/free` filled the 12 GB card and left 4 GB of memory (a MOSS edit ran 15+ min). Carry-on frees ComfyUI before and after its MOSS edit.
 
 ## Ollama
@@ -93,26 +93,25 @@ streamed, frozen-clip check, one set of delete routes and a right count, templat
 ComfyUI-GGUF pinned and checked. 538 automatic tests in the Linux shell, all passing apart from the Windows-only ones;
 browser click-throughs and the Windows self-check not run yet.
 
-## Real check of the carry-on fixes (25 Nov 2026, request 147, still running at handover)
-Made-up only, in a test copy: `small-tests` part `carry_fixes` (`app\realcheck3.py` `_carry_fixes_test`); pictures in
-`logs\small-tests-20261125-0710`, the test copy's log in `logs\smalltests-20261125-071011\logs` (events `carry_start`,
-`fresh_start`, `carry_on_check` with every measure). Self-check 148 queued after it.
-- Animated still ("the baby blinking", made-up baby): passed; looked at: same baby, a blink, same colours, nobody added.
-- Zoom out from a close-up with one face: no new start picture; a guest at the back counted as a third person of the
-  scene, so MOSS was asked for three people. Vyru's check caught the stranger and kept the clip for review. Fixed in
-  72d6a79 (guests far behind stay known but aren't in the scene); rerun with parts `["carry_fixes:closeups"]`.
-- Close-up of hands: stuck. Its MOSS start picture (ComfyUI prompt 66) ran 30+ min with no progress (normally ~1 min);
-  the step's retry (prompt 67) waits behind it. Claude's interrupt of prompt 66 was refused by a safety rule; the user
-  can cancel it in ComfyUI's queue, or the run times out on its own. Possibly linked: Claude closed the user's Vyru
-  window (restart with the new code) while this test was running; the test copy then found ComfyUI not answering.
-- Still to come in this run: three carry-ons of 10 s in a row (drift measured against the upload).
-- Fixes found while preparing it (in 3416d82): guests far behind aren't main people (also for "someone new joins"); a
-  body without a face triggers the new start picture; side-on faces judged when the video showed its people side-on;
-  skin and body measured from side-on views too.
+## Real checks of the carry-on fixes and the characters tests (25 Nov 2026, runs 147–152)
+Details in `docs\build\test-reports.md`; pictures in `logs\small-tests-20261125-0710`, `-0910`, `-1052`.
+- Fixed on the way: MOSS within 3 MP on 12 GB (a two-person start picture hung for 30+ min; ccc5fc7); a ComfyUI time
+  limit stops Vyru's own prompt by its id; carry-on MOSS steps time out after 10 min; a real check keeps every new start
+  picture tried (`app.keep_tries`, 78526db). Self-check 148: 546 passed, 0 failed.
+- Animated still: passed. Close-ups ("zoom out"): fail — MOSS draws generic people from the words, never the video's,
+  so the new start picture is always rejected and the video model invents the missing person (Vyru's check catches it).
+- Three carry-ons in a row: faces drift 0.89 → 0.72 → 0.63 → 0.55, colours warm up; Vyru's check passes the faces (slow
+  drift stays under its limits; colours are compared with each piece's start, not the upload).
+- Characters: Grounding DINO finds a dog or "the green dragon" by name in every frame; Vyru itself finds nobody to check
+  in them. CCIP tells a cartoon character from a lookalike (0.01–0.04 vs 0.18); for the dog and dragon neither CCIP nor
+  SigLIP separates a lookalike once the pose changes. Colour check false alarm on an asked-for umbrella.
+- H3 end-pinning (AddGuide at the last frame, fl2va): no help (MOSS never made a better end; the clip started from the pin).
+- H3 reference to video (ref2va, 20 steps, 3–4 min per 5 s): better faces than fl2va on a carry-on (0.84/0.78 vs
+  0.77/0.71), colours kept, the same pair recognisable in a new place; but it pushes in or cuts to a close-up although a
+  still camera was asked for.
 
 ## Next build: characters (agreed 25 Nov 2026; tests first)
-Order: finish request 147 (and the closeups rerun) → tests on made-up material → show the H3 reference model's file,
-size and source for approval → one build.
+Order: tests done (runs 147–152, above) → the user decides what the build takes from them → one build.
 - Tests first: the carry-on checks on a made-up cartoon, a made-up dog and a made-up creature (animals and creatures
   matched by whole-body look; creatures can be found by name, e.g. "the green dragon"); H3 reference mode (ComfyUI's
   `MiniMaxH3ReferenceToVideo`, up to 9 reference pictures; it needs the `ref2va` model, not the installed `fl2va`, so a
@@ -136,7 +135,10 @@ size and source for approval → one build.
 - Unblurring a deliberately blurred face needs a clear photo of the same person (reference-based fix: MOSS now, or PuLID-Flux / HonestFace later). Other options looked at: PhotoDeblur (camera shake only), CodeFormer, HYPIR, InstantIR, LucidFlux (FLUX.1-dev licence, heavy), SUPIR.
 
 ## Waiting for the user
-- Cancel the stuck MOSS picture in ComfyUI's queue (request 147, see above), or let it time out.
+- Decide from the 25 Nov results (proposed by Claude, not decided): H3 reference mode instead of the MOSS new start
+  picture for "zoom out"/"show everyone" and new places; a 3-carry-on chain test with ref2va (asking for one continuous
+  shot) to see if it stops the drift; drop end-pinning; head crops (and maybe Gemma) for animals and creatures; a drift
+  limit against the upload's own likeness and colours.
 - In Settings, update the SketchUp add-on to 1.4 and restart SketchUp. (BuildHelper was started and Vyru restarted
   with the new code by Claude on 25 Nov.)
 - Try pictures and videos in the restarted Vyru (24 Nov): carry-on with its own sound, the new Videos page, crop, delete.
@@ -144,6 +146,8 @@ size and source for approval → one build.
 - A real game during a job.
 
 ## Known limits
+- MOSS can't redraw specific people from their sheets (it draws generic people from the words); faces in its "new start
+  picture" never match. H3 reference mode can.
 - Carry on: faces smaller than 80 px in a new piece aren't judged (wide shots; the people count still runs). Hands and fingers aren't measured. The whole-person and colour limits are first values, not yet tried on real clips. A made-up animated clip's own faces drift (the test upload's animate check failed 4 of 5 frames), so a video Vyru made can carry slightly different faces into the people list.
 - People in 3D: the pose from words is weak ("arms crossed" came out with the arms out); bodies have no hair or clothes (MakeHuman's asset pack would be another download).
 - The face measure is weak when the face looks down (0.25 for a clearly matching face).
@@ -155,10 +159,12 @@ size and source for approval → one build.
 
 ## How to work on the PC
 - The chat's device shell is a Linux VM that sees only `C:\Vyru` (after the user adds the folder). It can run the automatic tests (`python3 -m unittest tests.<module>`, ffmpeg and onnxruntime are there): one call lasts at most 3 min and background processes end with it, so long modules run class by class; it has about 4 GB of memory (the story test runs out) and no `tokenizers` or `rapidocr` (two installed-model tests error there). Ask for delete permission on `C:\Vyru` at the start of a session (Git needs it). The safety check refused access to ComfyUI's own log folder — don't ask again. ComfyUI's queue can be read in the built-in browser at `http://127.0.0.1:8188/queue`.
-- Windows work goes through the build helper (`BuildHelper.bat`, user starts it): `inbox\NN-name.request` with `{"run": "selfcheck"|"realcheck"|"check-installed"|"setup"}`; output `logs\helper-NN-name.txt`, exit code in `inbox\NN-name.done`. A real check that finds Vyru open waits and retries every minute. Modes via `inbox\realcheck-mode.json` (consumed per run): parts (`{"mode": "parts", "parts": [...]}`), writing, guides, serve, heat, quality, node-info, node-details (`names`), node-install / node-install-direct (approved nodes only), games, comfy-templates (`want`), sketchup, marks (calibration set `C:\Vyru\calibration`), aitoolkit (read-only), aitoolkit-test (the 12 GB training test), design-files (3D exports, no card), design-look (3D designs, pictures to `logs\design-look-<time>`), small-tests (`parts`: home, books, videos, mic, person, carry, people, everyday, wan; runs while Vyru is open, taking turns with its jobs for the card; pictures to `logs\small-tests-<time>`), serve-sandbox (`minutes`; a seeded made-up test copy at `http://127.0.0.1:8795/` beside the open Vyru; `inbox\stop-serve` ends it), find-programs (read-only: where ComfyUI and Ollama start from), mpfb-info (read-only), tidy-tests. Last request number: 148 (147 the carry-on real check, 148 a self-check after it). Windows self-check 146: 534 passed, 1 failed (Setup's output lost Windows lines; fixed in 8e43b3e).
+- Windows work goes through the build helper (`BuildHelper.bat`, user starts it): `inbox\NN-name.request` with `{"run": "selfcheck"|"realcheck"|"check-installed"|"setup"}`; output `logs\helper-NN-name.txt`, exit code in `inbox\NN-name.done`. A real check that finds Vyru open waits and retries every minute. Modes via `inbox\realcheck-mode.json` (consumed per run): parts (`{"mode": "parts", "parts": [...]}`), writing, guides, serve, heat, quality, node-info, node-details (`names`), node-install / node-install-direct (approved nodes only), games, comfy-templates (`want`), sketchup, marks (calibration set `C:\Vyru\calibration`), aitoolkit (read-only), aitoolkit-test (the 12 GB training test), design-files (3D exports, no card), design-look (3D designs, pictures to `logs\design-look-<time>`), small-tests (`parts`: home, books, videos, mic, person, carry, people, everyday, wan; runs while Vyru is open, taking turns with its jobs for the card; pictures to `logs\small-tests-<time>`), serve-sandbox (`minutes`; a seeded made-up test copy at `http://127.0.0.1:8795/` beside the open Vyru; `inbox\stop-serve` ends it), find-programs (read-only: where ComfyUI and Ollama start from), mpfb-info (read-only), tidy-tests. Last request number: 152 (149 and 152 small-tests, 150 check-installed, 151 setup for the ref2va download). Small-tests parts added: `characters` (`:cartoon`, `:dog`, `:creature`, `:anchors`, `:ref2va`; ref2va only by name). Windows self-check 146: 534 passed, 1 failed (Setup's output lost Windows lines; fixed in 8e43b3e).
 - The page script can be checked without a browser: `node tests\js\core_checks.js` (a made-up page around core.js).
 - Computer use on PC one works through the desktop app (File Explorer, Command Prompt and Terminal at click level): Claude starts BuildHelper.bat / Vyru.bat by double-click; on 25 Nov the console's X closed Vyru (the taskbar's terminal icon shows both console windows). Closing Vyru may take down the ComfyUI it started.
 - Editing in `C:\Vyru` while a Windows self-check runs can mix old and new code: work in a clone in the shell's home (`git clone $HOME/mnt/Vyru $HOME/vw`, faster tests too), then `git pull --ff-only $HOME/vw main` in `C:\Vyru` when the helper is between runs. Vyru's page can be driven in the built-in browser at `http://127.0.0.1:8790/`.
 - Pushing to GitHub: through the GitHub plugin (add_repo `lahejh/vyru`, push), not from the PC (no sign-in there): check `git ls-files -ci --exclude-standard` is empty; `git bundle create` into `backups\`; stage it; push from the workspace clone; delete the bundle.
 - Moving code: workspace clone (bundle from the PC); `git bundle create <base>..main` with a unique file name; device_commit_files to `backups\sync-in.bundle`; compare sha256; fetch `+main:refs/remotes/sync/main`; fast-forward; delete the bundle (its own command). Don't sync while a helper run is going.
+- If ComfyUI exits (Comfy Desktop shows "ComfyUI exited unexpectedly"), its own Restart ComfyUI button brings it back
+  (computer use, Comfy Desktop granted on 25 Nov); Vyru's own start of the .exe doesn't restart a crashed server.
 - The PC's database is in WAL mode: copy `vyru.db` and `vyru.db-wal` to /tmp before reading.

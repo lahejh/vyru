@@ -2,6 +2,36 @@
 
 Every full and wider test of Vyru, newest first, in one file (folded together on 23 Nov 2026). Made-up material only.
 
+## Carry-on fixes and the characters tests — real checks, 25 Nov 2026 (runs 147–152)
+
+Made-up material only, in test copies wiped afterwards; Claude looked at every picture (`logs\small-tests-20261125-0710`,
+`-0910`, `-1052`). Windows self-check 148: 546 passed, 0 failed (5 browser tests skipped).
+
+- Animated still ("the baby blinking"): passed — same baby, one blink, same colours, nobody added.
+- MOSS start picture for two people hung (step 2 of 30 for over half an hour, twice): three 1 MP pictures and a 1 MP
+  result don't fit on 12 GB. Fixed (ccc5fc7): MOSS stays within 3 MP in all; a time limit stops Vyru's own ComfyUI
+  prompt by its id; a lighter retry makes MOSS's pictures smaller. It now takes about 55 s.
+- Close-ups ("zoom out" from one face, and from hands only): fail. All six MOSS start pictures (kept since 78526db)
+  draw new, generic people from the words (often in a park or an office), never the video's people, so each is
+  rejected; the video model then invents the missing person. Vyru's check caught it every time (kept for review).
+- Three 10 s carry-ons in a row: the drift reproduced — likeness 0.89 → 0.72 → 0.63 → 0.55 (woman), 0.89 → 0.64 →
+  0.56 → 0.50 (man); faces older and sharper, a striped top, colours warmer each time, water turned amber. Vyru's
+  check passed the faces and flagged body/clothes in 1 of 12 frames only: slow drift goes under its limits.
+- Characters (Vyru finds no people in a dog or a dragon, so its check passes them unchecked): Grounding DINO found
+  each by name in every frame (0.93–0.95). Cartoon: CCIP tells her from a lookalike clearly (0.01–0.04 against 0.18);
+  her eyes went from black to teal; the colour check flagged the asked-for red umbrella (a false alarm). Dog and
+  dragon: the whole-body measures do not tell the same one from a lookalike once the pose changes (dog CCIP 0.02–0.06,
+  lookalike 0.02; dragon SigLIP 0.94–0.98, lookalike 0.95). Both stayed themselves by eye; the dog's face markings
+  shifted a little, the dragon's wings glitched once when spreading.
+- H3 end-pinning (MiniMaxH3AddGuide at the last frame, installed fl2va model): no help. MOSS never brought a piece's
+  end back closer to the people (each try had strangers), and the anchored clip started from the pin, not its first
+  frame (joins 26–29 against 3.5 plain). Plain 0.77 → 0.62 → 0.59; pinned 0.72 → 0.55 → 0.57.
+- H3 reference to video (ref2va, approved download, ComfyUI's R2V example, 20 steps, 3–4 min for 5 s), with each
+  person's three clearest views from the video: from the start frame 0.85 / 0.75 (fl2va 0.77 / 0.71), from the last
+  second as a clip 0.84 / 0.78; the same pair in a new place (a park) is clearly them by eye (0.61 / 0.54 in the new
+  light). Colours stayed. But it pushes in to a close-up, or cuts to one, although the words asked for a still camera.
+- ComfyUI exited once (exit code 3) during the dog test; Claude restarted it from Comfy Desktop's own button.
+
 ## Code review fixes — 25 Nov 2026 (automatic tests; Windows self-check waiting)
 
 The fixes from the code reviews of 24 Nov, built in one go overnight with the user's go-ahead. Each comes with a test
