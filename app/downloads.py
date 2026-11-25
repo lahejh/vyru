@@ -112,6 +112,13 @@ CATALOG += [
     Item(29, "Wan text reader (umT5 XXL, fp8)", "comfy", "", "Apache 2.0", repo="Comfy-Org/Wan_2.1_ComfyUI_repackaged",
          files=("split_files/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",)),
 ]
+# Approved 25 Nov 2026 (the user): MiniMax H3's reference-to-video model, for the characters build's tests (up to 9
+# reference pictures and 3 reference videos). The same repo and licence as the installed H3; its text reader and VAEs
+# are already here. ComfyUI's R2V example runs it without the turbo LoRA (20 steps), so the LoRA isn't fetched.
+CATALOG += [
+    Item(30, "MiniMax H3 reference to video (ref2va)", "comfy", "", "MiniMax H3 community licence",
+         repo="Comfy-Org/MiniMax-H3", files=("diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors",)),
+]
 # where a repo's own folders map onto ComfyUI's (files kept in ComfyUI's folder of that name)
 COMFY_FOLDERS = {"split_files/diffusion_models": "diffusion_models", "split_files/text_encoders": "text_encoders",
                  "split_files/vae": "vae", "distilled": "unet", "text_encoders": "text_encoders", "vae": "vae"}

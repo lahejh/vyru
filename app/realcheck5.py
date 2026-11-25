@@ -8,6 +8,9 @@ the test copy that is wiped afterwards; pictures go to logs\\small-tests-<time> 
 - anchors: MiniMax H3 with the installed model, three 5 s pieces in a row from the made-up cafe pair, plain (each
   piece starts from the last one's end) against pinned (each piece's end anchored with MiniMaxH3AddGuide to a checked
   picture: its draft's last frame with the faces brought back by MOSS). Does pinning stop the drift?
+- ref2va (after its approved download): MiniMax H3's reference-to-video model with the cafe pair's own reference
+  pictures. Does it carry on smoothly from the upload (its start frame, or its last second as a clip, anchored at
+  frame 0), or does it only suit new scenes (the same pair somewhere new)? ComfyUI's own R2V example settings.
 """
 from __future__ import annotations
 
@@ -59,6 +62,7 @@ BRING_BACK = ("Keep Picture 1 exactly as it is: same pose, framing, camera angle
 
 def characters_test(app, api, run, files_of, items_of, report, say, out, pid,
                     scenes=("cartoon", "dog", "creature", "anchors")) -> None:
+    """ref2va runs only when asked for by name ("characters:ref2va"): it needs the approved download first."""
     for key in scenes:
         if key in SUBJECTS:
             try:
@@ -70,6 +74,11 @@ def characters_test(app, api, run, files_of, items_of, report, say, out, pid,
             _anchors(app, run, files_of, report, say, out, pid)
         except Exception as e:  # noqa: BLE001
             report(False, f"Anchors: {type(e).__name__}: {str(e)[:300]}")
+    if "ref2va" in scenes:
+        try:
+            _ref2va(app, run, report, say, out, pid)
+        except Exception as e:  # noqa: BLE001
+            report(False, f"Reference to video: {type(e).__name__}: {str(e)[:300]}")
 
 
 # ------------------------------------------------------------------ whole-body measures (no fixed lists)
@@ -201,6 +210,60 @@ def _subject(app, api, run, files_of, items_of, report, say, out, pid, key, spec
            f"measures [least, median, most]: {json.dumps(got)}")
 
 
+# ------------------------------------------------------------------ the cafe pair: measures shared by anchors and ref2va
+
+def cafe_pair(app, work: Path) -> dict:
+    """The made-up cafe upload of the earlier carry-on tests, its people and a clear start frame at its end."""
+    from . import media
+    from . import video_people as vp
+    from .video_blocks import _size
+    made = sorted((app.paths.root / "logs").glob("small-tests-*/carry_upload.mp4"))
+    if not made:
+        raise RuntimeError("no made-up upload from an earlier carry-on test")
+    work.mkdir(parents=True, exist_ok=True)
+    upload = work / "made_up_upload.mp4"
+    shutil.copyfile(made[-1], upload)
+    dur = media.probe(app, upload)["duration"]
+    people = vp.people_of_video(app, upload, None, None)
+    scene = vp.scene_people(people)
+    start, at = vp.clear_frame_before(app, upload, dur, work / "start.png", duration=dur)
+    w, h = _size(start, "normal")
+    return {"upload": upload, "dur": dur, "people": people, "scene": scene, "names": [p["name"] for p in scene],
+            "sheets": [p["sheet"] for p in scene][:2], "people_file": Path(people["folder"]) / "people.json",
+            "start": start, "at": at, "w": w, "h": h}
+
+
+def measure_people(app, clip: Path, cafe: dict, work: Path, out: Path, name: str) -> dict:
+    """8 frames of a clip against the cafe pair: likeness per person, frames with both, strangers."""
+    from . import media
+    from . import video_people as vp
+    frames = media.sample_frames(app, clip, work / f"frames_{name}", n=8)
+    rep = vp.check_frames(app, frames, cafe["people"], None, None, end_matters=False)
+    like = {}
+    for r in rep["rows"]:
+        for who, s_ in r["scores"].items():
+            if who != "someone else":
+                like.setdefault(who, []).append(s_)
+    vp.contact_sheet(frames, out / f"{name}.jpg", width=384, columns=4)
+    return {"like": {x: round(float(np.mean(like[x])), 3) if x in like else None for x in cafe["names"]},
+            "both": sum(1 for r in rep["rows"] if all(x in r["scores"] for x in cafe["names"])),
+            "strangers": sum(r["unknown"] for r in rep["rows"]), "frames": len(frames)}
+
+
+def frame_gap(a: Path, b: Path) -> float:
+    """How different two frames are (mean of absolute differences, 0-255)."""
+    from .checks import measures as m
+    x = np.asarray(m.load_rgb(a).convert("RGB").resize((256, 160)), dtype=np.float32)
+    y = np.asarray(m.load_rgb(b).convert("RGB").resize((256, 160)), dtype=np.float32)
+    return round(float(np.abs(x - y).mean()), 1)
+
+
+def first_frame(app, clip: Path, out: Path) -> Path:
+    from . import media
+    media.run_ffmpeg(app, ["-i", str(clip), "-frames:v", "1", str(out)])
+    return out
+
+
 # ------------------------------------------------------------------ anchors: pinning a piece's end
 
 def _register_piece_block() -> None:
@@ -262,31 +325,19 @@ def _register_piece_block() -> None:
 
 def _anchors(app, run, files_of, report, say, out, pid) -> None:
     from . import media
-    from . import video_people as vp
-    from .checks import measures as m
-    from .video_blocks import _size, motion_prompt
-    made = sorted((app.paths.root / "logs").glob("small-tests-*/carry_upload.mp4"))
-    if not made:
-        raise RuntimeError("no made-up upload from an earlier carry-on test")
+    from .video_blocks import motion_prompt
     _register_piece_block()
     work = app.paths.cache / "anchors_test"
-    work.mkdir(parents=True, exist_ok=True)
-    upload = work / "made_up_upload.mp4"
-    shutil.copyfile(made[-1], upload)
-    dur = media.probe(app, upload)["duration"]
-    people = vp.people_of_video(app, upload, None, None)
-    scene = vp.scene_people(people)
-    names = [p["name"] for p in scene]
-    sheets = [p["sheet"] for p in scene][:2]
-    people_file = Path(people["folder"]) / "people.json"
-    start, at = vp.clear_frame_before(app, upload, dur, work / "start.png", duration=dur)
-    w, h = _size(start, "normal")
-    say(f"INFO  Anchors: made-up cafe upload {dur:.1f} s, start at {at:.2f} s, {w}x{h}, people in the scene {names}")
+    cafe = cafe_pair(app, work)
+    upload, start, w, h, names = cafe["upload"], cafe["start"], cafe["w"], cafe["h"], cafe["names"]
+    say(f"INFO  Anchors: made-up cafe upload {cafe['dur']:.1f} s, start at {cafe['at']:.2f} s, {w}x{h}, people in the "
+        f"scene {names}")
 
     def piece(k, first, pin, draft=None):
         params = {"work": str(work / f"{'pinned' if pin else 'plain'}_{k}"), "first": str(first), "w": w, "h": h,
                   "seed": CAFE_SEEDS[k], "prompt": motion_prompt(CAFE_MOVES[k], "still", people=True) + " " + CAFE,
-                  "pin": pin, "draft": str(draft) if draft else None, "people": str(people_file), "sheets": sheets}
+                  "pin": pin, "draft": str(draft) if draft else None, "people": str(cafe["people_file"]),
+                  "sheets": cafe["sheets"]}
         job, secs = run(app.jobs.create(f"made-up anchor piece {k + 1}", [{"name": "Piece", "block": "test.h3_piece",
                                                                            "params": params}], "heavy", project_id=pid,
                                         start_now=True), limit=2 * 3600)
@@ -297,24 +348,9 @@ def _anchors(app, run, files_of, report, say, out, pid) -> None:
         return res, secs
 
     def measure(clip, name):
-        frames = media.sample_frames(app, clip, work / f"frames_{name}", n=8)
-        rep = vp.check_frames(app, frames, people, None, None, end_matters=False)
-        like = {}
-        for r in rep["rows"]:
-            for who, s in r["scores"].items():
-                if who != "someone else":
-                    like.setdefault(who, []).append(s)
-        vp.contact_sheet(frames, out / f"an_{name}.jpg", width=384, columns=4)
-        return {"like": {x: round(float(np.mean(like[x])), 3) if x in like else None for x in names},
-                "both": sum(1 for r in rep["rows"] if all(x in r["scores"] for x in names)),
-                "strangers": sum(r["unknown"] for r in rep["rows"]), "frames": len(frames)}
+        return measure_people(app, clip, cafe, work, out, f"an_{name}")
 
-    def gap(a: Path, b: Path) -> float:
-        """How different two frames are (mean of absolute differences, 0-255)."""
-        x = np.asarray(m.load_rgb(a).convert("RGB").resize((256, 160)), dtype=np.float32)
-        y = np.asarray(m.load_rgb(b).convert("RGB").resize((256, 160)), dtype=np.float32)
-        return round(float(np.abs(x - y).mean()), 1)
-
+    gap = frame_gap
     base = measure(upload, "0_upload")
     say(f"INFO  Anchors: the upload against its own people: {base}")
     chains = {}
@@ -326,8 +362,7 @@ def _anchors(app, run, files_of, report, say, out, pid) -> None:
             clip = Path(res["files"][0])
             shutil.copyfile(clip, out / f"an_{mode}_{k + 1}.mp4")
             ends = media.last_frame(app, clip, work / f"{mode}_{k + 1}_end.png")
-            begins = work / f"{mode}_{k + 1}_begin.png"
-            media.run_ffmpeg(app, ["-i", str(clip), "-frames:v", "1", str(begins)])
+            begins = first_frame(app, clip, work / f"{mode}_{k + 1}_begin.png")
             if prev_end is not None:   # the join as you see it: the last piece's real end, this piece's start
                 joins.append(gap(prev_end, begins))
             prev_end = ends
@@ -357,3 +392,132 @@ def _anchors(app, run, files_of, report, say, out, pid) -> None:
            "Anchors, likeness per person, upload → pieces 1, 2, 3: " + "; ".join(lines)
            + f"; both seen plain {[r['both'] for r in chains['plain']['rows']]} pinned {[r['both'] for r in chains['pinned']['rows']]} "
            f"of 8; strangers {strangers}; least likeness plain {worst['plain']:.3f}, pinned {worst['pinned']:.3f}")
+
+
+# ------------------------------------------------------------------ ref2va: reference to video (after its download)
+
+H3_REF_UNET = "minimax_h3_ref2va_pruned_int8_convrot.safetensors"   # approved download, 25 Nov 2026 (catalogue 30)
+REF_STEPS = 20   # ComfyUI's R2V example: 20 steps without the turbo LoRA (references hold better)
+
+
+def r2v_graph(n_refs: int, seconds: float, width: int, height: int, guide: str | None = None) -> dict:
+    """ComfyUI's "MiniMax H3: Reference to Video" example in API format: up to 9 reference pictures (Picture 1..n in
+    the prompt), 20 steps, res_multistep. guide: "image" anchors a picture at frame 0 (where the new part starts),
+    "clip" anchors a short clip (the upload's last second) at frame 0 with MiniMaxH3AddGuide."""
+    from .graphs import H3_AUDIO_VAE, H3_CLIP, H3_FPS, H3_VAE, PROMPT, SAVE_VIDEO, _n, h3_length
+    if not 1 <= n_refs <= 9:
+        raise ValueError("H3 takes one to nine reference pictures")
+    g: dict[str, dict] = {}
+    for i in range(n_refs):   # LoadImage nodes first and in order: they are filled with the pictures in this order
+        g[f"4{i}"] = _n("LoadImage", f"Picture {i + 1}", image=f"vyru_ref_{i + 1}.png")
+    if guide == "image":
+        g["30"] = _n("LoadImage", "Start", image="vyru_start.png")
+    g["1"] = _n("UNETLoader", unet_name=H3_REF_UNET, weight_dtype="default")
+    g["4"] = _n("CLIPLoader", clip_name=H3_CLIP, type="minimax", device="default")
+    g["5"] = _n("VAELoader", "Video VAE", vae_name=H3_VAE)
+    g["6"] = _n("VAELoader", "Audio VAE", vae_name=H3_AUDIO_VAE)
+    g["10"] = _n("MiniMaxH3ReferenceToVideo", "References", clip=["4", 0], prompt=PROMPT, width=width, height=height,
+                 length=h3_length(seconds), ref_image_size="match", vae=["5", 0], audio_vae=["6", 0],
+                 **{f"ref_images.ref_image_{i}": [f"4{i}", 0] for i in range(n_refs)})
+    cond = ["10", 0]
+    if guide == "clip":
+        g["32"] = _n("LoadVideo", "Last second", file="vyru_last_second.mp4")
+        g["33"] = _n("GetVideoComponents", video=["32", 0])
+    if guide:
+        g["31"] = _n("MiniMaxH3AddGuide", "Start here", positive=cond, latent=["10", 1], frame_idx=0, vae=["5", 0],
+                     image=["30", 0] if guide == "image" else ["33", 0])
+        cond = ["31", 0]
+    g["11"] = _n("RandomNoise", noise_seed=42)
+    g["12"] = _n("BasicGuider", model=["1", 0], conditioning=cond)
+    g["13"] = _n("KSamplerSelect", sampler_name="res_multistep")
+    g["14"] = _n("BasicScheduler", model=["1", 0], scheduler="simple", steps=REF_STEPS, denoise=1.0)
+    g["15"] = _n("SamplerCustomAdvanced", noise=["11", 0], guider=["12", 0], sampler=["13", 0], sigmas=["14", 0],
+                 latent_image=["10", 1])
+    g["16"] = _n("VAEDecode", samples=["15", 0], vae=["5", 0])
+    g["17"] = _n("VAEDecodeAudio", samples=["15", 0], vae=["6", 0])
+    g["18"] = _n("CreateVideo", images=["16", 0], audio=["17", 0], fps=float(H3_FPS))
+    g["19"] = _n("SaveVideo", video=["18", 0], filename_prefix="video/vyru_ref", **SAVE_VIDEO)
+    return g
+
+
+def _register_ref_block() -> None:
+    from .blocks import REGISTRY, register, run_comfy
+    if "test.h3_ref" in REGISTRY:
+        return
+
+    @register("test.h3_ref", "Test: H3 from references", "System", "heavy", "comfyui",
+              "Real check only, made-up material: one 5 s MiniMax H3 clip from reference pictures.")
+    def _ref(ctx, params):
+        from .video_blocks import _free_comfy
+        guide = params.get("guide")
+        g = r2v_graph(len(params["refs"]), 5, int(params["w"]), int(params["h"]), guide)
+        images = list(params["refs"]) + ([params["start"]] if guide == "image" else [])
+        if guide == "clip":
+            g["32"]["inputs"]["file"] = ctx.app.comfy.upload_file(params["clip"], "vyru_last_second.mp4")
+        _free_comfy(ctx)   # the fl2va model and this one don't both fit
+        t0 = time.time()
+        got, _ = run_comfy(ctx, g, prompt=params["prompt"], seed=int(params["seed"]), images=images, poll=2.0,
+                           timeout=3 * 3600)
+        _free_comfy(ctx)
+        clip = next(f for f in got if f.lower().endswith(".mp4"))
+        return {"files": [clip], "secs": round(time.time() - t0, 1)}
+
+
+def _ref2va(app, run, report, say, out, pid) -> None:
+    from . import media
+    from .video_blocks import motion_prompt
+    _register_ref_block()
+    work = app.paths.cache / "ref2va_test"
+    cafe = cafe_pair(app, work)
+    refs, tags = [], []
+    for k, p in enumerate(cafe["scene"][:2], 1):   # each person's clearest views: face, side, body (3 each at most)
+        mine = [r for r in p["references"]][:3]
+        tags.append(f"<Subject {k}> is the person in " + " and ".join(f"<Picture {len(refs) + i + 1}>" for i in range(len(mine))))
+        refs += mine
+    if not refs:
+        raise RuntimeError("no reference pictures of the made-up pair")
+    for i, r in enumerate(refs, 1):
+        shutil.copyfile(r, out / f"rv_ref_{i}{Path(r).suffix}")
+    who = ". ".join(tags) + "."
+    last = work / "last_second.mp4"   # the 22 frames up to the clear start frame (the upload ends on black)
+    media.run_ffmpeg(app, ["-ss", f"{max(0.0, cafe['at'] - 22 / 24):.3f}", "-i", str(cafe["upload"]), "-frames:v", "22",
+                           "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-r", "24", str(last)])
+    carry = motion_prompt(CAFE_MOVES[0], "still", people=True)
+    cases = [
+        ("1_start_frame", "image", f"{who} {CAFE} {carry}"),
+        ("2_last_second", "clip", f"{who} {CAFE} {carry}"),
+        ("3_new_place", None, f"{who} The same two people walk side by side along a path in a sunny park, talking "
+                              f"and smiling. The camera follows them. Natural, smooth movement. Everyone keeps the same "
+                              f"face, hair, skin tone, body and clothes throughout."),
+    ]
+    rows = {}
+    base = measure_people(app, cafe["upload"], cafe, work, out, "rv_0_upload")
+    for name, guide, prompt in cases:
+        params = {"refs": refs, "guide": guide, "start": str(cafe["start"]), "clip": str(last), "prompt": prompt,
+                  "seed": CAFE_SEEDS[0], "w": cafe["w"], "h": cafe["h"]}
+        job, secs = run(app.jobs.create(f"made-up reference clip {name}", [{"name": "Clip", "block": "test.h3_ref",
+                                                                             "params": params}], "heavy", project_id=pid,
+                                        start_now=True), limit=3 * 3600)
+        res = job["steps"][0].get("result") or {}
+        if job["state"] != "done" or not res.get("files"):
+            report(False, f"Reference to video {name}: didn't finish ({job['state']}: {job.get('error_plain')})")
+            continue
+        clip = Path(res["files"][0])
+        shutil.copyfile(clip, out / f"rv_{name}.mp4")
+        got = measure_people(app, clip, cafe, work, out, f"rv_{name}")
+        got["minutes"] = round(secs / 60, 1)
+        if guide:   # a carry-on: how its first frame meets the upload's last clear one
+            got["join"] = frame_gap(cafe["start"], first_frame(app, clip, work / f"{name}_begin.png"))
+        rows[name] = got
+        say(f"INFO  Reference to video {name}: {got}")
+    plain = sorted((app.paths.root / "logs").glob("small-tests-*/an_plain_1.mp4"))
+    if plain:   # the same start, move and seed with the installed fl2va model (the anchors test)
+        got = measure_people(app, plain[-1], cafe, work, out, "rv_fl2va_plain_1")
+        got["join"] = frame_gap(cafe["start"], first_frame(app, plain[-1], work / "fl2va_begin.png"))
+        rows["fl2va"] = got
+    worst = {k: min((v for v in r["like"].values() if v is not None), default=0.0) for k, r in rows.items()}
+    report(bool(rows) and all(r["strangers"] == 0 for r in rows.values()),
+           f"Reference to video, likeness per person (upload {base['like']}): "
+           + "; ".join(f"{k} {r['like']} both {r['both']}/8 strangers {r['strangers']}"
+                       + (f" join {r['join']}" if "join" in r else "") + (f" {r['minutes']} min" if "minutes" in r else "")
+                       for k, r in rows.items()) + f"; least likeness {worst}")

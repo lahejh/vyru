@@ -873,3 +873,26 @@ class CharactersRealCheck(Base):
         self.assertIn("'dog' found in 8/8 upload frames", reports[0][1])
         self.assertTrue((out / "ch_dog_crops.jpg").is_file())
         self.assertTrue((out / "ch_dog_b.png").is_file())
+
+    def test_reference_clips_follow_comfyuis_example(self):
+        from app import realcheck5
+        g = realcheck5.r2v_graph(6, 5, 832, 480, "clip")
+        self.assertEqual(g["14"]["inputs"]["steps"], 20)
+        self.assertEqual(g["1"]["inputs"]["unet_name"], "minimax_h3_ref2va_pruned_int8_convrot.safetensors")
+        self.assertEqual([k for k in g["10"]["inputs"] if k.startswith("ref_images.")],
+                         [f"ref_images.ref_image_{i}" for i in range(6)])
+        self.assertEqual(g["31"]["inputs"]["image"], ["33", 0])
+        self.assertEqual(g["12"]["inputs"]["conditioning"], ["31", 0])
+        self.assertNotIn("31", realcheck5.r2v_graph(2, 5, 832, 480, None))
+        realcheck5._register_ref_block()
+        refs = [self.still(f"ref{i}.png") for i in range(3)]
+        start = self.still("start.png")
+        with mock.patch("app.modelcheck.check_graph"):
+            res = self.run_job("test.h3_ref", {"refs": refs, "guide": "image", "start": start, "clip": None,
+                                               "prompt": "<Subject 1> is the person in <Picture 1>", "seed": 101,
+                                               "w": 832, "h": 480}, "heavy")
+        self.assertTrue(Path(res["files"][0]).is_file())
+        graph = list(self.comfy.prompts.values())[-1]
+        loads = [graph[k]["inputs"]["image"] for k in ("40", "41", "42", "30")]
+        self.assertEqual(len(set(loads)), 4)          # three references and the start picture, each its own
+        self.assertEqual(graph["31"]["inputs"]["frame_idx"], 0)
