@@ -457,6 +457,20 @@ class People(unittest.TestCase):
         self.assertEqual([moss_edit(3, megapixels=0.6)[f"3{i}"]["inputs"]["megapixels"] for i in range(3)],
                          [0.6, 0.6, 0.6])                               # bringing a piece's end back: as before
 
+    def test_a_slow_drift_fails_the_piece(self):
+        """A real check (25 Nov 2026): faces drifted 0.89 -> 0.55 over three carry-ons and every frame passed the
+        face limit. A piece now fails when a person looks clearly less like them than in the video itself."""
+        rng = np.random.default_rng(5)
+        base = rng.normal(size=16)
+        vs = np.stack([(base + rng.normal(scale=0.25, size=16)) for _ in range(6)])
+        vs /= np.linalg.norm(vs, axis=1, keepdims=True)
+        own = float(((lambda s: (np.fill_diagonal(s, -1), s)[1])(vs @ vs.T)).max(axis=1).mean())
+        rows = lambda like: [{"scores": {"Person 1": like}} for _ in range(12)]   # noqa: E731
+        self.assertEqual(vp.drifted([("Person 1", vs)], rows(own - 0.05)), [])
+        got = vp.drifted([("Person 1", vs)], rows(own - 0.3))
+        self.assertEqual([g[0] for g in got], ["Person 1"])
+        self.assertEqual(vp.drifted([("Person 1", vs)], rows(own - 0.3)[:2]), [])   # too few frames to say
+
     def test_guests_far_behind_are_known_but_not_in_the_scene(self):
         """A real check, 25 Nov 2026: a guest at the back (faces about 40 px beside the pair's 110 px) was drawn into the
         new start picture as a third person."""

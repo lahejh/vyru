@@ -752,6 +752,31 @@ def _whole_person(img: Image.Image, face: dict, look: dict, store, torso_ok: boo
     return changed, measured
 
 
+# a face may look this much less like the person than the video's own pictures of them do (a real check, 25 Nov 2026:
+# the video itself 0.89; three carry-ons from the frame before 0.72 -> 0.63 -> 0.55, each passing the face limit;
+# from their own pictures 0.75-0.82)
+DRIFT_MARGIN = 0.2
+DRIFT_LEAST_FRAMES = 3
+
+
+def drifted(known: list, rows: list[dict]) -> list[tuple[str, float, float]]:
+    """People whose faces in a piece look clearly less like them than they do in the video itself: (name, the
+    piece's mean likeness, the video's own). The video's own is each kept face against the person's other kept faces."""
+    out = []
+    for name, vs in known:
+        got = [r["scores"][name] for r in rows if name in r["scores"]]
+        if len(got) < DRIFT_LEAST_FRAMES or len(vs) < 2:
+            continue
+        v = np.asarray(vs, np.float32)
+        sims = v @ v.T
+        np.fill_diagonal(sims, -1.0)
+        own = float(sims.max(axis=1).mean())
+        mean = float(np.mean(got))
+        if mean < own - DRIFT_MARGIN:
+            out.append((name, round(mean, 2), round(own, 2)))
+    return out
+
+
 def check_frames(app, frames: list[Path], people: dict, start_count: int | None, style: str | None = None,
                  end_matters: bool = True, allow_new: bool = False, start: Path | None = None) -> dict:
     """Frames of a new piece against the people of the video. A frame is wrong when it shows a face (big enough and
@@ -841,7 +866,9 @@ def check_frames(app, frames: list[Path], people: dict, start_count: int | None,
         rows.append(row)
     bad = [i for i, r in enumerate(rows) if r["bad"]]
     still = end_matters and frozen(seen)   # a whole piece checked (not one picture): it must move
-    ok = not bad and not still
+    # a slow drift passes every frame's face limit: the piece as a whole against the video's own likeness
+    drift = drifted(known, rows) if family == "realistic" and len(rows) > 1 else []
+    ok = not bad and not still and not drift
     matched_frames = sum(1 for r in rows if r["matched"])
     unsure = ok and bool(known) and face_models and matched_frames < min(3, len(rows))
     why = []
@@ -866,6 +893,9 @@ def check_frames(app, frames: list[Path], people: dict, start_count: int | None,
         if parts:
             why.append("The people changed: " + "; ".join(parts) + "." if (unknown_frames or extra_frames or changes)
                        else parts[0][0].upper() + parts[0][1:] + ".")
+        if drift:
+            why.append("The faces drifted from your video: " + "; ".join(
+                f"{n} looks {m:.2f} like them here, {o:.2f} in the video itself" for n, m, o in drift) + ".")
         if still:
             why.append("The new part doesn't move: the picture froze.")
     elif unsure:
@@ -874,7 +904,7 @@ def check_frames(app, frames: list[Path], people: dict, start_count: int | None,
     return {"ok": ok, "unsure": bool(unsure), "frames": len(rows), "judged": sum(1 for r in rows if r["faces"] or r["main"] is not None),
             "drifting": len(bad), "matched_frames": matched_frames, "extra_people_frames": extra_frames,
             "changed_frames": sum(1 for r in rows if r["changed"]), "colour_frames": sum(1 for r in rows if r["colours"]),
-            "frozen": bool(still),
+            "frozen": bool(still), "drift": drift,
             "scores": [r["scores"] for r in rows], "rows": rows, "why": why}
 
 
