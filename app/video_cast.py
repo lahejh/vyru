@@ -36,6 +36,8 @@ def build(app, item: dict) -> dict:
                       "kind": "character" if drawn else "person", "pictures": list(p.get("references") or []),
                       "sheet": p.get("sheet"), "vectors": p.get("vectors"), "seen": p.get("seen", 0),
                       "in_scene": bool(p.get("in_scene")), "private": not drawn})
+    if not drawn:
+        cards = [c for c in cards if not _animal_not_person(app, people, c)]
     cards += things(app, people)
     cards += named_things(app, people, old.get("named") or [])
     cast = {"version": CAST_VERSION, "video": str(video), "style": people.get("style"), "cards": cards,
@@ -130,6 +132,21 @@ THING_FRAMES = 6         # pictures looked through for things (Grounding DINO to
 NAMED_LEAST = 0.05       # a thing you named may be small (a glass, a ring)
 
 
+def _animal_not_person(app, people: dict, card: dict) -> bool:
+    """A face card whose whole-body picture shows an animal and no person (the face model read a beagle's face as a
+    person in run 160). False when it can't be measured."""
+    from .checks import measures as m
+    p = next((x for x in people.get("people") or [] if x["name"] == card["auto_name"]), None)
+    body = next((r for r in (p or {}).get("references") or [] if Path(r).name.endswith("_body.png")), None)
+    if not body or not Path(body).is_file() or not app.check_models.has("objects"):
+        return False
+    try:
+        labels = [d["label"] for d in m.objects(m.load_rgb(body), app.check_models, 0.4)]
+    except Exception:  # noqa: BLE001
+        return False
+    return "person" not in labels and any(x in ANIMAL_KINDS for x in labels)
+
+
 def _find_groups(app, people: dict, phrases, least: float = THING_LEAST) -> tuple[list, np.ndarray, list[list[int]]]:
     """Everything the words find in the video's clear pictures (Grounding DINO, big enough to matter), grouped by how
     alike the crops look (SigLIP 2). ([], [], []) without the measuring models."""
@@ -210,9 +227,10 @@ def named_things(app, people: dict, words: list[str]) -> list[dict]:
     return out
 
 
-WHAT_SYSTEM = """Say what animal or creature is in these pictures, in one to three everyday words for its kind, the
-way someone would talk about it (like "dog", "black cat", "green dragon"). No name and no breed.
-Reply with JSON only: {"what": "..."}"""
+WHAT_SYSTEM = """What kind of animal or creature is in these pictures? Give the everyday word for its kind, the way
+someone would talk about it ("dog", "cat", "horse", "dragon"), and separately its main colours. No name, no breed.
+Reply with JSON only: {"kind": "...", "colours": "..."}"""
+ANIMAL_KINDS = ("bird", "cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe")   # COCO's animals
 
 
 def what_is_it(app, pictures: list) -> str | None:
@@ -225,11 +243,12 @@ def what_is_it(app, pictures: list) -> str | None:
             return None
         raw = app.ollama.generate(model, "What is it?", system=WHAT_SYSTEM, json_format=True,
                                   images=[vp._b64(Path(p)) for p in pictures[:2]])
-        what = str((parse_json(raw) or {}).get("what") or "").lower()
+        got = parse_json(raw) or {}
+        what = str(got.get("kind") or got.get("what") or "").lower()   # the kind ("dog"), never only its colours
     except Exception as e:  # noqa: BLE001 - it keeps its number ("Animal 1")
         app.log.write("cast_what_failed", error=type(e).__name__)
         return None
-    return " ".join(re.findall(r"[a-z]+", what)[:3]) or None
+    return " ".join(re.findall(r"[a-z]+", what)[:2]) or None
 
 
 # checking an animal or creature in a carry-on (25 Nov 2026). Measured on a made-up beagle and green dragon: the same

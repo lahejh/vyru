@@ -90,7 +90,7 @@ class Cards(Base):
         with mock.patch("app.checks.measures.find_things", side_effect=lambda img, words, store, **k: dog + bird), \
                 mock.patch("app.checks.measures.image_vectors", side_effect=vec), \
                 mock.patch.object(self.app.ollama, "can_see", return_value=True), \
-                mock.patch.object(self.app.ollama, "generate", return_value='{"what": "Brown dog!"}') as asked:
+                mock.patch.object(self.app.ollama, "generate", return_value='{"kind": "Brown dog!", "colours": "brown and white"}') as asked:
             cast = self.cast({"again": True})
         animals = [c for c in cast["cards"] if c["kind"] == "animal"]
         self.assertEqual([(c["name"], c["what"]) for c in animals], [("Brown dog", "brown dog")])   # Gemma's word
@@ -102,6 +102,17 @@ class Cards(Base):
         two = video_cast._apply({"cards": [{"auto_name": "Animal 1", "what": "dog"}, {"auto_name": "Animal 2", "what": "dog"},
                                            {"auto_name": "Creature 1"}], "renamed": {}, "not_these": [], "same": []})
         self.assertEqual([c["name"] for c in two["cards"]], ["Dog 1", "Dog 2", "Creature 1"])
+
+    def test_a_dogs_face_read_as_a_person_gets_no_person_card(self):
+        from PIL import Image
+        body = Path(self.people["folder"]) / "person_1_body.png"
+        Image.new("RGB", (64, 64), (150, 100, 60)).save(body)
+        self.people["people"][0]["references"].append(str(body))
+        found = lambda img, store, conf, size=640: [{"label": "dog", "score": 0.9, "box": [0, 0, 60, 60]}]   # noqa: E731
+        with mock.patch.object(self.app.check_models, "has", side_effect=lambda *n: n == ("objects",)), \
+                mock.patch("app.checks.measures.objects", side_effect=found):
+            cast = self.cast({"again": True})
+        self.assertEqual([c["auto_name"] for c in cast["cards"] if c["kind"] == "person"], ["Person 2"])
 
     def test_a_thing_gets_a_card_when_you_name_it(self):
         from PIL import Image
