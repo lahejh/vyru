@@ -443,3 +443,5 @@ class PageScript(unittest.TestCase):
         core = (Path(__file__).resolve().parents[1] / "web" / "js" / "core.js").read_text(encoding="utf-8")
         body = core[core.index("function askText"):core.index("function railOn")]
         self.assertRegex(body, re.compile(r'e\.key === "Enter"\) \{ e\.preventDefault\(\);'))
+        box = core[core.index("function dialog"):core.index("function confirmRow")]
+        self.assertIn("if (openDialogs[openDialogs.length - 1] !== back) return;", box)   # Escape closes the top one only

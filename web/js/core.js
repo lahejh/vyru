@@ -155,15 +155,19 @@ function growBox(attrs, onEnter) {
 }
 
 // dialogs keep the keyboard inside until they close, then give it back
+const openDialogs = [];   // the top one answers Escape and Tab (a name box over Who's in this video? closed both)
 function dialog(el, first) {
   const before = document.activeElement;
   el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true");
   el.classList.add("dlg");
   const back = h("div", { class: "dlgback" }, el);
   back.addEventListener("pointerdown", (e) => { if (e.target === back) close(); });
-  const close = () => { back.remove(); document.removeEventListener("keydown", key, true); if (before && before.focus) before.focus(); };
+  const close = () => { back.remove(); document.removeEventListener("keydown", key, true);
+    const at = openDialogs.indexOf(back); if (at >= 0) openDialogs.splice(at, 1);
+    if (before && before.focus) before.focus(); };
   const key = (e) => {
-    if (e.key === "Escape") { e.preventDefault(); close(); return; }
+    if (openDialogs[openDialogs.length - 1] !== back) return;
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); return; }
     if (e.key !== "Tab") return;
     const f = [...el.querySelectorAll("button, input, select, textarea, a[href], [tabindex='0']")].filter((x) => !x.disabled && x.offsetParent !== null);
     if (!f.length) return;
@@ -171,6 +175,7 @@ function dialog(el, first) {
     else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
   };
   document.addEventListener("keydown", key, true);
+  openDialogs.push(back);
   document.body.append(back);
   (first || el.querySelector("input, button"))?.focus();
   return close;
