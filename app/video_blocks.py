@@ -228,7 +228,7 @@ def _animate(ctx, params, first: Path, prompt: str, last: Path | None = None,
         return (0 if r["ok"] and not r.get("unsure") else 1 if r["ok"] else 2, r.get("drifting", 0), -r.get("matched_frames", 0))
     keep = min(range(len(tries)), key=lambda i: (rank(i), i))
     for i, t in enumerate(tries):
-        if i != keep:
+        if i != keep and Path(t[0]) != Path(tries[keep][0]):   # never the kept one (a real check lost it so)
             t[0].unlink(missing_ok=True)
     clip, recipe, report = tries[keep]
     recipe.update({"workflow": {"wan22": "wan22_i2v", "h3_reference": "minimax_r2v"}.get(model, "minimax_i2v"),
@@ -518,7 +518,9 @@ def _cut_guide(ctx, clip: Path) -> Path:
     cut = REF_GUIDE_FRAMES / 24
     if dur < cut + 0.5:
         return clip
-    out = clip.with_name(f"{clip.stem}_new{clip.suffix}")
+    out, n = clip.with_name(f"{clip.stem}_new{clip.suffix}"), 1
+    while out.exists():   # ComfyUI names every try the same once its own copy is deleted: each try keeps its own file
+        out, n = clip.with_name(f"{clip.stem}_new{n}{clip.suffix}"), n + 1
     args = ["-i", str(clip), "-ss", f"{cut:.4f}", "-c:v", "libx264", "-pix_fmt", "yuv420p"]
     args += ["-c:a", "aac"] if media.has_audio(ctx.app, clip) else ["-an"]
     media.run_ffmpeg(ctx.app, args + [str(out)])
@@ -527,12 +529,13 @@ def _cut_guide(ctx, clip: Path) -> Path:
 
 
 def _people_check(ctx, people: dict, start_count: int | None, style: str | None, work: Path,
-                  allow_new: bool = False, start: Path | None = None):
+                  allow_new: bool = False, start: Path | None = None, also: list | None = None):
     """A clip's check against the people of the video: twelve frames over the clip (whole people, and the colours
-    against the picture the clip started from)."""
+    against the picture the clip started from, or the video's own pictures when the framing changes)."""
     def check(clip: Path) -> dict:
         frames = media.sample_frames(ctx.app, clip, work / "check" / clip.stem, n=12)
-        report = vp.check_frames(ctx.app, frames, people, start_count, style, allow_new=allow_new, start=start)
+        report = vp.check_frames(ctx.app, frames, people, start_count, style, allow_new=allow_new, start=start,
+                                 also=also)
         ctx.app.log.write("carry_on_check", job=ctx.job["id"], ok=report["ok"], unsure=report.get("unsure", False),
                           strangers=sum(r["unknown"] for r in report["rows"]), extra=report["extra_people_frames"],
                           changed=report.get("changed_frames", 0), colours=report.get("colour_frames", 0),
@@ -745,7 +748,11 @@ def _video_extend(ctx, params):
         # a zoom is made once, at the start; a pan, an orbit or a still camera goes on through every piece
         move = camera if (k == 0 or camera not in FRAMING_MOVES) else ""
         prompt = carry_prompt(beats[k], details, move, present)
-        check = (_people_check(ctx, people, start_count, style, work, allow_new, start=frame)
+        # a zoom or a wider start fills the picture with what the starting frame didn't show: its colours are
+        # compared with the video's own pictures too
+        reframed = bool(move in FRAMING_MOVES or (wider and k == 0))
+        also = ([f for _, f in people.get("frames") or []] + ([str(place)] if place else [])) if reframed and people else None
+        check = (_people_check(ctx, people, start_count, style, work, allow_new, start=frame, also=also)
                  if people and people["people"] else None)
         if things:   # the animals and creatures beside the people (or beside the clip's own check)
             base = check or (lambda clip, f=frame: check_clip(ctx, clip, _anchor_refs(ctx, params, f)[0], style, f,   # noqa: E731

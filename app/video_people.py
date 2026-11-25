@@ -73,6 +73,8 @@ TORSO_LEAST = 0.5       # ... but never needs to be higher than this (a person w
 TORSO_MOST = 0.85       # ... and never higher than this (a person who sat still: their own pictures agree too well)
 TORSO_REFS = 8
 COLOUR_FLOOR = 8.0      # how far the colours of the whole picture may move (a, b of Lab) from where a piece started
+MOVING_GRACE = 1.5      # while the framing changes (the first two thirds of a zoomed piece) a frame is half one framing,
+                        # half the other: 1.5 times the limit (a good zoom out measured 8.1 at its middle, 3-4 at its end)
 
 
 # ------------------------------------------------------------------ frames
@@ -793,14 +795,17 @@ def drifted(known: list, rows: list[dict]) -> list[tuple[str, float, float]]:
 
 
 def check_frames(app, frames: list[Path], people: dict, start_count: int | None, style: str | None = None,
-                 end_matters: bool = True, allow_new: bool = False, start: Path | None = None) -> dict:
+                 end_matters: bool = True, allow_new: bool = False, start: Path | None = None,
+                 also: list | None = None) -> dict:
     """Frames of a new piece against the people of the video. A frame is wrong when it shows a face (big enough and
     turned enough to the camera to judge) that isn't one of them, more main people than where the piece started,
     one of them whose skin tone or upper body (build and clothes) changed more than it did in the video itself, or
     colours that moved away from the piece's starting picture. One wrong frame fails the piece (decided 24 Nov
     2026: a stranger or a changed person in a single frame is a wrong clip), unless you asked for someone new: then
     new faces and people don't count. When people are expected but hardly any face could be judged, it's "unsure"
-    (made again once, then shown for your look). end_matters is kept for older callers: every frame matters now."""
+    (made again once, then shown for your look). end_matters is kept for older callers: every frame matters now.
+    also: more pictures the colours may match, for a piece whose framing changes (a zoom out fills the picture with
+    what wasn't in the starting one: a real check of 25 Nov 2026 failed a good zoom out on colours, 7 of 12 frames)."""
     from .checks import measures as m
     store = app.check_models
     family = people.get("family", "realistic")
@@ -821,12 +826,12 @@ def check_frames(app, frames: list[Path], people: dict, start_count: int | None,
     start_cast = None
     if start is not None and Path(start).is_file():
         try:
-            start_cast = cell_casts(m.load_rgb(start))
+            start_cast = [cell_casts(m.load_rgb(x)) for x in [start, *(also or [])] if Path(x).is_file()]
         except Exception:  # noqa: BLE001 - no starting colours: the colours aren't compared
             start_cast = None
     colour_limit = float(people.get("colour_limit") or COLOUR_FLOOR)
     rows, seen = [], []
-    for f in frames:
+    for i, f in enumerate(frames):
         img = m.load_rgb(f)
         seen.append(img)
         row = {"frame": Path(f).name, "faces": 0, "matched": 0, "unknown": 0, "turned": 0, "small": 0, "scores": {},
@@ -873,8 +878,10 @@ def check_frames(app, frames: list[Path], people: dict, start_count: int | None,
                             row["scores"]["someone else"] = round(best, 3)
         row["main"] = main_people(app, img, family) if m.measurable(img) else None
         if start_cast is not None and m.measurable(img):
-            row["colour_shift"] = round(colour_shift(cell_casts(img), start_cast), 2)
-            row["colours"] = row["colour_shift"] > colour_limit
+            mine = cell_casts(img)
+            row["colour_shift"] = round(min(colour_shift(mine, c) for c in start_cast), 2)
+            moving = bool(also) and i < len(frames) * 2 / 3
+            row["colours"] = row["colour_shift"] > colour_limit * (MOVING_GRACE if moving else 1.0)
         extra = start_count is not None and row["main"] is not None and row["main"] > start_count
         row["extra"] = bool(extra)
         row["bad"] = ((row["unknown"] > 0 or bool(extra)) and not allow_new) or bool(row["changed"]) or row["colours"]

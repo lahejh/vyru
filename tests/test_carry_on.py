@@ -142,6 +142,19 @@ class StartingPoint(Base):
 class Pieces(Base):
     ollama_responder = staticmethod(gemma)
 
+    def test_each_try_with_the_last_second_carried_in_keeps_its_own_file(self):
+        """A real check (25 Nov 2026): ComfyUI names every try the same once its copy is deleted, so the cut tries
+        overwrote each other and the kept one was deleted with the others ("ffmpeg couldn't make the file")."""
+        from types import SimpleNamespace
+        from app.video_blocks import _cut_guide
+        ctx = SimpleNamespace(app=self.app)
+        outs = []
+        for _ in range(3):
+            clip = pattern_video(self.root / "vyru_clip_00011_.mp4", 3)
+            outs.append(_cut_guide(ctx, clip))
+        self.assertEqual(len(set(outs)), 3)
+        self.assertTrue(all(o.is_file() for o in outs))
+
     def kinds(self):
         return [next(n["class_type"] for n in g.values() if n["class_type"] in ("TextEncodeMOSSImageEdit", "MiniMaxH3ImageToVideo",
                                                                                  "MiniMaxH3ReferenceToVideo"))
@@ -670,6 +683,26 @@ class CheckRules(Base):
         self.assertFalse(r["ok"])
         self.assertTrue(r["rows"][11]["colours"])
         self.assertEqual(r["why"], ["The colours changed in 1 of 12 frames."])
+
+    def test_a_zoom_out_is_compared_with_the_videos_own_wider_pictures(self):
+        """A real check (25 Nov 2026): a good zoom out failed on colours in 7 of 12 frames, because the man coming
+        into the picture filled parts the start frame showed as the window."""
+        start, wide = self.root / "start.png", self.root / "wide.png"
+        Image.new("RGB", (32, 32), (90, 90, 90)).save(start)
+        Image.new("RGB", (32, 32), (90, 90, 90)).save(wide)
+        cells = lambda a, b: np.tile(np.array([a, b]), (16, 1))   # noqa: E731
+
+        def check(frames, also):
+            casts = iter([cells(0.0, 0.0)] + ([cells(10.0, 0.0)] if also else []) + frames)
+            with mock.patch("app.video_people.cell_casts", side_effect=lambda img: next(casts)):
+                return self.run_check([[self.same]] * 12, [1] * 12, start=start, also=also)
+        zoom = [cells(1.0, 1.0)] * 4 + [cells(5.0, 9.0)] * 4 + [cells(10.0, 1.0)] * 4   # in between, then the wide shot
+        self.assertFalse(check(zoom, None)["ok"])
+        got = check(zoom, [wide])
+        self.assertTrue(got["ok"], got["why"])
+        self.assertEqual(got["rows"][11]["colour_shift"], 1.0)
+        warmer = zoom[:11] + [cells(10.0, 12.0)]   # the end of the zoom warmer than anything in the video
+        self.assertFalse(check(warmer, [wide])["ok"])
 
     def test_a_face_that_changed_fails(self):
         faces = [[self.same]] * 12
