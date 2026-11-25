@@ -81,7 +81,7 @@ too; an animated photo of a baby blinking got a woman added and passed. Built in
 - One wrong frame or a stranger fails a piece or an animated clip, unless he asked for someone new.
 - Prompts: real camera moves (Gemma reads "zoom out" etc.), each person's action tied to them, no negative words.
 - 24 new automatic tests; Windows self-check 146 passed apart from one Setup test (fixed). Not pushed to GitHub yet;
-  the PC's `main` has it. Real check: see "Real check of the carry-on fixes" below; tune the limits from its measures.
+  the PC's `main` has it. Real checks: see "Real checks of the carry-on fixes and the characters tests" below.
 
 ## Code review fixes (agreed 24 Nov, built overnight 25 Nov 2026; automatic tests only so far)
 All fixes from the 24 Nov code reviews in one go (details in `docs\build\notes.md`): timeline saves (whole-file
@@ -114,8 +114,8 @@ Details in `docs\build\test-reports.md`; pictures in `logs\small-tests-20261125-
 Order: tests done (runs 147–152, above) → the user decides what the build takes from them → one build.
 - Tests first: the carry-on checks on a made-up cartoon, a made-up dog and a made-up creature (animals and creatures
   matched by whole-body look; creatures can be found by name, e.g. "the green dragon"); H3 reference mode (ComfyUI's
-  `MiniMaxH3ReferenceToVideo`, up to 9 reference pictures; it needs the `ref2va` model, not the installed `fl2va`, so a
-  download for approval; does it carry on smoothly or only suit new scenes?); H3 multiframe anchors (`MiniMaxH3AddGuide`,
+  `MiniMaxH3ReferenceToVideo`, up to 9 reference pictures; it needs the `ref2va` model, not the installed `fl2va`,
+  downloaded with approval 25 Nov; does it carry on smoothly or only suit new scenes?); H3 multiframe anchors (`MiniMaxH3AddGuide`,
   works with the installed model): does pinning a piece's end to a checked picture stop drift?
 - "Who's in this video?" button on a video's page: cards of the people, cartoon characters, animals and creatures
   found over the whole video (objects only when named); rename ("Mona"); "These two are the same", "Move to…", "Not
