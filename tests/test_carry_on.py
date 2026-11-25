@@ -896,3 +896,14 @@ class CharactersRealCheck(Base):
         loads = [graph[k]["inputs"]["image"] for k in ("40", "41", "42", "30")]
         self.assertEqual(len(set(loads)), 4)          # three references and the start picture, each its own
         self.assertEqual(graph["31"]["inputs"]["frame_idx"], 0)
+
+    def test_a_real_check_keeps_every_try_to_look_at(self):
+        from types import SimpleNamespace
+        from app.video_blocks import _keep_for_look
+        folder = Path(self.root) / "tries"
+        ctx = SimpleNamespace(app=SimpleNamespace(keep_tries=str(folder)), job={"id": "abcdef123"})
+        _keep_for_look(ctx, Path(self.still()), "fresh_start_1", {"ok": False, "why": ["x"], "rows": [{"unknown": 1}]})
+        self.assertTrue((folder / "abcdef_fresh_start_1.png").is_file())
+        self.assertEqual(json.loads((folder / "abcdef_fresh_start_1.json").read_text())["rows"][0]["unknown"], 1)
+        _keep_for_look(SimpleNamespace(app=SimpleNamespace(), job={"id": "x"}), Path(self.still()), "y")  # nothing set
+        self.assertEqual(len(list(folder.iterdir())), 2)

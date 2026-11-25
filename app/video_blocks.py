@@ -473,6 +473,26 @@ def _faces_seen(row: dict) -> int:
     return sum(int(row.get(k) or 0) for k in ("matched", "unknown", "turned", "small"))
 
 
+def _keep_for_look(ctx, picture: Path, name: str, report: dict | None = None) -> None:
+    """A real check keeps every try for Claude to look at (the test copy sets app.keep_tries to a folder): tries
+    that aren't used are deleted, and without them a failed new start picture can't be looked into."""
+    folder = getattr(ctx.app, "keep_tries", None)
+    if not folder:
+        return
+    try:
+        import shutil
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        stem = f"{ctx.job['id'][:6]}_{name}"
+        shutil.copyfile(picture, Path(folder) / f"{stem}{picture.suffix}")
+        if report is not None:
+            rows = [{k: r.get(k) for k in ("scores", "matched", "unknown", "turned", "small", "extra", "changed")}
+                    for r in report.get("rows") or []]
+            (Path(folder) / f"{stem}.json").write_text(json.dumps({"ok": report.get("ok"), "why": report.get("why"),
+                                                                     "rows": rows}, default=str), encoding="utf-8")
+    except Exception:  # noqa: BLE001 - only for looking at, never in the way
+        pass
+
+
 def _fresh_start(ctx, frame: Path, people: dict, cast: list[dict], details: dict, style: str | None, work: Path,
                  shown_before: int, poll=None) -> tuple[Path, dict] | None:
     """A new start picture with everyone in the scene (decided 24 Nov 2026). When someone in the scene isn't
@@ -496,6 +516,7 @@ def _fresh_start(ctx, frame: Path, people: dict, cast: list[dict], details: dict
               + (f" ({looks})" if looks else "") + ". Show each of them only once, and nobody else. "
               "The reference pictures are only references: draw one new single picture of this moment.")
     _free_comfy(ctx)   # the video model and MOSS don't both fit on the card
+    _keep_for_look(ctx, frame, "fresh_start_0_frame")
     tries = []
     for attempt in range(3):
         ctx.safe_point()
@@ -507,6 +528,7 @@ def _fresh_start(ctx, frame: Path, people: dict, cast: list[dict], details: dict
         seen = _shown(rep) & names
         good = rep["ok"] and seen == names
         tries.append((still, rep, good, len(seen)))
+        _keep_for_look(ctx, still, f"fresh_start_{attempt + 1}", rep)
         ctx.app.log.write("fresh_start", job=ctx.job["id"], attempt=attempt + 1, ok=rep["ok"], shown=len(seen),
                           wanted=n, before=shown_before)
         if good:

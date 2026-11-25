@@ -574,6 +574,7 @@ def small_tests(say=print, parts=("home", "books", "videos", "mic", "person")) -
     app = sandbox_app("smalltests")
     out = app.paths.root / "logs" / f"small-tests-{time.strftime('%Y%m%d-%H%M')}"
     out.mkdir(parents=True, exist_ok=True)
+    app.keep_tries = out / "tries"   # every new start picture tried, kept for Claude to look at
     bad = 0
 
     def api(method, path, body=None):
