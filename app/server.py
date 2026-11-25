@@ -308,6 +308,15 @@ def route(app, method: str, path: str, query: dict, body: dict, raw: bytes | Non
                 from .video_blocks import reference_ready
                 item["keep_faces_ready"] = reference_ready(app)
             return item
+        if len(parts) == 5 and parts[0] == "library" and parts[2] == "cast":   # a card's picture: card id, number
+            item = app.library.get(parts[1])
+            cards = (((item or {}).get("data") or {}).get("cast") or {}).get("cards") or []
+            card = next((c for c in cards if c["id"] == parts[3]), None)
+            pics = (card or {}).get("pictures") or []
+            n = int(parts[4]) if parts[4].isdigit() else -1
+            if not 0 <= n < len(pics) or not Path(pics[n]).is_file():
+                raise ApiError(404, "That picture isn't there any more.")
+            return FileReply(Path(pics[n]))
         if len(parts) == 5 and parts[0] == "library" and parts[2] == "file":
             item = app.library.get(parts[1])
             files = (item or {}).get("files", {}).get(parts[3]) or []

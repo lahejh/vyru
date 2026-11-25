@@ -44,6 +44,14 @@ class Cards(Base):
         self.assertNotIn("Person 3", [c["auto_name"] for c in gone["cards"]])
         self.assertNotIn("Person 3", [c["auto_name"] for c in self.cast({"again": True})["cards"]])
 
+    def test_a_cards_pictures_are_shown_by_number(self):
+        from app.server import route, ApiError
+        self.cast()
+        got = route(self.app, "GET", f"/api/library/{self.iid}/cast/c1/0", {}, {})
+        self.assertTrue(Path(got.path).is_file())
+        with self.assertRaises(ApiError):
+            route(self.app, "GET", f"/api/library/{self.iid}/cast/c1/9", {}, {})
+
     def test_carrying_on_uses_the_names(self):
         self.cast()
         cast = self.cast({"op": "rename", "id": "c2", "name": "Omar"})

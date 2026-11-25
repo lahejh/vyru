@@ -146,6 +146,7 @@ SCREENS.item = async (c, id) => {
     const go = () => carryOn(id, { motion: motion.value.trim(), seconds: length.value(), video_model: vmodel, ...(faces === "auto" ? {} : { keep_faces: faces }) }).then((ok) => { if (ok) motion.value = ""; });
     motion.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
     mainActs.push(h("div", { class: "row grow" }, motion, length.el, chip, fchip, h("button", { class: "btn primary", onclick: go }, "Carry on")),
+      h("button", { class: "btn", onclick: () => whoIsIn(id) }, "Who's in this video?"),
       h("button", { class: "btn", onclick: () => act("smooth") }, "Smoother"),
       h("button", { class: "btn", onclick: () => toVideos(id, ownProject) }, "Use in a video"));
   }
@@ -360,4 +361,29 @@ function cropPicture(id, label, done) {
     shapes, stage, h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => { close(); done([r.x, r.y, r.x + r.w, r.y + r.h]); } }, "Crop it"),
       h("button", { class: "btn ghost", onclick: () => close() }, "Cancel"))), box);
   put();
+}
+
+
+// Who's in this video?: a card for each person (or cartoon character) found over the whole video; rename, say two
+// are the same, move a picture, or "Not this one". Carrying on uses the names.
+async function whoIsIn(id) {
+  const box = h("div", { class: "card", style: "max-width:900px" }, h("p", { class: "muted", role: "status" }, "Looking through the whole video…"));
+  let close = dialog(box);
+  const draw = (cast) => {
+    const cards = cast.cards || [];
+    const change = async (body) => { try { draw(await api(`library/${id}/cast`, body)); } catch (e) { toast(e.message || "That didn't work."); } };
+    box.replaceChildren(h("h3", {}, "Who's in this video?"),
+      cards.length ? null : h("p", { class: "muted" }, "Vyru didn't find anyone it could tell apart in this video."),
+      ...cards.map((c) => h("section", { class: "card" },
+        h("div", { class: "row between" }, h("strong", {}, c.name),
+          h("span", { class: "muted small" }, `${c.kind === "character" ? "Character" : "Person"} · seen ${c.seen} times${c.private ? " · private" : ""}`)),
+        h("div", { class: "onerow" }, c.pictures.map((_, n) => h("img", { src: `/api/library/${id}/cast/${c.id}/${n}`, alt: `${c.name}, picture ${n + 1}`, style: "height:96px;border-radius:8px" }))),
+        h("div", { class: "row small" },
+          h("button", { class: "btn small", onclick: async () => { const name = await askText(`A name for ${c.name}`, "for example Mona", c.name); if (name) change({ op: "rename", id: c.id, name }); } }, "Rename"),
+          cards.length > 1 ? h("select", { "aria-label": `${c.name} is the same as…`, onchange: (e) => e.target.value && change({ op: "same", id: c.id, other: e.target.value }) },
+            h("option", { value: "" }, "These two are the same…"), cards.filter((o) => o.id !== c.id).map((o) => h("option", { value: o.id }, o.name))) : null,
+          h("button", { class: "btn small ghost", onclick: () => change({ op: "remove", id: c.id }) }, "Not this one")))),
+      h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: () => change({ again: true }) }, "Look again"), h("button", { class: "btn", onclick: () => close() }, "Done")));
+  };
+  try { draw(await api(`library/${id}/cast`, {})); } catch (e) { box.replaceChildren(h("p", {}, e.message || "Vyru couldn't look through the video."), h("button", { class: "btn", onclick: () => close() }, "Close")); }
 }
