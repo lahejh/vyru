@@ -36,7 +36,7 @@ His choices: the webtoon starts with the usual look (look test optional); a shee
 4. Webtoon: a look line on top (usual look, or the one picked); "Try other looks" draws the look test, its sheets shown with "Use this look" and "Back to the usual look"; the test's place from the chapters, never the premise; "First, a sheet for each main character" (Make the sheet / Use one from the Library / Go on with words only); panels with sheet-linked characters are checked against the sheets (`character_match`); a panel with one person who has a taught face is drawn with it (trigger, denoise 0.8).
 5. The background face search logs where it broke; the 26 Nov KeyError wasn't found from the records.
 - Correction told to him: before this build, panels were never compared with the sheets (faces from words only).
-- Tests: `tests\test_fixes_26nov.py` (18, all fail on the code before) and `tests\test_ui_fixes_26nov.py` (4 browser click-throughs, workspace); full Linux run 591 passed apart from the known rapidocr one; Windows self-check 170 started.
+- Tests: `tests\test_fixes_26nov.py` (18, all fail on the code before) and `tests\test_ui_fixes_26nov.py` (4 browser click-throughs, workspace); full Linux run 591 passed apart from the known rapidocr one; Windows self-check 170: 604 passed, 0 failed, 9 skipped (the browser click-throughs run in the workspace).
 - Not run on the card yet (needs his go): a full 10 s video from Home, Plan the next 10, a sheet for a book character, a webtoon chapter with sheets and a taught face.
 Then plan steps 3 to 6 as agreed.
 
@@ -56,7 +56,7 @@ Then plan steps 3 to 6 as agreed.
 ### First in the new chat
 1. The PC link (desktop app on PC one, + → Add folder → `C:\Vyru`) is per chat: add it again if the device tools are missing. Ask for delete permission on `C:\Vyru` (Git needs it).
 2. Copy this note over `docs\build\vyru-status.md` on the PC if the PC copy is older.
-3. Read `logs\helper-170-selfcheck.txt` (self-check of the fix build) and fix anything failing. His Vyru must be closed and opened again to run the new code.
+3. The fix build passed its self-check (170). His Vyru runs the new code only after it's closed and opened again.
 4. With his go: the real checks on the card listed under "Fix build"; then plan step 3 (prompt check).
 
 ## PCs

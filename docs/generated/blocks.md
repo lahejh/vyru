@@ -66,6 +66,7 @@
 | Gemma's plan for a book | Writing | light | gemma | built | Gemma writes a short plan from the premise (world, tone, point of view, tense, the first ten chapters) for you to check before anything is written. |
 | Help with a scene | Writing | light | gemma | built | Gemma drafts one scene you describe, true to the story memory. It's saved as a draft and doesn't change the story or its memory. |
 | Import a novel | Writing | light | no | built | Splits your Word, text or PDF novel into chapters at its chapter headings and adds them to the project. |
+| Plan the next chapters | Writing | light | gemma | built | Gemma plans the next chapters after the last planned one, one line each, and keeps them for you to check (keep, change a line, or plan them again) before any of them is written. |
 | Story memory | Writing | heavy | gemma | built | Builds the story memory chapter by chapter (summaries, characters, open threads), each update checked against its chapter. Characters it finds in an imported novel wait for you to confirm. |
 | Storyboard | Writing | light | gemma | built | Breaks a chapter into panels with shot, place, light, who stands where, action and dialogue, within your panels-per-chapter range; long chapters part by part. |
 | Write chapters | Writing | heavy | gemma | built | Gemma writes the next chapters scene by scene, within your words-per-chapter range, then updates the story memory and checks that update against the chapter before keeping it. |
