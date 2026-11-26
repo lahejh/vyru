@@ -206,8 +206,8 @@ class Cards(Base):
                 mock.patch("app.video_people.check_frames", return_value={"ok": True, "rows": [], "why": []}):
             self.app.library.update(self.iid, data={"cast": {"version": 1, "cards": [dog]}})
             res = self.run_job("video.extend", {"video": self.iid, "motion": "Biscuit comes back", "seconds": 10}, "heavy")
-        kinds = [next((n["class_type"] for n in g.values() if n["class_type"].startswith("MiniMaxH3")), None)
-                 for g in self.comfy.prompts.values()]
+        kinds = [next((n["class_type"] for n in g.values() if n["class_type"].startswith("MiniMaxH3")
+                       and n["class_type"].endswith("ToVideo")), None) for g in self.comfy.prompts.values()]
         self.assertGreaterEqual(len(kinds), 2)
         self.assertEqual(set(kinds), {"MiniMaxH3ReferenceToVideo"})
         self.assertTrue(self.app.library.get(res["items"][0])["recipe"]["faces"]["kept"])

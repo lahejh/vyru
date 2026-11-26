@@ -961,8 +961,18 @@ class CharactersRealCheck(Base):
     def test_reference_clips_follow_comfyuis_example(self):
         from app import realcheck5
         from app.graphs import minimax_r2v
-        g = minimax_r2v(6, 5, 832, 480, "clip")
-        self.assertEqual(g["14"]["inputs"]["steps"], 20)
+        slow = minimax_r2v(6, 5, 832, 480, "clip", turbo=False)
+        self.assertEqual(slow["14"]["inputs"]["steps"], 20)
+        self.assertEqual(slow["12"]["inputs"]["model"], ["1", 0])
+        self.assertNotIn("2", slow)
+        g = minimax_r2v(6, 5, 832, 480, "clip")   # keep faces' speed-up (26 Nov): LoRA, shift, 8 steps, euler
+        self.assertEqual(g["2"]["inputs"]["lora_name"], "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors")
+        self.assertEqual(g["3"]["class_type"], "MiniMaxH3SigmaShift")
+        self.assertEqual((g["3"]["inputs"]["shift_video"], g["3"]["inputs"]["shift_audio"]), (6.0, 3.0))
+        self.assertEqual(g["12"]["inputs"]["model"], ["3", 0])
+        self.assertEqual(g["14"]["inputs"]["model"], ["3", 0])
+        self.assertEqual(g["14"]["inputs"]["steps"], 8)
+        self.assertEqual(g["13"]["inputs"]["sampler_name"], "euler")
         self.assertEqual(g["1"]["inputs"]["unet_name"], "minimax_h3_ref2va_pruned_int8_convrot.safetensors")
         self.assertEqual([k for k in g["10"]["inputs"] if k.startswith("ref_images.")],
                          [f"ref_images.ref_image_{i}" for i in range(6)])

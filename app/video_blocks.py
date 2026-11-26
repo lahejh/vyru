@@ -170,7 +170,7 @@ def _animate(ctx, params, first: Path, prompt: str, last: Path | None = None,
         w, h = _size(first, params.get("quality", "normal"), params.get("shape"))
         guide = ref.get("guide")
         graph = minimax_r2v(len(ref["pictures"]), seconds + (REF_GUIDE_FRAMES / 24 if guide else 0), w, h,
-                            "clip" if guide else None)
+                            "clip" if guide else None, turbo=params.get("turbo", True))
     elif model == "wan22":   # sharper; its own size and length (made for 5 s at 1280×704), no sound of its own
         from .graphs import wan22_i2v
         seconds = min(seconds, WAN22_MAX_SECONDS)
@@ -236,6 +236,7 @@ def _animate(ctx, params, first: Path, prompt: str, last: Path | None = None,
                    "height": h, "motion": prompt, "first_frame": str(first), "tries": len(tries)})
     if ref:
         recipe["keep_faces"] = True
+        recipe["turbo"] = bool(params.get("turbo", True))
     return clip, recipe, report
 
 

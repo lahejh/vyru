@@ -204,12 +204,20 @@ H3_REF_UNET = "minimax_h3_ref2va_pruned_int8_convrot.safetensors"
 REF_STEPS = 20
 REF_MAX_PICTURES = 9          # the node takes up to nine
 REF_GUIDE_FRAMES = 22         # the last second carried into a piece (a valid H3 clip length, 17k + 5)
+# Keep faces' speed-up (approved and downloaded 26 Nov 2026): LightX2V's official 8-step ref2va LoRA, as in their own
+# Ref2VA turbo graph (LoRA at 1.0, MiniMaxH3SigmaShift, euler, simple). Shift 6/3 is what their 768p LoRAs were
+# trained with (12/3 for the 544p ones); turbo=False keeps the slower 20-step example.
+H3_REF_TURBO = "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors"
+REF_TURBO_STEPS = 8
+REF_TURBO_SHIFT = (6.0, 3.0)  # video, audio
 
 
-def minimax_r2v(n_refs: int, seconds: float = 5, width: int = 832, height: int = 480, guide: str | None = None) -> dict:
+def minimax_r2v(n_refs: int, seconds: float = 5, width: int = 832, height: int = 480, guide: str | None = None,
+                turbo: bool = True) -> dict:
     """MiniMax H3 from reference pictures (<Picture 1>..<Picture n> in the words), with sound. guide: "image" anchors a
     picture at the first frame (Picture n+1), "clip" anchors a short clip there (the last second before the new
-    part, so it carries on smoothly; the clip's own frames come back first and are cut off afterwards)."""
+    part, so it carries on smoothly; the clip's own frames come back first and are cut off afterwards).
+    turbo: the 8-step speed-up LoRA (H3_REF_TURBO); off, the 20-step example."""
     if not 1 <= n_refs <= REF_MAX_PICTURES:
         raise ValueError("H3 takes one to nine reference pictures")
     g: dict[str, dict] = {}
@@ -218,6 +226,12 @@ def minimax_r2v(n_refs: int, seconds: float = 5, width: int = 832, height: int =
     if guide == "image":
         g["30"] = _n("LoadImage", "Start", image="vyru_start.png")
     g["1"] = _n("UNETLoader", unet_name=H3_REF_UNET, weight_dtype="default")
+    model = ["1", 0]
+    if turbo:
+        g["2"] = _n("LoraLoaderModelOnly", "Speed-up LoRA", model=model, lora_name=H3_REF_TURBO, strength_model=1.0)
+        g["3"] = _n("MiniMaxH3SigmaShift", "Speed-up shift", model=["2", 0], shift_video=REF_TURBO_SHIFT[0],
+                    shift_audio=REF_TURBO_SHIFT[1])
+        model = ["3", 0]
     g["4"] = _n("CLIPLoader", clip_name=H3_CLIP, type="minimax", device="default")
     g["5"] = _n("VAELoader", "Video VAE", vae_name=H3_VAE)
     g["6"] = _n("VAELoader", "Audio VAE", vae_name=H3_AUDIO_VAE)
@@ -233,9 +247,10 @@ def minimax_r2v(n_refs: int, seconds: float = 5, width: int = 832, height: int =
                      image=["30", 0] if guide == "image" else ["33", 0])
         cond = ["31", 0]
     g["11"] = _n("RandomNoise", noise_seed=42)
-    g["12"] = _n("BasicGuider", model=["1", 0], conditioning=cond)
-    g["13"] = _n("KSamplerSelect", sampler_name="res_multistep")
-    g["14"] = _n("BasicScheduler", model=["1", 0], scheduler="simple", steps=REF_STEPS, denoise=1.0)
+    g["12"] = _n("BasicGuider", model=model, conditioning=cond)
+    g["13"] = _n("KSamplerSelect", sampler_name="euler" if turbo else "res_multistep")
+    g["14"] = _n("BasicScheduler", model=model, scheduler="simple", steps=REF_TURBO_STEPS if turbo else REF_STEPS,
+                 denoise=1.0)
     g["15"] = _n("SamplerCustomAdvanced", noise=["11", 0], guider=["12", 0], sampler=["13", 0], sigmas=["14", 0],
                  latent_image=["10", 1])
     g["16"] = _n("VAEDecode", samples=["15", 0], vae=["5", 0])
