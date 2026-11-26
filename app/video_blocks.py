@@ -883,7 +883,10 @@ def _video_new_place(ctx, params):
     prompt = (f"{words} They are now {place.rstrip('.')}. "
               + carry_prompt(what, details, params.get("camera", ""), True) + " " + one_shot(None, False))
     check = _people_check(ctx, people, len(scene) or None, style, work, bool(params.get("new_people")), start=None)
-    clip, recipe, report = _animate(ctx, {**params, "style": style, "seconds": params.get("seconds") or vp.PIECE,
+    # new places stay on the 20-step example for now: the speed-up's first test (26 Nov, request 166) put a glowing
+    # green patch in the park's background in every frame; carry-ons with the speed-up looked right
+    clip, recipe, report = _animate(ctx, {"turbo": False, **params, "style": style,
+                                          "seconds": params.get("seconds") or vp.PIECE,
                                           "reference": {"pictures": pics, "guide": None}}, end, prompt,
                                     people_from=end, check=check)
     clip = _sound_for(ctx, clip, source, prev, float(source.get("until") or 0) or media.probe(ctx.app, prev)["duration"],
