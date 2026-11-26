@@ -86,6 +86,7 @@ class OllamaClient(JsonClient):
         if options:
             body["options"] = dict(options)
         resp = self._post_model("/api/generate", body, timeout)
+        self._remember(resp)
         return resp.get("response") or resp.get("thinking") or ""
 
     def chat(self, model: str, messages: list[dict], json_format=False, timeout: float = 600,
@@ -96,8 +97,17 @@ class OllamaClient(JsonClient):
             body["format"] = json_format if isinstance(json_format, dict) else "json"
         if options:
             body["options"] = dict(options)
-        msg = self._post_model("/api/chat", body, timeout).get("message", {})
+        resp = self._post_model("/api/chat", body, timeout)
+        self._remember(resp)
+        msg = resp.get("message", {})
         return msg.get("content") or msg.get("thinking") or ""
+
+    def _remember(self, resp) -> None:
+        """Why the last answer on this thread stopped: "length" means it ran into the word cap and was cut off."""
+        self._held.last = {"done_reason": (resp or {}).get("done_reason"), "tokens": (resp or {}).get("eval_count")}
+
+    def last_info(self) -> dict:
+        return dict(getattr(self._held, "last", None) or {})
 
     def can_see(self, model: str) -> bool:
         """Whether this model can look at pictures (Ollama lists "vision" among its capabilities)."""

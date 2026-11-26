@@ -38,6 +38,83 @@ def _store(app, pid):
         raise Refused(404, "That book isn't there any more.") from None
 
 
+def _next_chapter(store) -> int:
+    nums = store.chapter_numbers()
+    unfinished = next((n for n in nums if not (store.chapter(n) or {}).get("written")), None)
+    return unfinished if unfinished is not None else (max(nums) + 1 if nums else 1)
+
+
+def _planned_left(store) -> int:
+    """How many chapters, from the next one to write, the plan holds in a row."""
+    beats = store.memory()["outline"].get("beats", {})
+    n, left = _next_chapter(store), 0
+    while str(n + left) in beats:
+        left += 1
+    return left
+
+
+def _next_unplanned(store) -> int:
+    n = _next_chapter(store)
+    beats = store.memory()["outline"].get("beats", {})
+    while str(n) in beats:
+        n += 1
+    return n
+
+
+def _to_check(store) -> list[int]:
+    return [int(k) for k in store.memory()["outline"].get("to_check") or []]
+
+
+def _span(nums: list[int]) -> str:
+    return f"{nums[0]}–{nums[-1]}" if len(nums) > 1 else str(nums[0])
+
+
+MAIN_ROLE = re.compile(r"\b(main|lead|protagonist|hero|heroine|antagonist|villain|love interest)\b", re.I)
+
+
+def sheets_needed(app, store, n: int) -> list[dict]:
+    """The chapter's main characters and how far their sheets are: none, drawing, choose (four options to pick from)
+    or ready. Main: in two or more of the chapter's scenes, or a main role; with no scene plan, the first four."""
+    from .story.panels import find_character
+    cast = [c for c in store.cast() if c.get("name")]
+    scenes = ((store.chapter(n) or {}).get("plan") or {}).get("scenes") or [] if n else []
+    counts: dict[str, int] = {}
+    for sc in scenes:
+        for nm in {str(x) for x in (sc.get("characters") or [])}:
+            c = find_character(cast, nm)
+            if c:
+                counts[c["id"]] = counts.get(c["id"], 0) + 1
+    if scenes:
+        main = [c for c in cast if counts.get(c["id"], 0) >= 2 or (counts.get(c["id"]) and MAIN_ROLE.search(c.get("role") or ""))]
+    else:
+        main = [c for c in cast if c.get("confirmed", True)][:4]
+    out = []
+    for c in sorted(main, key=lambda x: -counts.get(x["id"], 0))[:6]:
+        item = app.library.get(c["library_id"]) if c.get("library_id") else None
+        state = "none"
+        if item and item["kind"] == "character":
+            files = item.get("files") or {}
+            state = "ready" if files.get("sheet") else (item["data"].get("state") or "drawing")
+            state = {"choose_sheet": "choose"}.get(state, state if state in ("ready", "choose") else "drawing")
+        out.append({"id": c["id"], "name": c["name"], "library_id": c.get("library_id") or "", "state": state})
+    return out
+
+
+def _look_view(app, store) -> dict:
+    """The webtoon's look: the usual one (Anima + Nova for manhwa and anime) unless one was picked from a look test."""
+    from .story.engine import engine_for
+    s = store.story()
+    style = s.get("style") or "manhwa"
+    try:
+        eng = engine_for(app, s, style)
+    except Exception:  # noqa: BLE001 - no models listed yet: the page says the usual look
+        eng = {}
+    lt = s.get("look_test") or {}
+    return {"look_locked": bool((s.get("look") or {}).get("locked")), "look_name": eng.get("name") or "",
+            "look_test": [{"k": k, "id": r.get("id"), "name": r.get("name")} for k, r in enumerate(lt.get("results") or [])],
+            "look_test_made": lt.get("made")}
+
+
 def _job(app, pid, title, steps, weight, body, start_now=True):
     tonight = bool(body.get("overnight"))
     jid = app.jobs.create(title, steps, weight, project_id=pid, start_now=start_now and not tonight, overnight=tonight)
@@ -91,7 +168,18 @@ def _get(app, rest, q):
                 "deep_parts": [{"key": k, "label": PART_LABELS[k]} for k in DEEP_PARTS],
                 "mode": s.get("mode") or "prose", "how": s.get("how") or "",
                 "imported": any(st.get("source") == "imported" for st in statuses),
-                "writing": _writing_now(app, pid)}
+                "writing": _writing_now(app, pid), "planned_left": _planned_left(store), "to_check": _to_check(store),
+                **_look_view(app, store)}
+    if len(rest) == 3 and rest[1] == "look-test":   # one look test sheet, to compare by eye on the webtoon page
+        from .server import FileReply
+        results = (s := store.story()).get("look_test", {}).get("results") or []
+        k = int(rest[2]) if rest[2].isdigit() else -1
+        sheet = Path(store.root).parent / results[k]["sheet"] if 0 <= k < len(results) else None
+        if not sheet or not sheet.is_file():
+            raise Refused(404, "That look test sheet isn't there any more.")
+        return FileReply(sheet)
+    if rest[1:] == ["sheets"]:
+        return {"characters": sheets_needed(app, store, int(q("chapter", "0") or 0))}
     if rest[1:] == ["notes"]:
         return notes(store, int(q("upto", "0") or 0))
     if len(rest) == 3 and rest[1] == "chapters":
@@ -242,10 +330,75 @@ def _post(app, rest, q, body):
             store.update_story({"guide": {k: str(v)[:3000] for k, v in (body.get("guide") or {}).items()}})
         return {"plan": plan}
     if op == ["write"]:
-        count = max(1, min(int(body.get("count") or 1), 100))
+        # only what the plan holds, so Gemma never writes chapters you haven't seen planned (26 Nov 2026: the box went
+        # past the plan's 10 and Gemma planned chapter 11 on her own)
+        check = _to_check(store)
+        if check:
+            raise Refused(409, f"Look at Gemma's plan for chapters {_span(check)} first: keep it or plan again.")
+        left = _planned_left(store)
+        if not left:
+            raise Refused(409, "The plan's chapters are all written. Plan the next chapters first.")
+        count = max(1, min(int(body.get("count") or 1), left))
         return _job(app, pid, f"Write {count} chapter{'s' * (count > 1)}", [
             {"name": "Write", "block": "writing.write", "params": {"count": count, "note": str(body.get("note", ""))[:1000]}}],
             "heavy", body)
+    if op == ["plan-next"]:
+        if _to_check(store):
+            raise Refused(409, "Gemma's last plan for the next chapters is waiting for you to look at it.")
+        count = max(1, min(int(body.get("count") or 10), 20))
+        start = _next_unplanned(store)
+        return _job(app, pid, f"Plan chapters {start}–{start + count - 1}", [
+            {"name": "Plan", "block": "writing.outline", "params": {"count": count, "note": str(body.get("note", ""))[:1000]}}],
+            "light", body)
+    if op == ["plan-next", "keep"]:   # you looked at it: kept, with any lines you changed
+        check = _to_check(store)
+        lines = {str(k): " ".join(str(v or "").split())[:600] for k, v in (body.get("beats") or {}).items()}
+
+        def keep(m):
+            for k in check:
+                if lines.get(str(k)):
+                    m["outline"]["beats"][str(k)] = lines[str(k)]
+            m["outline"]["to_check"] = []
+            return m
+        store.update_memory(keep)
+        return {"kept": check}
+    if op == ["plan-next", "again"]:  # plan them again: Gemma's lines go, and a new plan starts
+        check = _to_check(store)
+
+        def drop(m):
+            for k in check:
+                m["outline"]["beats"].pop(str(k), None)
+            m["outline"]["to_check"] = []
+            return m
+        store.update_memory(drop)
+        count = max(1, min(int(body.get("count") or len(check) or 10), 20))
+        start = _next_unplanned(store)
+        return _job(app, pid, f"Plan chapters {start}–{start + count - 1}", [
+            {"name": "Plan", "block": "writing.outline", "params": {"count": count, "note": str(body.get("note", ""))[:1000]}}],
+            "light", body)
+    if op == ["look", "use"]:   # "Use this look" under a look test sheet: that model, its own pictures as the style
+        from .looktest import lock_series_look
+        results = (store.story().get("look_test") or {}).get("results") or []
+        k = int(body.get("k", -1))
+        if not 0 <= k < len(results):
+            raise Refused(404, "That look test isn't there any more.")
+        r = results[k]
+        folder = Path(store.root).parent
+        refs = [str(folder / files[0]) for files in (r.get("files") or {}).values() if files and (folder / files[0]).is_file()][:4]
+        return {"look": lock_series_look(store, r["id"], refs)}
+    if op == ["look", "usual"]:   # back to the usual look
+        store.update_story({"look": {}})
+        return {"ok": True}
+    if op == ["cast", "sheet"]:   # a sheet for a book character: four options to pick from, linked to the book
+        c = next((x for x in store.cast() if x["id"] == str(body.get("id") or "")), None)
+        if not c:
+            raise Refused(404, "That character isn't in the book any more.")
+        words = ". ".join(x for x in (c.get("appearance"), c.get("face"), c.get("description")) if (x or "").strip())
+        if not words.strip():
+            raise Refused(409, f"Say how {c['name']} looks first (Characters, then Look).")
+        return _job(app, pid, f"Sheet for {c['name']}", [{"name": "Draw the sheet options", "block": "character.create", "params": {
+            "description": words[:1500], "name": c["name"], "style": store.story().get("style") or "manhwa",
+            "link": {"book": pid, "cast": c["id"]}}}], "standard", body)
     if op == ["stop-after"]:
         store.update_story({"stop_after_chapter": True})
         return {"ok": True}

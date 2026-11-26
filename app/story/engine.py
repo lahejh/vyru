@@ -55,6 +55,31 @@ def special_kind(panel: dict, cards: list[dict]) -> str | None:
     return None
 
 
+def linked_characters(app, cards: list[dict]) -> list[dict]:
+    """The panel's characters that have a Library sheet: [{name, references, loras, trigger}] for the face check and
+    a taught face."""
+    from ..characters import resolve_characters
+    out = []
+    for c in cards:
+        if not c.get("library_id"):
+            continue
+        got = resolve_characters(app, [c["library_id"]])
+        if got and got[0]["references"]:
+            item = app.library.get(c["library_id"]) or {}
+            out.append({**got[0], "name": c.get("name") or got[0]["name"],
+                        "trigger": str((item.get("data") or {}).get("trigger") or "")})
+    return out
+
+
+def taught_face(panel: dict, linked: list[dict]) -> dict | None:
+    """One taught face per panel, as in your earlier pipeline (a LoRA acts on the whole picture, so it would put that
+    face on everyone): only when the panel shows one person and that person has a taught face for Nova."""
+    if len(panel.get("characters") or []) != 1 or len(linked) != 1:
+        return None
+    lora = (linked[0].get("loras") or {}).get("nova")
+    return {"lora": lora, "trigger": linked[0].get("trigger", ""), "name": linked[0]["name"]} if lora else None
+
+
 def engine_for(app, story: dict, style: str) -> dict:
     from ..modelcards import choose
     look = story.get("look") or {}
@@ -127,13 +152,24 @@ def draw_chain(ctx, store, folder: Path, n: int, todo: list[int], style: str, ch
             place = scale.place_for(story, panel)
             if place:
                 scaled = scale.frame(place, scale.people_for(panel, cards, place), panel.get("shot", "wide"), (w, h))
+        # characters with a sheet are checked against it, and a lone one with a taught face is drawn with it
+        # (26 Nov 2026: panels were drawn from words only and never compared with the sheets)
+        linked = linked_characters(ctx.app, cards)
+        face = None if kind else taught_face(panel, linked)
+        if face and face["trigger"]:
+            pos = f"{face['trigger']}, {pos}"
+        wanted = list(checks) if isinstance(checks, list) else ["blur", "stray_text", "count", "prompt_match"]
+        if linked and not isinstance(checks, list):
+            wanted.append("character_match")
         plans[i] = {"sentences": sentences, "tags": pos, "negative": neg, "size": (w, h), "cards": cards,
-                    "kind": kind, "panel": panel, "scale": scaled,
+                    "kind": kind, "panel": panel, "scale": scaled, "face": face,
                     "style": style_weight(cards, float(look.get("style", 1.0))), "hires": hires_for(panel),
                     "request": Request(subject=_panel_subject(panel, [c[0] for c in cast]), style=style,
                                        people=len(cast) or None, kind="panel",
-                                       checks=[c for c in (checks if isinstance(checks, list) else
-                                                           ["blur", "stray_text", "count", "prompt_match"])])}
+                                       characters=[{"name": c["name"], "references": c["references"]} for c in linked],
+                                       checks=wanted)}
+        if face:
+            ctx.app.log.write("taught_face", n=n, panel=i + 1)
     made = {i: [] for i in todo}
     planned = {i: seeds_for(sb["panels"][i]) for i in todo}
 
@@ -158,13 +194,14 @@ def draw_chain(ctx, store, folder: Path, n: int, todo: list[int], style: str, ch
         p = plans[i]
         if p["kind"]:
             return special(i, seed, extra_negative)
+        face = {"lora": p["face"]["lora"]} if p.get("face") else {}
         if p["scale"]:   # the pose map holds everyone where the layout put them (OpenPose 0.7, ending at 0.6)
             small = p["scale"]["small_figures"]
             g = nova_repaint(style_refs=len(refs), style=p["style"], pose=True, pose_strength=0.7, pose_end=0.6,
-                             denoise=0.55 if small else 0.6, hires=1.5 if small else p["hires"])
+                             denoise=0.55 if small else (0.8 if face else 0.6), hires=1.5 if small else p["hires"], **face)
             images = [str(layout_file), p["pose_file"]] + refs
-        else:
-            g = nova_repaint(style_refs=len(refs), style=p["style"], hires=p["hires"])
+        else:   # a taught face repaints at 0.8 (your earlier pipeline's setting with a face LoRA)
+            g = nova_repaint(style_refs=len(refs), style=p["style"], hires=p["hires"], denoise=0.8 if face else 0.6, **face)
             images = [str(layout_file)] + refs
         got, recipe = run_comfy(ctx, g, prompt=p["tags"], negative=", ".join([p["negative"], *extra_negative]),
                                 seed=seed, images=images)

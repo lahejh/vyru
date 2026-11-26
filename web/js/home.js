@@ -123,6 +123,7 @@ SCREENS.home = (c) => {
   c.append(lists);
   homeLists(lists);
   onJobsChanged = () => { if (state.screen === "home") homeLists(lists); };
+  onLibraryChanged = () => { if (state.screen === "home") homeLists(lists); };
   if (st.plan) renderPlan();
   input.focus();
 
@@ -300,7 +301,7 @@ function renderPlan() {
   const n = p.questions.length;
   const doStart = async (overnight) => {
     const res = await api("guide/approve", { plan: p.id, start_now: !overnight, overnight, project: state.project,
-      reference: st.reference ? st.reference.id : null });
+      reference: st.reference ? st.reference.id : null, who: String(st.chosen.Who || "").split(" and ").filter(Boolean) });
     st.plan = null; box.replaceChildren(); $("cmd").value = "";
     started({ ...res, tonight: overnight }, "Started");
     const page = BIG_PAGE[p.type] || (p.weight === "heavy" && p.type === "Video" ? "videos" : null);
@@ -383,7 +384,11 @@ async function homeLists(box) {
       l.cover ? h("img", { src: l.cover, alt: "", draggable: "false" }) : null, `${l.what}: ${l.name}`))));
   if (d.to_look_at) parts.push(h("button", { class: "lookat", onclick: () => show("review", { ids: d.look_ids }) },
     h("strong", {}, lookWords(d.look_kinds, d.to_look_at)), h("span", { class: "muted small" }, " — Vyru wasn't sure about them. Open them to keep them or make them again.")));
-  const tiles = [...running.map(makingTile), ...d.recent.slice(0, Math.max(0, 4 - running.length)).map(resultTile)];
+  // what failed lately stays in Just made with Retry, until you retry or dismiss it (26 Nov 2026: a failed video vanished)
+  const lately = Date.now() / 1000 - 6 * 3600;
+  const failed = state.jobs.filter((j) => j.state === "failed" && j.updated > lately && (!state.project || j.project_id === state.project) && !j.project_gone).slice(0, 2);
+  const tiles = [...running.map(makingTile), ...failed.map(failedTile),
+    ...d.recent.slice(0, Math.max(0, 4 - running.length - failed.length)).map(resultTile)];
   if (tiles.length) parts.push(h("section", {}, h("div", { class: "sechead" }, h("h3", {}, "Just made"),
     h("button", { class: "seeall", onclick: () => show("project", state.project || "mystuff") }, "See all")), h("div", { class: "bigfour" }, tiles)));
   const people = chars.filter((x) => x.state === "ready" || x.picture).slice(0, 12);
@@ -402,6 +407,12 @@ async function homeLists(box) {
 }
 
 // something being made: round progress, its name, the time left
+function failedTile(j) {
+  return h("div", { class: "bigtile making failed", role: "alert" }, h("span", { class: "what" }, j.title),
+    h("span", { class: "bad small" }, friendly(j.error_plain) || "It didn't finish."),
+    h("span", { class: "row" }, h("button", { class: "btn small primary", onclick: retryJob(j) }, "Retry"),
+      h("button", { class: "btn small ghost", onclick: async () => { await api(`jobs/${j.id}/dismiss`, {}); refreshJobs(); } }, "Dismiss")));
+}
 function makingTile(j) {
   const left = j.started && j.progress > 0.05 && j.progress < 1 ? (Date.now() / 1000 - j.started) * (1 - j.progress) / j.progress : 0;
   return h("div", { class: "bigtile making", role: "status" }, ring(j.state === "running" ? j.progress : 0, j.title),

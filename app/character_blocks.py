@@ -44,6 +44,12 @@ def _character_create(ctx, params):
                                                                 "notes": card.get("notes", "")}, tags=[style])
     if ctx.job.get("project_id"):
         ctx.app.library.use(cid, ctx.job["project_id"])
+    link = params.get("link") or {}
+    if link.get("book") and link.get("cast"):   # a book character: the book draws them from this sheet once picked
+        try:
+            ctx.app.story(link["book"]).upsert_character({"id": link["cast"], "library_id": cid})
+        except KeyError:
+            pass   # the book was deleted meanwhile: the character stays in the Library
     drawn = REGISTRY["image.draw"].run(ctx, {"prompt": ch.appearance(card), "style": style, "kind": "sheet",
                                              "count": int(params.get("count", 4)), "checks": params.get("checks"),
                                              "poll": params.get("poll")})

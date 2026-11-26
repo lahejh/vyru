@@ -58,20 +58,36 @@ class Gemma:
         t0 = time.time()
         out = self.app.ollama.chat(self.app.guide_model(), msgs, json_format=schema or False,
                                    options={"temperature": temperature, "num_predict": num_predict}, timeout=900)
+        info = self.app.ollama.last_info() if callable(getattr(self.app.ollama, "last_info", None)) else {}
+        self.last_stop = info.get("done_reason")
         self.app.log.write("gemma_call", kind="json" if schema else "text", secs=round(time.time() - t0, 1),
-                           words=words(out))
+                           words=words(out), stop=self.last_stop, tokens=info.get("tokens"))
         self.ctx.progress(None)
         return out
 
-    def json(self, msgs, schema, temperature=0.4, num_predict=4096, images=None) -> dict:
+    def json(self, msgs, schema, temperature=0.4, num_predict=4096, images=None, salvage=None) -> dict:
+        """One answer in the asked JSON shape. An answer that ran into the cap (26 Nov 2026: a 10 s video's shot list
+        was cut off twice, 85 s each) is asked for again, shorter and steadier, not the same way twice. salvage(text)
+        may keep what a cut-off answer did finish."""
         from ..guide.gemma import parse_json
+        ask = list(msgs)
         for attempt in range(2):
-            data = parse_json(self._chat(msgs, schema, temperature, num_predict, images))
+            raw = self._chat(ask, schema, temperature if attempt == 0 else min(temperature, 0.2), num_predict, images)
+            data = parse_json(raw)
             if isinstance(data, dict):
                 return data
-            self.app.log.write("gemma_bad_json", attempt=attempt + 1)
-        raise PlainError("Gemma's answer couldn't be read twice in a row. Press Retry; if it keeps happening, "
-                         "try another guide model in Settings.", "bad_json")
+            cut = getattr(self, "last_stop", None) == "length"
+            self.app.log.write("gemma_bad_json", attempt=attempt + 1, cut=cut)
+            kept = salvage(raw) if salvage else None
+            if isinstance(kept, dict) and kept:
+                self.app.log.write("gemma_salvaged", attempt=attempt + 1)
+                return kept
+            ask = list(msgs) + [{"role": "user", "content": (
+                "Your last answer was too long and was cut off before it ended. Answer the same request again in the "
+                "same JSON form, much shorter: every text under 40 words, nothing repeated." if cut else
+                "Your last answer wasn't valid JSON. Answer the same request again with the JSON object only.")}]
+        raise PlainError("Gemma's answer got cut off or couldn't be read, twice. Retry; if it keeps happening, "
+                         "say it in fewer words or try another guide model in Settings.", "bad_json")
 
     def text(self, msgs, temperature=0.85, num_predict=2048) -> str:
         return self._chat(msgs, None, temperature, num_predict)

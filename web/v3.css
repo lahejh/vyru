@@ -175,6 +175,8 @@ details.details{border-radius:16px}
 .bigtile.making{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;border-color:rgba(226,177,91,.5);cursor:default;color:var(--text);background:var(--panel)}
 .bigtile.making .what{font-size:13px;text-align:center;padding:0 12px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bigtile.making .muted{font-size:12px}
+.bigtile.making.failed{border-color:rgba(230,110,90,.6)}
+.bigtile.making.failed .bad{font-size:12px;text-align:center;padding:0 12px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .tileacts2{position:absolute;right:8px;top:8px;display:none;gap:4px;z-index:2}
 .bigwrap{position:relative}
 .bigwrap:hover .tileacts2,.bigwrap:focus-within .tileacts2{display:flex}
@@ -310,6 +312,8 @@ details.details{border-radius:16px}
 .planside{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:14px;display:flex;flex-direction:column;gap:8px;position:sticky;top:80px}
 .planfield{padding:9px 12px;border-radius:12px;border:1px solid var(--line);background:var(--panel2);font-size:13px}
 .planfield .k{color:var(--muted)}
+.planline{display:flex;flex-direction:column;gap:4px;margin:6px 0;font-size:13px}
+.planline .k{color:var(--muted);font-size:12px}
 .scenerow{display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:12px;border:1px solid var(--line);background:var(--panel2);font-size:13px}
 .scenerow .ok{color:var(--good)}
 .planside .btn.primary{margin-top:6px;min-height:48px}
@@ -457,3 +461,12 @@ details.details{border-radius:16px}
 .where{flex:none}
 .ctl{flex:none;flex-wrap:nowrap}
 @media (max-width:900px){.where .savingto span:first-child{display:none}}
+
+/* the webtoon's look and the characters' sheets (26 Nov 2026) */
+.lookbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:10px 14px;margin-bottom:12px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}
+.lookbar details{flex-basis:100%}
+.looksheets{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;margin-top:10px}
+.looksheet{margin:0;display:flex;flex-direction:column;gap:6px}
+.looksheet img{width:100%;border-radius:10px;border:1px solid var(--line);cursor:zoom-in}
+.looksheet figcaption{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px}
+.sheetrow{align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}

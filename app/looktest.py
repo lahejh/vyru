@@ -101,7 +101,15 @@ def series_scenes(store, style: str) -> list[dict]:
         if sb and sb.get("panels"):
             sb_place = next((p.get("setting") for p in sb["panels"] if p.get("setting")), "")
             break
-    place = sb_place or (store.story().get("premise") or "a made-up town street")[:120]
+    # a place from the chapters, never the book's description: the premise put story events into the test
+    # pictures (26 Nov 2026)
+    if not sb_place:
+        for n in store.chapter_numbers()[:3]:
+            scenes = ((store.chapter(n) or {}).get("plan") or {}).get("scenes") or []
+            sb_place = next((str(sc.get("location")) for sc in scenes if isinstance(sc, dict) and sc.get("location")), "")
+            if sb_place:
+                break
+    place = (sb_place or "a quiet town street")[:120]
     out = []
     for name, shot, action, people in SERIES_SCENES:
         chars = [a] if people == 1 else ([a, b] if people == 2 else [])

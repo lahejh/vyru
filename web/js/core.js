@@ -47,6 +47,7 @@ function ring(progress, label) {
 async function api(path, body, opts = {}) {
   const o = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Vyru": "1" }, body: JSON.stringify(body) };
   const r = await fetch("/api/" + path, o);
+  if (body !== undefined && /^(library|projects|review|bin)\b/.test(path)) state.sharedCache = null;   // a change: lists read afresh
   const data = await r.json().catch(() => ({}));
   if (!r.ok) { if (!opts.quiet) toast(friendly(data.error) || "Something went wrong.", { error: true, fix: data.code }); const e = new Error(data.error || r.status); e.data = data; e.status = r.status; throw e; }
   return data;
@@ -440,7 +441,7 @@ function watchJob(jid, done, opts = {}) {
   const from = { screen: state.screen, arg: JSON.stringify(state.arg === undefined ? null : state.arg) };
   const stillHere = () => state.screen === from.screen && JSON.stringify(state.arg === undefined ? null : state.arg) === from.arg;
   const tick = async () => { const j = await api(`jobs/${jid}`, undefined, { quiet: true }).catch(() => null); if (!j) return;
-    if (["done", "failed", "stopped", "dismissed"].includes(j.state)) { if (j.state === "failed") toast(friendly(j.error_plain) || "It stopped.", { error: true });
+    if (["done", "failed", "stopped", "dismissed"].includes(j.state)) { if (j.state === "failed") failedToast(j);
       if (!opts.here || stillHere()) done(j);
       else if (j.state === "done") toast(`Ready: ${j.title || "what you started"}.`, { action: { label: "Open", run: () => done(j) } });
       return; }
@@ -517,7 +518,7 @@ function show(screen, arg = null) {
   // where you came from, for an item page's Back (arrowing from one item to the next keeps it)
   if (screen === "item" && state.screen && state.screen !== "item") state.cameFrom = { screen: state.screen, arg: state.arg };
   state.screen = screen; state.arg = arg; state.select = null;
-  onJobsChanged = null; state.video = null;   // each screen sets its own; a left video never asks again (409s)
+  onJobsChanged = null; onLibraryChanged = null; state.video = null;   // each screen sets its own; a left video never asks again (409s)
   closeDrops();
   railOn(RAIL_OF[screen] !== undefined ? RAIL_OF[screen] : screen);
   $("screen-title").textContent = TITLES[screen] || "";
@@ -610,7 +611,7 @@ function slimJob(j) {
     if (!busy) b.firstChild.style.width = Math.round((j.progress || 0) * 100) + "%"; return b; })() : null;
   const timer = running && j.started ? h("span", { class: "live-timer", "data-started": j.started, "data-progress": j.progress || 0 }, liveTime(j.started, j.progress)) : null;
   const line = jobLine(j);
-  const right = j.state === "failed" ? h("div", { class: "row" }, startButton(j.error_plain || "", j.error_code), h("button", { class: "btn small", onclick: act("start") }, "Retry"),
+  const right = j.state === "failed" ? h("div", { class: "row" }, startButton(j.error_plain || "", j.error_code), h("button", { class: "btn small", onclick: (e) => { e.stopPropagation(); retryJob(j)(); } }, "Retry"),
       h("button", { class: "x", "aria-label": "Dismiss", title: "Dismiss", onclick: act("dismiss") }, "×"))
     : j.state === "waiting" && !j.overnight ? h("button", { class: "btn small", onclick: act("start") }, "Start")
     : j.state === "paused" ? h("button", { class: "btn small", onclick: act("start") }, "Carry on")
@@ -674,12 +675,40 @@ async function refreshStatus() {
   document.documentElement.classList.toggle("light", state.status.theme === "light");
   drawPause(); drawJobsPill(); drawCardLine();
 }
+// a job that fails says so once, with Retry right on the message (26 Nov 2026: "Press Retry" had no button there)
+const failToasted = new Set();
+function retryJob(j) { return async () => { await api(`jobs/${j.id}/start`, {}); toast(`Trying again: ${j.title}.`); refreshJobs(); }; }
+function failedToast(j) {
+  if (failToasted.has(j.id)) return;
+  failToasted.add(j.id);
+  toast(`${j.title} didn't finish. ${friendly(j.error_plain) || ""}`.trim(), { error: true, action: { label: "Retry", run: retryJob(j) } });
+}
 async function refreshJobs() {
+  const before = Object.fromEntries((state.jobs || []).map((j) => [j.id, j.state]));
   state.jobs = await api("jobs", undefined, { quiet: true }).catch(() => state.jobs);
+  for (const j of state.jobs) if (j.state === "failed" && before[j.id] && before[j.id] !== "failed") failedToast(j);
   drawJobsPill();
   if (typeof onJobsChanged === "function") onJobsChanged();
 }
 let onJobsChanged = null;
+// something in the library changed (here or in a job): no list keeps a deleted, renamed or moved thing
+// (26 Nov 2026: a deleted character stayed on Home's Characters row until a browser refresh)
+let onLibraryChanged = null;
+const LIST_SCREENS = ["library", "project", "projects", "bin", "review"];
+let libTimer = null;
+function libraryChanged(changes) {
+  state.sharedCache = null;
+  clearTimeout(libTimer);
+  libTimer = setTimeout(() => {
+    if (typeof onLibraryChanged === "function") return onLibraryChanged(changes);
+    const quiet = changes.length && changes.every((c) => ["add", "set_files", "retag", "use"].includes(c));   // a job adding its results
+    if (!LIST_SCREENS.includes(state.screen) || state.select || openDialogs.length || quiet) return;
+    const a = document.activeElement;
+    if (a && ["INPUT", "TEXTAREA"].includes(a.tagName) && a.value) return;   // never under your typing
+    const y = window.scrollY;
+    refreshProjects().catch(() => {}).then(() => { show(state.screen, state.arg); setTimeout(() => window.scrollTo(0, y), 60); });
+  }, 300);
+}
 setInterval(() => { if (!document.hidden) refreshStatus().catch(() => {}); }, 15000);   // the card line stays current
 
 // ------------------------------------------------------------------ Gemma guide: ask about Vyru from anywhere
@@ -721,6 +750,7 @@ function listen() {
     else if (ev.type === "settings") refreshStatus();
     else if (ev.type.startsWith("job:")) { clearTimeout(jobTimer); jobTimer = setTimeout(() => { refreshJobs(); refreshStatus().catch(() => {}); }, 400); }
     else if (ev.type === "paused" || ev.type === "resumed") refreshStatus();
+    else if (ev.type === "library") libraryChanged(ev.data.changes || []);
   };
 }
 

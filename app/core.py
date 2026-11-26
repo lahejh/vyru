@@ -50,6 +50,7 @@ class VyruApp:
         self.templates = load_templates(self.paths.templates, self.blocks)
         self.history = History(self.db)
         self.library = Library(self.db, self.paths.library)
+        self.library.on_change = self._library_changed
         from .projects import migrate
         migrate(self)   # once: projects are folders, items know their project (23 Nov 2026)
         self.actions = self._build_actions()
@@ -84,6 +85,24 @@ class VyruApp:
             self.log.write("materials_import_failed", error=type(e).__name__)
 
     # ------------------------------------------------------------ helpers used by blocks
+    def _library_changed(self, what: str) -> None:
+        """One "library" event for a burst of changes (a bulk delete is one event, not 145), naming the kinds."""
+        import threading
+        lock = self.__dict__.setdefault("_lib_lock", threading.Lock())
+        with lock:
+            self.__dict__.setdefault("_lib_what", set()).add(what)
+            if self.__dict__.get("_lib_timer"):
+                return
+
+            def send():
+                with lock:
+                    self._lib_timer, changes = None, sorted(self._lib_what)
+                    self._lib_what = set()
+                self.events.publish("library", {"changes": changes})
+            self._lib_timer = threading.Timer(0.25, send)
+            self._lib_timer.daemon = True
+            self._lib_timer.start()
+
     def _room_for_gemma(self) -> bool:
         """Gemma couldn't load: free ComfyUI's models from the card, unless a job is using ComfyUI right now."""
         try:

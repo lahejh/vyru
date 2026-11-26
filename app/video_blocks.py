@@ -900,9 +900,42 @@ def _video_new_place(ctx, params):
 
 
 SHOTS_SCHEMA = {"type": "object", "properties": {"shots": {"type": "array", "items": {"type": "object", "properties": {
-    "start": {"type": "string", "enum": ["new", "continue"]}, "scene": {"type": "string"},
-    "motion": {"type": "string"}, "camera": {"type": "string"}, "seconds": {"type": "number"}},
+    "start": {"type": "string", "enum": ["new", "continue"]}, "scene": {"type": "string", "maxLength": 600},
+    "motion": {"type": "string", "maxLength": 300},
+    "camera": {"type": "string", "enum": ["zoom_in", "zoom_out", "pan_left", "pan_right", "orbit", "still"]},
+    "seconds": {"type": "number"}},
     "required": ["start", "motion", "seconds"]}}}, "required": ["shots"]}
+ONE_SHOT_SECONDS = 8.0   # up to this long, a video is one shot: no split, Gemma isn't asked
+
+
+def shots_schema(total: float) -> dict:
+    """The shot list's form with room for only as many shots as the length needs (3 s each at the least), so an
+    answer can't run on until it's cut off."""
+    import copy
+    schema = copy.deepcopy(SHOTS_SCHEMA)
+    schema["properties"]["shots"]["minItems"] = 1
+    schema["properties"]["shots"]["maxItems"] = max(1, min(60, int(math.ceil(total / 3.0))))
+    return schema
+
+
+def salvage_shots(text: str) -> dict | None:
+    """A shot list cut off part way: keep every shot that was finished."""
+    i = (text or "").find("[")
+    if i < 0:
+        return None
+    dec, shots, j = json.JSONDecoder(), [], i + 1
+    while True:
+        while j < len(text) and text[j] in " \t\r\n,":
+            j += 1
+        if j >= len(text) or text[j] != "{":
+            break
+        try:
+            obj, j = dec.raw_decode(text, j)
+        except json.JSONDecodeError:
+            break
+        if isinstance(obj, dict):
+            shots.append(obj)
+    return {"shots": shots} if shots else None
 
 
 def plan_shots(raw: dict, total: float, shot_seconds: float = 5.0) -> list[dict]:
@@ -945,7 +978,6 @@ def fit_shots(shots: list[dict], most: float) -> list[dict]:
           "joined and placed on a timeline. A minute or two is a realistic start on 12 GB.",
           accepts=("text", "item"), produces=("video",))
 def _video_long(ctx, params):
-    from .story.writer import Gemma
     total = max(4.0, min(float(params.get("seconds") or 30), 1200))
     description = str(params.get("description") or params.get("script") or "").strip()
     if not description and params.get("chapter"):   # a trailer: the chapter's summary from the story memory
@@ -959,7 +991,45 @@ def _video_long(ctx, params):
         description = f"A trailer for this chapter: {summary}"
     if not description:
         raise PlainError("Describe what happens in the video.", "no_description")
-    raw = Gemma(ctx).json([
+    note = ""
+    if total <= ONE_SHOT_SECONDS:   # one shot: your own words are the scene and the motion
+        raw = {"shots": [{"start": "new", "scene": description, "motion": description, "seconds": total}]}
+    else:
+        raw, note = _split_shots(ctx, description, total)
+    shots = plan_shots(raw, total)
+    shots = _fill_length(shots, total)
+    from .modelcards import video_model
+    if video_model(ctx.app, params.get("video_model")) == "wan22":
+        shots = fit_shots(shots, WAN22_MAX_SECONDS)
+    return _make_long(ctx, params, description, shots, note)
+
+
+def _split_shots(ctx, description: str, total: float) -> tuple[dict, str]:
+    """Gemma's shot list, bounded to the length; a cut-off answer keeps its finished shots. If Gemma can't answer in
+    form twice, the video is one continuous shot of your words instead of a failed job (said in the result)."""
+    from .story.writer import Gemma
+    try:
+        return _ask_shots(Gemma(ctx), description, total), ""
+    except PlainError as e:
+        if e.code != "bad_json":
+            raise
+        ctx.app.log.write("shots_fallback", seconds=round(total))
+        return ({"shots": [{"start": "new", "scene": description, "motion": description, "seconds": total}]},
+                "Gemma couldn't split it into shots, so it's one continuous shot of your words.")
+
+
+def _fill_length(shots: list[dict], total: float) -> list[dict]:
+    """Shots shorter in all than asked are carried on to the length (a 10 s video stays 10 s)."""
+    have = sum(s["seconds"] for s in shots)
+    if total - have > 1.0:
+        last = shots[-1]
+        shots = shots + [{**last, "start": "continue", "scene": "", "seconds": round(total - have, 2)}]
+    return shots
+
+
+def _ask_shots(gemma, description: str, total: float) -> dict:
+    most = max(1, int(math.ceil(total / 3.0)))
+    return gemma.json([
         {"role": "system", "content": (
             "Split a video idea into short shots of 3 to 8 seconds for an image-to-video model. 'start' is 'new' "
             "when the shot needs a new still (new place or angle; then 'scene' describes that still), or "
@@ -970,13 +1040,13 @@ def _video_long(ctx, params):
             "Each new shot's still is drawn on its own, without seeing the other shots, so its 'scene' must name and "
             "describe every main subject in full with the same words each time (for example 'a small white folded "
             "paper boat', never just 'the boat'). "
-            "Only what the idea says; no new characters. Answer in JSON.")},
-        {"role": "user", "content": json.dumps({"idea": description, "total_seconds": total})}],
-        SHOTS_SCHEMA, temperature=0.4)
-    shots = plan_shots(raw, total)
-    from .modelcards import video_model
-    if video_model(ctx.app, params.get("video_model")) == "wan22":
-        shots = fit_shots(shots, WAN22_MAX_SECONDS)
+            "Only what the idea says; no new characters. Keep 'scene' and 'motion' short and plain (under 60 and 30 "
+            "words), and use no more shots than 'at_most_shots'. Answer in JSON.")},
+        {"role": "user", "content": json.dumps({"idea": description, "total_seconds": total, "at_most_shots": most})}],
+        shots_schema(total), temperature=0.4, num_predict=min(4096, 250 + 220 * most), salvage=salvage_shots)
+
+
+def _make_long(ctx, params, description: str, shots: list[dict], note: str = "") -> dict:
     ctx.app.log.write("video_shots", shots=len(shots), seconds=round(sum(s["seconds"] for s in shots)))
     clips, prev, items = [], None, []
     first_image = params.get("image")
@@ -1014,7 +1084,10 @@ def _video_long(ctx, params):
     except PlainError as e:  # the timeline is a convenience; the joined video is the result
         ctx.app.log.write("timeline_skipped", code=e.code)
     ctx.progress(1.0)
-    return {"files": [str(joined)], "items": [iid] + items, "shots": shots, "timeline": timeline}
+    out = {"files": [str(joined)], "items": [iid] + items, "shots": shots, "timeline": timeline}
+    if note:
+        out["note"] = note
+    return out
 
 
 @register("video.smooth", "Smooth and upscale video", "Video", "heavy", "comfyui",

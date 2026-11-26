@@ -72,6 +72,29 @@ def _write(ctx, params):
     return {"chapters": done, "words": [store.status(n)["words"] for n in done]}
 
 
+@register("writing.outline", "Plan the next chapters", "Writing", "light", "gemma",
+          "Gemma plans the next chapters after the last planned one, one line each, and keeps them for you to check "
+          "(keep, change a line, or plan them again) before any of them is written.",
+          accepts=("text",), produces=("text",))
+def _outline(ctx, params):
+    store = story_for(ctx, params)
+    w = writer_for(ctx, store)
+    n = w.next_chapter()
+    beats = store.memory()["outline"].get("beats", {})
+    while str(n) in beats:
+        n += 1
+    count = max(1, min(int(params.get("count") or 10), 20))
+    w.ensure_outline(n, n + count - 1, str(params.get("note") or ""))
+    planned = sorted(int(k) for k in store.memory()["outline"]["beats"] if n <= int(k) < n + count)
+
+    def fn(m):
+        m["outline"]["to_check"] = planned
+        return m
+    store.update_memory(fn)
+    ctx.progress(1.0)
+    return {"planned": planned}
+
+
 @register("writing.scene", "Help with a scene", "Writing", "light", "gemma",
           "Gemma drafts one scene you describe, true to the story memory. It's saved as a draft and doesn't change "
           "the story or its memory.", accepts=("text",), produces=("text",))

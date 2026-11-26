@@ -189,3 +189,24 @@ different people when faces weren't in the start frame; a photo of a baby blinki
 - Decisions kept from the checklist: Saving to changes only when picked; Keep faces / Fast as two chips (neither lit:
   automatic); times from this PC's own jobs; Webtoon only = a script mode of the same writer; Upload voice uses a
   recording as it is (copying a voice needs a new model, later); the exact version is 720p.
+
+## Fixes from trying the UI build (26 Nov 2026, night)
+His five findings, causes found from the code and job records (status note, "Causes found"); all fixed in one build:
+- Lists: the library tells open pages about every change (`Library.on_change` → one "library" event per burst); Home
+  redraws its Characters row, list screens redraw unless you're typing, selecting or in a dialog.
+- Videos: up to 8 s is one shot of your words (no Gemma); longer ones get a bounded shot list (`shots_schema`:
+  3 s a shot at least, short fields, a word cap from the length); a cut-off answer keeps its finished shots
+  (`salvage_shots`); a second try is asked shorter and steadier; two bad answers make one continuous shot (said in
+  the result), never a failed job. `gemma_call` logs why Gemma stopped (`stop`, `tokens`). Characters picked under
+  Who go to `image.draw` and `video.long` as `characters`. Retry on the failure message and a failed tile on Home.
+- Books: writing stops at the plan's end (`planned_left`); "Plan the next 10" (`writing.outline`) keeps Gemma's
+  lines in `outline.to_check` until he keeps them (lines editable) or plans again. The old `projects/<id>/write`
+  route still plans by itself (tests and real checks only).
+- Webtoon (his choices): the usual look straight away (Anima + Nova for manhwa/anime); the look test is optional,
+  its sheets on the page with Use this look (that model, its own pictures as style references) and Back to the usual
+  look; its place comes from the chapters, never the premise. Each main character (in 2+ of the chapter's scenes,
+  or a main role) gets a sheet first (`books/<id>/cast/sheet` → `character.create` linked to the book), with "Go on
+  with words only". Panels with sheet-linked characters get the `character_match` check; a panel with one person
+  who has a taught face for Nova is drawn with it (trigger word, denoise 0.8, as in his earlier pipeline).
+- The background face search logs where it broke (`cast_background_failed` with `where`); the KeyError of
+  26 Nov wasn't found from the records.

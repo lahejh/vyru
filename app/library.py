@@ -51,7 +51,26 @@ def _fts_notes(name: str, tags, data: dict, recipe: dict) -> str:
     return " ".join(w for w in words if w)[:4000]
 
 
+def _changes(fn):
+    """After a change the open pages are told, so a list never shows something deleted, renamed or moved
+    (a deleted character stayed on Home until a refresh, 26 Nov 2026)."""
+    import functools
+
+    @functools.wraps(fn)
+    def wrapper(self, *a, **kw):
+        out = fn(self, *a, **kw)
+        if self.on_change:
+            try:
+                self.on_change(fn.__name__)
+            except Exception:  # noqa: BLE001 - telling the pages must never break the change itself
+                pass
+        return out
+    return wrapper
+
+
 class Library:
+    on_change = None   # set by the app: called with the change's name after anything in the library changes
+
     def __init__(self, db: Database, root: Path):
         self.db, self.root = db, Path(root)
         self._here = threading.local()
@@ -75,6 +94,7 @@ class Library:
         return pid
 
     # ------------------------------------------------------------ basics
+    @_changes
     def add(self, kind: str, name: str, data: dict | None = None, recipe: dict | None = None,
             tags: list[str] | None = None, folder: str = "", files: dict[str, list[str]] | None = None,
             parent_id: str | None = None, version: int = 1, project_id: str | None = None,
@@ -143,6 +163,7 @@ class Library:
         db.execute("INSERT INTO items_fts(id, name, tags, notes) VALUES (?,?,?,?)",
                    (iid, name, " ".join(tags), _fts_notes(name, tags, data, recipe)))
 
+    @_changes
     def update(self, iid: str, *, name: str | None = None, data: dict | None = None,
                tags: list[str] | None = None, recipe: dict | None = None) -> str:
         """Change an item. A protected item is never changed: a new version is made instead."""
@@ -162,6 +183,7 @@ class Library:
             self._reindex(db, iid, new_name, new_tags, new_data, new_recipe)
         return iid
 
+    @_changes
     def set_files(self, iid: str, role: str, paths: list[str], replace: bool = True) -> None:
         """Give an item its files of one role (a character's sheet, a style kit's frames)."""
         item = self.get(iid)
@@ -181,6 +203,7 @@ class Library:
                           "WHERE f.path=? AND i.deleted=0 ORDER BY i.updated DESC", (str(path),))
         return row["item_id"] if row else None
 
+    @_changes
     def retag(self, iid: str, add=(), remove=(), data: dict | None = None) -> str:
         item = self.get(iid)
         if not item:
@@ -205,10 +228,12 @@ class Library:
     def review_tray(self, project_id: str | None = None) -> list[dict]:
         return self.search(kind="result", tag="review", project=project_id, stacks=False, include_private=True)
 
+    @_changes
     def accept(self, iid: str) -> str:
         """You accept a picture as it is: out of the review tray."""
         return self.retag(iid, add=["accepted"], remove=["review"])
 
+    @_changes
     def reject(self, iid: str, why: str = "You rejected it.") -> str:
         """You reject an accepted picture: back into the review tray to redo or fix."""
         item = self.get(iid)
@@ -219,16 +244,20 @@ class Library:
         checks["ok"] = False
         return self.retag(iid, add=["review"], remove=["accepted"], data={"checks": checks})
 
+    @_changes
     def lock(self, iid: str, locked: bool = True) -> None:
         self.db.execute("UPDATE items SET locked=? WHERE id=?", (int(locked), iid))
 
+    @_changes
     def favourite(self, iid: str, on: bool = True) -> None:
         self.db.execute("UPDATE items SET favourite=? WHERE id=?", (int(on), iid))
 
+    @_changes
     def use(self, iid: str, project_id: str) -> None:
         self.db.execute("INSERT OR IGNORE INTO item_usage(item_id, project_id) VALUES (?,?)", (iid, project_id))
 
     # ------------------------------------------------------------ projects, tags and versions
+    @_changes
     def move(self, ids: list[str], project_id: str) -> list[str]:
         """Move things to another project (shared things stay shared). Files stay where they are on disk."""
         moved = []
@@ -242,6 +271,7 @@ class Library:
             moved.append(iid)
         return moved
 
+    @_changes
     def tag(self, ids: list[str], add=(), remove=()) -> int:
         n = 0
         for iid in ids:
@@ -250,6 +280,7 @@ class Library:
                 n += 1
         return n
 
+    @_changes
     def choose(self, iid: str) -> None:
         """This version is the one shown on its stack (your pick wins over 'the newest')."""
         row = self.db.one("SELECT stack FROM items WHERE id=?", (iid,))
@@ -269,6 +300,7 @@ class Library:
         return [self.get(r["id"]) for r in rows]
 
     # ------------------------------------------------------------ deleting: Recently deleted for 3 days
+    @_changes
     def remove(self, iid: str, confirm_builtin: bool = False, for_good: bool = False) -> None:
         """Into Recently deleted (3 days, then its files are freed). A protected item stays; a built-in only goes
         when you confirmed it; for_good (Shift+Delete) skips Recently deleted."""
@@ -290,6 +322,7 @@ class Library:
         if for_good:
             self._free([iid], self.root.parent)
 
+    @_changes
     def restore(self, iid: str) -> bool:
         """Bring something back from Recently deleted (while its files are still there)."""
         row = self.db.one("SELECT * FROM items WHERE id=? AND deleted=1", (iid,))
@@ -337,11 +370,13 @@ class Library:
                 db.execute("DELETE FROM items WHERE id=?", (iid,))
         return files
 
+    @_changes
     def delete_for_good(self, ids: list[str], root: Path) -> int:
         ids = [r["id"] for r in self.db.query(f"SELECT id FROM items WHERE deleted=1 AND id IN ({','.join('?' * len(ids))})",
                                                tuple(ids))] if ids else []
         return self._free(ids, root)
 
+    @_changes
     def purge(self, root: Path, older_days: float = BIN_DAYS) -> dict:
         """Frees the files of things deleted more than 3 days ago, then forgets them."""
         cutoff = time.time() - older_days * 86400
@@ -437,6 +472,7 @@ class Library:
             z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1))
         return out_file
 
+    @_changes
     def import_package(self, package: Path) -> list[str]:
         new_ids = []
         with zipfile.ZipFile(package) as z:

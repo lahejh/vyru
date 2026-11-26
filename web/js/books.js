@@ -185,19 +185,42 @@ async function bookChapters(body, b, pid, B, go, arg) {
     ch && ch.plan.length ? [h("div", { class: "planfield" }, h("span", { class: "k" }, "Place: "), [...new Set(ch.plan.map((x) => x.location).filter(Boolean))].join(", ") || "—"),
       ch.plan.map((sc, k) => h("div", { class: "scenerow" }, h("span", { class: k < ch.scenes_done ? "ok" : "muted" }, k < ch.scenes_done ? "✓" : "○"),
         h("span", { class: "grow" }, `Scene ${k + 1}: ${shortValue(sc.beat, 60)}`), faces(sc.characters)))] : null);
-  const count = h("input", { type: "number", min: 1, max: 100, value: 1, class: "num", "aria-label": "How many chapters" });
+  // what Gemma writes is what the plan holds (26 Nov 2026: the box went past the plan's 10 and Gemma planned on her own)
+  const left = b.planned_left || 0, check = b.to_check || [];
   const note = h("input", { class: "wide", "aria-label": "What should happen (optional)", placeholder: "What should happen? (optional)" });
   const t = await estimates();
   const writing = state.jobs.find((j) => j.project_id === pid && ["running", "queued"].includes(j.state) && /^Write /.test(j.title));
-  const write = async (ov) => { started(await api(`${B}/write`, { count: +count.value || 1, note: note.value, overnight: ov }), "Writing"); go("chapters", { chapter: open }); };
-  const time = h("span", { class: "muted small" }, minutes((t.chapter || 300) * (+count.value || 1)));
-  count.addEventListener("input", () => { time.textContent = minutes((t.chapter || 300) * (+count.value || 1)); });
-  side.append(note, h("div", { class: "row small" }, "Chapters to write:", count),
-    writing ? h("button", { class: "btn ghost", onclick: async () => { await api(`${B}/stop-after`, {}); toast("Gemma stops after the chapter she's writing now."); } }, "Stop after this chapter")
-      : h("button", { class: "btn primary", onclick: () => write(false) }, b.mode === "script" ? "Write the script with Gemma" : "Write it with Gemma"),
-    time, (t.chapter || 300) * (+count.value || 1) > 300 && !writing ? h("button", { class: "linkbtn small", onclick: () => write(true) }, `Or overnight, from ${tonightAt()}`) : null,
-    h("div", { class: "row small" }, h("button", { class: "linkbtn", onclick: () => go("chapters", { start: "mine" }) }, "Write one myself"), "·",
-      h("button", { class: "linkbtn", onclick: () => go("chapters", { start: "import" }) }, "Bring in more chapters")));
+  const planningNext = state.jobs.find((j) => j.project_id === pid && ["running", "queued"].includes(j.state) && /^Plan chapters /.test(j.title));
+  if (planningNext) {
+    side.append(h("p", { class: "muted small" }, `Gemma is planning ${planningNext.title.replace(/^Plan /, "")}. They show here for you to look at before any is written.`));
+    watchJob(planningNext.id, () => go("chapters", { chapter: open }), { here: true });
+  } else if (check.length) {
+    const lines = check.map((k) => [k, h("textarea", { class: "wide", rows: 2, "aria-label": `Chapter ${k}` }, beats[k] || "")]);
+    side.append(h("section", { class: "card accent" }, h("h4", {}, `Gemma's plan for chapters ${check[0]}–${check[check.length - 1]}`),
+      h("p", { class: "muted small" }, "Change any line you like. Nothing is written until you keep them."),
+      lines.map(([k, area]) => h("label", { class: "planline" }, h("span", { class: "k" }, `Chapter ${k}`), area)),
+      h("div", { class: "row" }, h("button", { class: "btn primary", onclick: async () => {
+        await api(`${B}/plan-next/keep`, { beats: Object.fromEntries(lines.map(([k, a]) => [k, a.value])) }); toast("Kept. Gemma writes from these."); go("chapters", { chapter: open }); } }, "Keep these chapters"),
+        h("button", { class: "btn ghost", onclick: async () => { started(await api(`${B}/plan-next/again`, { count: check.length, note: note.value }), "Planning again"); go("chapters", { chapter: open }); } }, "Plan them again"))));
+  } else if (!left && !writing) {
+    side.append(h("p", { class: "muted small" }, b.chapters.length ? "Every planned chapter is written." : "No chapters are planned yet."), note,
+      h("button", { class: "btn primary", onclick: async () => { started(await api(`${B}/plan-next`, { count: 10, note: note.value }), "Gemma is planning"); go("chapters", { chapter: open }); } }, "Plan the next 10 chapters"),
+      h("span", { class: "muted small" }, "You see them before any is written."),
+      h("div", { class: "row small" }, h("button", { class: "linkbtn", onclick: () => go("chapters", { start: "mine" }) }, "Write one myself"), "·",
+        h("button", { class: "linkbtn", onclick: () => go("chapters", { start: "import" }) }, "Bring in more chapters")));
+  } else {
+    const count = h("input", { type: "number", min: 1, max: Math.max(1, left), value: 1, class: "num", "aria-label": "How many chapters" });
+    const many = () => Math.max(1, Math.min(left, +count.value || 1));
+    const write = async (ov) => { started(await api(`${B}/write`, { count: many(), note: note.value, overnight: ov }), "Writing"); go("chapters", { chapter: open }); };
+    const time = h("span", { class: "muted small" }, minutes((t.chapter || 300) * many()));
+    count.addEventListener("input", () => { if (+count.value > left) count.value = left; time.textContent = minutes((t.chapter || 300) * many()); });
+    side.append(note, h("div", { class: "row small" }, "Chapters to write:", count, h("span", { class: "muted" }, `of ${left} planned`)),
+      writing ? h("button", { class: "btn ghost", onclick: async () => { await api(`${B}/stop-after`, {}); toast("Gemma stops after the chapter she's writing now."); } }, "Stop after this chapter")
+        : h("button", { class: "btn primary", onclick: () => write(false) }, b.mode === "script" ? "Write the script with Gemma" : "Write it with Gemma"),
+      time, (t.chapter || 300) * many() > 300 && !writing ? h("button", { class: "linkbtn small", onclick: () => write(true) }, `Or overnight, from ${tonightAt()}`) : null,
+      h("div", { class: "row small" }, h("button", { class: "linkbtn", onclick: () => go("chapters", { start: "mine" }) }, "Write one myself"), "·",
+        h("button", { class: "linkbtn", onclick: () => go("chapters", { start: "import" }) }, "Bring in more chapters")));
+  }
   // the page: the open chapter, scene by scene, with "Change this scene"; the plan when nothing is written yet
   if (ch && ch.written) chapterPage(page, B, open, ch, go, nums);
   else if (ch) page.append(h("h2", {}, `Chapter ${open}${ch.title && !/^Chapter \d+$/.test(ch.title) ? " — " + ch.title : ""}`),
@@ -409,6 +432,37 @@ const EXPRESSIONS = [["😐", "Calm"], ["🙂", "Smiling"], ["😄", "Laughing"]
 const POSES = ["Standing", "Walking", "Running", "Sitting", "Arms crossed", "Looking back", "Fighting stance", "Kneeling"];
 const WT_TABS = [["scene", "🖼", "Scene"], ["fix", "🔧", "Fix"], ["expr", "☺", "Expression"], ["pose", "🧍", "Pose"], ["things", "📦", "Things"]];
 
+// the look the webtoon is drawn in, with the look test to try others: its sheets side by side, "Use this look" under each
+function lookBar(b, pid, B, go) {
+  const tests = b.look_test || [];
+  const testing = state.jobs.find((j) => j.project_id === pid && ["running", "queued"].includes(j.state) && j.title === "Look test");
+  const name = b.look_name || "Anima layout + Nova repaint";
+  const arg0 = () => (state.arg && state.arg.chapter ? { chapter: state.arg.chapter } : {});
+  const sheets = h("div", { class: "looksheets" }, tests.map((t) => h("figure", { class: "looksheet" },
+    h("img", { src: `/api/books/${pid}/look-test/${t.k}`, alt: `${t.name}: six sample moments`, loading: "lazy", onclick: (e) => window.open(e.target.src, "_blank") }),
+    h("figcaption", {}, h("span", {}, t.name), b.look_locked && t.name === name ? h("span", { class: "badge ok" }, "In use")
+      : h("button", { class: "btn small primary", onclick: async () => { await api(`${B}/look/use`, { k: t.k }); toast(`The book is drawn in ${t.name} now.`); go("webtoon", arg0()); } }, "Use this look")))));
+  return h("section", { class: "lookbar" },
+    h("span", {}, h("span", { class: "muted" }, "Look: "), h("strong", {}, name), b.look_locked ? h("span", { class: "muted small" }, " · picked from the look test") : h("span", { class: "muted small" }, " · the usual one")),
+    b.look_locked ? h("button", { class: "linkbtn small", onclick: async () => { await api(`${B}/look/usual`, {}); go("webtoon", arg0()); } }, "Back to the usual look") : null,
+    testing ? h("span", { class: "muted small" }, "Drawing the look test…")
+      : h("button", { class: "linkbtn small", title: "Draws six sample moments with your characters in each look (not your chapter), about 15 minutes",
+          onclick: async () => { started(await api(`projects/${pid}/look-test`, {}), "Drawing the look test"); } }, tests.length ? "Draw the look test again" : "Try other looks (look test)"),
+    tests.length ? details(`See the look test (${tests.length} looks: six sample moments each, not your chapter)`, sheets) : null);
+}
+
+function sheetsCard(need, pid, B, go, n) {
+  const row = (c) => h("div", { class: "row sheetrow" }, h("strong", { class: "grow" }, c.name),
+    c.state === "choose" ? [h("span", { class: "muted small" }, "Four sheets are ready to pick from"), h("button", { class: "btn small primary", onclick: () => openItem(c.library_id) }, "Pick one")]
+    : c.state === "drawing" ? h("span", { class: "muted small" }, "Drawing the sheet options…")
+    : [h("button", { class: "btn small primary", onclick: async () => { started(await api(`${B}/cast/sheet`, { id: c.id }), `Drawing ${c.name}'s sheet options`); go("webtoon", { chapter: n }); } }, "Make the sheet"),
+       h("button", { class: "btn small ghost", onclick: () => go("cast", { character: c.id }) }, "Use one from the Library")]);
+  return h("section", { class: "card accent" }, h("h4", {}, "First, a sheet for each main character"),
+    h("p", { class: "muted small" }, "Every panel is checked against these sheets, so the faces stay the same through the whole webtoon."),
+    need.map(row),
+    h("button", { class: "linkbtn small", onclick: () => { state.sheetsSkipped = pid; go("webtoon", { chapter: n }); } }, "Go on with words only"));
+}
+
 async function bookWebtoon(body, b, pid, B, go, arg) {
   const writtenCh = b.chapters.filter((ch) => ch.written);
   if (!writtenCh.length) {   // no look test before any chapter (a click-through of 26 Nov 2026)
@@ -417,14 +471,9 @@ async function bookWebtoon(body, b, pid, B, go, arg) {
       h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => go("chapters") }, "Go to the chapters"))));
     return;
   }
-  if (!b.look_locked) {
-    body.append(h("section", { class: "card" }, h("h3", {}, "First, pick the look"),
-      h("p", { class: "muted small" }, "Vyru draws the same six moments in a few looks; you pick the one you like by eye, and the book keeps it."),
-      h("div", { class: "row" }, ...startButtons("Draw the look test", 900, async (ov) => { started(await api(`projects/${pid}/look-test`, { overnight: ov }), "Drawing the look test"); }, true)),
-      details("Pick from a look test you've already drawn", h("p", { class: "muted small" }, "Open the look test's pictures in this book's folder and choose one there."),
-        h("button", { class: "btn ghost", onclick: () => show("project", pid) }, "Open the folder"))));
-    return;
-  }
+  // the usual look straight away; a look test is there to try other looks (26 Nov 2026: the page waited on a look
+  // test it could never finish, so no panels were ever made)
+  body.append(lookBar(b, pid, B, go));
   if (arg.plan) return panelPlan(body, b, pid, B, go, arg.chapter, arg.panel);
   if (arg.lettering) return panelReview(body, pid, B, go, arg.chapter, arg.panel || 0, await api(`${B}/plan/${arg.chapter}`));
   const n = arg.chapter || writtenCh[0].number;
@@ -441,8 +490,12 @@ async function bookWebtoon(body, b, pid, B, go, arg) {
   const tools = h("aside", { class: "wttools" });
   body.append(h("div", { class: "wtgrid" }, pages, stage, tools));
   if (!plan.panels.length) {
-    stage.append(h("h3", {}, `Chapter ${n}`), h("p", { class: "muted" }, "Its panels aren't planned yet."),
-      h("div", { class: "row" }, ...startButtons("Plan and draw the panels", 60 + 50 * 40, async (ov) => { started(await api(`projects/${pid}/chapters/${n}/webtoon`, { overnight: ov }), "Planning and drawing the panels"); }),
+    // a sheet for each main character first, so every panel draws the same faces (his choice, 26 Nov 2026)
+    const need = ((await api(`${B}/sheets?chapter=${n}`).catch(() => ({ characters: [] }))).characters || []).filter((c) => c.state !== "ready");
+    const goOn = !need.length || state.sheetsSkipped === pid;
+    stage.append(h("h3", {}, `Chapter ${n}`), h("p", { class: "muted" }, "Its panels aren't planned yet."));
+    if (!goOn) stage.append(sheetsCard(need, pid, B, go, n));
+    stage.append(h("div", { class: "row" }, h("strong", {}, "Plan and draw the panels:"), ...startButtons("Plan and draw the panels", 60 + 50 * 40, async (ov) => { started(await api(`projects/${pid}/chapters/${n}/webtoon`, { overnight: ov }), "Planning and drawing the panels"); }, true, !goOn),
         h("button", { class: "btn ghost", onclick: async () => { const r = await api(`${B}/chapters/${n}/storyboard`, {}); toast("Gemma is planning the panels…"); watchJob(r.job, () => go("webtoon", { chapter: n }), { here: true }); } }, "Only plan them first")));
     tools.append(h("p", { class: "muted small" }, "Plan the chapter's panels first; then pick a panel to change it here."));
     return;

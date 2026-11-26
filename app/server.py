@@ -581,6 +581,13 @@ def route(app, method: str, path: str, query: dict, body: dict, raw: bytes | Non
         except PlanNotReady as e:
             raise ApiError(409, "Some questions are still open: " + ", ".join(sorted(e.keys))) from None
         steps = plan.steps()
+        # the characters picked under Who on Home are drawn from their own sheets, not only named in the words
+        # (26 Nov 2026: a video with a picked character got only the words "with ...")
+        who = _picked_characters(app, body.get("who"))
+        if who:
+            for st in steps:
+                if st["block"] in CHARACTER_BLOCKS and not st["params"].get("characters"):
+                    st["params"]["characters"] = who
         ref = app.library.get(str(body.get("reference") or "")) if body.get("reference") else None
         if ref:   # "Use as reference": the next picture is drawn in the style of this one
             for st in steps:
@@ -1025,6 +1032,21 @@ def carry_on(app, item: dict, body: dict, job) -> dict:
     res = job(title, "video.extend", params, "heavy")
     res["note"] = "Carrying on" + (f" from {vp.clock(at)}" if at is not None else "") + f" for {int(round(seconds))} seconds"
     return res
+
+
+CHARACTER_BLOCKS = ("image.draw", "video.long")
+
+
+def _picked_characters(app, names) -> list[str]:
+    """Names picked under Who -> the ids of those characters in the Library (names that aren't there are skipped)."""
+    out = []
+    for nm in (names or [])[:6]:
+        nm = str(nm or "").strip().lower()
+        hit = next((i for i in app.library.search(kind="character", limit=500, include_private=True)
+                    if i["name"].strip().lower() == nm), None) if nm else None
+        if hit and hit["id"] not in out:
+            out.append(hit["id"])
+    return out
 
 
 def _clip_name(app, clip: dict) -> str:

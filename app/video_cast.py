@@ -471,7 +471,13 @@ def find_soon(app, iid: str) -> bool:
                 if item and (item.get("files") or {}).get("video") and not ready(item):
                     get(app, item)
         except Exception as e:  # noqa: BLE001 - the page asks again and says why
-            app.log.write("cast_background_failed", error=type(e).__name__)
+            # where it broke (file and line, never what's in the video), so a failure can be found from the log
+            # (26 Nov 2026: a KeyError left only its name)
+            import traceback
+            tb = traceback.extract_tb(e.__traceback__)
+            where = [f"{Path(f.filename).name}:{f.lineno}" for f in tb[-3:]]
+            app.log.write("cast_background_failed", error=type(e).__name__, where=where,
+                          key=str(e)[:40] if isinstance(e, KeyError) else "")
         finally:
             with _build_lock:
                 _building.discard(iid)

@@ -308,9 +308,13 @@ class _OllamaHandler(_Handler):
                 return self._json({"error": f"responder failed: {type(e).__name__}"}, 500)
             if body.get("keep_alive") == 0:
                 o._unload(model)
+            stop = "stop"
+            if isinstance(text, tuple):   # (text, "length"): an answer that ran into the word cap, cut off
+                text, stop = text
             if self.path == "/api/chat":
-                return self._json({"model": model, "message": {"role": "assistant", "content": text}, "done": True})
-            return self._json({"model": model, "response": text, "done": True})
+                return self._json({"model": model, "message": {"role": "assistant", "content": text}, "done": True,
+                                   "done_reason": stop})
+            return self._json({"model": model, "response": text, "done": True, "done_reason": stop})
         self._json({"error": "not found"}, 404)
 
 
