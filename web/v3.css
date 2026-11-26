@@ -425,9 +425,6 @@ details.details{border-radius:16px}
 .crumbs .crumb.here .pen{color:var(--muted);font-size:12px;opacity:0;transition:opacity .15s}
 .crumbs .crumb.here:hover .pen{opacity:1}
 .vbottom{align-items:start}
-.playfoot{flex-wrap:nowrap}
-.playfoot .facesline{flex-wrap:nowrap}
-.facesline .facechips{flex-wrap:nowrap}
 .savebox .shapes{flex-wrap:nowrap}
 .savebox .shapepick .shapebox{height:14px}
 .carrycard{gap:10px}
@@ -448,3 +445,15 @@ details.details{border-radius:16px}
 .savebox .shapes{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
 .savebox .shapepick{justify-content:center;padding:0 2px;font-size:11px;gap:4px}
 .savebox .shapepick .shapebox{height:12px}
+
+/* under the player: the exact version on the left; Keep faces / Fast, the model and the faces kept wrap inside the card */
+.playfoot{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}
+.playfoot .facesline{flex:1 1 auto;flex-wrap:wrap;justify-content:flex-end;min-width:0}
+.playfoot .facechips{flex-wrap:wrap;justify-content:flex-end}
+.playfoot .modelchip{max-width:200px}
+.top{flex-wrap:nowrap}
+.top .title{flex-wrap:nowrap}
+.crumbs{flex:0 1 auto}
+.where{flex:none}
+.ctl{flex:none;flex-wrap:nowrap}
+@media (max-width:900px){.where .savingto span:first-child{display:none}}

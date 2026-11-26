@@ -254,7 +254,7 @@ async function bringToLife(id, act) {
   const ready = () => { go.disabled = !words.value.trim(); };
   words.addEventListener("input", ready);
   let per = 120;
-  const time = () => { est.textContent = `About ${minutes(per * Math.ceil(+secs.value / 5))}. You can keep working.`; };
+  const time = () => { est.textContent = `${cap(minutes(per * Math.ceil(+secs.value / 5)))}. You can keep working.`; };
   secs.addEventListener("change", time);
   api(`library/${id}/motions`).then((r) => {
     per = r.estimate_s || per; time();

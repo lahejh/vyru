@@ -97,6 +97,7 @@ SCREENS.home = (c) => {
     h("span", { class: "small" }, `From ${shortValue(st.starting.name, 40)}`),
     h("button", { class: "btn quiet small", "aria-label": "Take it off", onclick: () => { dropAttachment(); show("home"); } }, "✕")) : null;
   const ideas = h("div", { class: "ideas" }, (T.ideas || []).map((x) => h("button", { class: "chip", onclick: () => { input.value = x; input.fit(); input.focus(); } }, x)),
+    h("button", { class: "chip", title: "Starting points: templates with example pictures made on this PC", onclick: () => show("starts") }, "More ideas…"),
     st.reference ? h("span", { class: "chip on" }, `In the style of ${shortValue(st.reference.name, 30)}`,
       h("button", { class: "linkbtn", "aria-label": "Stop using it as the style", onclick: () => { st.reference = null; show("home"); } }, " ×")) : null);
   const makeTime = h("span", { class: "muted small" });

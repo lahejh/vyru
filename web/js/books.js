@@ -57,7 +57,7 @@ async function newBook(c, first) {
       const r = await api("books", { title: nb.title, about: nb.about, how: nb.way, characters: nb.chars });
       state.newBook = null; await refreshProjects();
       if (file) { const up = (await uploadFiles([file], { project: r.id, purpose: "import" }))[0]; if (up) await api(`books/${r.id}/import/split`, { path: up.path }); }
-      if (r.job) toast("Gemma is planning your book. You can keep working.");
+      if (r.job) { toast("Gemma is planning your book. You can keep working."); await refreshJobs(); }
       show("book", { id: r.id, tab: nb.way === "webtoon" ? "chapters" : "chapters", start: nb.way === "mine" ? "mine" : undefined });
     };
     body.append(h("h3", {}, nb.title),
@@ -129,6 +129,7 @@ async function bookChapters(body, b, pid, B, go, arg) {
     return;
   }
   const beats = (b.outline || {}).beats || {};
+  if (!b.plan.made && !b.chapters.length) await refreshJobs();   // a plan just started shows as being written
   const written = new Map(b.chapters.map((ch) => [ch.number, ch]));
   const planned = Object.keys(beats).map(Number).filter((k) => !written.has(k)).sort((x, y) => x - y);
   const planning = state.jobs.find((j) => j.project_id === pid && ["running", "queued"].includes(j.state) && /plan for the book/i.test(j.title));

@@ -637,11 +637,18 @@ def add_picture(app, item: dict, card: dict, body: dict) -> str:
         except Exception:  # noqa: BLE001 - no face model: the whole picture goes on the card
             faces = []
         if faces:
+            # the face most like this card's own (a moment of the video often shows two people); else the biggest
+            old = np.load(card["vectors"]) if card.get("vectors") and Path(card["vectors"]).is_file() else None
             f = max(faces, key=lambda x: (x["box"][2] - x["box"][0]) * (x["box"][3] - x["box"][1]))
+            if old is not None and old.ndim == 2 and len(faces) > 1:
+                try:
+                    scored = [(float((old @ m.face_vector(img, x["kps"], app.check_models)).max()), x) for x in faces]
+                    f = max(scored, key=lambda sx: sx[0])[1]
+                except Exception:  # noqa: BLE001 - the biggest face then
+                    pass
             pic = vp._face_crop(img, f["box"])
             try:
                 vec = m.face_vector(img, f["kps"], app.check_models)
-                old = np.load(card["vectors"]) if card.get("vectors") and Path(card["vectors"]).is_file() else None
                 rows = np.concatenate([old, vec[None]]) if old is not None and old.shape[1] == len(vec) else vec[None]
                 out = folder / f"{stem}.npy"
                 np.save(out, rows.astype(np.float32))
