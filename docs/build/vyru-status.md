@@ -28,12 +28,16 @@ He asked why these weren't checked before: the webtoon start and a full 10 s vid
 - Why the tests missed them: the stand-in Gemma always answers short, well-formed JSON; the tests call the API, not the page; no test clicks from the look test to the panels, or deletes and goes back to Home.
 - Found on the way: a background "Who's in this video?" search failed once with a KeyError (`cast_background_failed`); a carry-on failed its colour check three times and went to look at (as built).
 
-### Fix plan (proposed 26 Nov 2026, waiting for his OK)
-1. Lists: any library change (delete, restore, rename, new) clears every cached list and the open page redraws.
-2. Videos: the shot list is bounded (number of shots by length, short fields, a smaller cap) and the stop reason is logged; the second try asks for a shorter, simpler answer; a video of one or two shots skips the split; Retry on the failure message and on the video; the video template takes the characters picked under Who and an attached picture.
-3. Books: the box goes up to the chapters left in the plan; at the plan's end, "Plan the next 10" shows Gemma's new chapters for his OK before any are written.
-4. Webtoon: the look test's sheets on the webtoon page with "Use this look" for each model; the page says the test draws sample moments, not the chapter; the test's place comes from the chapters or a plain street, never the premise. His choice asked: keep the look test as the first step, or start with the usual look (Anima + Nova) and make the look test optional.
-5. Tests: click-throughs of each path (delete then Home, look test then pick then panels, writing past the plan), a stand-in Gemma that runs to the cap, and the KeyError fixed.
+### Fix build (agreed and built 26 Nov 2026, night; commit 933a58c on the PC's `main`)
+His choices: the webtoon starts with the usual look (look test optional); a sheet for each main character before the first panels, and taught faces used in panels. Details in `docs\build\notes.md` ("Fixes from trying the UI build").
+1. Lists: the library tells open pages about every change (one "library" event per burst); Home's Characters row redraws, list screens redraw unless he's typing, selecting or in a dialog.
+2. Videos: up to 8 s is one shot of his words (no Gemma); longer: a bounded shot list, a cut-off answer keeps its finished shots, the second try is asked shorter, two bad answers make one continuous shot (said in the result); `gemma_call` logs `stop` and `tokens`; characters picked under Who reach `image.draw` and `video.long`; Retry on the failure message and a failed tile with Retry on Home.
+3. Books: writing stops at the plan's end ("of N planned"); "Plan the next 10 chapters" shows Gemma's lines to change, keep or plan again before any is written.
+4. Webtoon: a look line on top (usual look, or the one picked); "Try other looks" draws the look test, its sheets shown with "Use this look" and "Back to the usual look"; the test's place from the chapters, never the premise; "First, a sheet for each main character" (Make the sheet / Use one from the Library / Go on with words only); panels with sheet-linked characters are checked against the sheets (`character_match`); a panel with one person who has a taught face is drawn with it (trigger, denoise 0.8).
+5. The background face search logs where it broke; the 26 Nov KeyError wasn't found from the records.
+- Correction told to him: before this build, panels were never compared with the sheets (faces from words only).
+- Tests: `tests\test_fixes_26nov.py` (18, all fail on the code before) and `tests\test_ui_fixes_26nov.py` (4 browser click-throughs, workspace); full Linux run 591 passed apart from the known rapidocr one; Windows self-check 170 started.
+- Not run on the card yet (needs his go): a full 10 s video from Home, Plan the next 10, a sheet for a book character, a webtoon chapter with sheets and a taught face.
 Then plan steps 3 to 6 as agreed.
 
 ### Agreed plan (26 Nov 2026)
@@ -52,7 +56,8 @@ Then plan steps 3 to 6 as agreed.
 ### First in the new chat
 1. The PC link (desktop app on PC one, + → Add folder → `C:\Vyru`) is per chat: add it again if the device tools are missing. Ask for delete permission on `C:\Vyru` (Git needs it).
 2. Copy this note over `docs\build\vyru-status.md` on the PC if the PC copy is older.
-3. If he has said OK to the fix plan (and answered the look test question), build it (plan step 2) in a clone in the shell's home, then sync.
+3. Read `logs\helper-170-selfcheck.txt` (self-check of the fix build) and fix anything failing. His Vyru must be closed and opened again to run the new code.
+4. With his go: the real checks on the card listed under "Fix build"; then plan step 3 (prompt check).
 
 ## PCs
 - **PC one** (`xhbl`, `C:\Users\USER`): RTX 4070 Ti 12 GB, ~32 GB RAM, ~938 GB free on C:. Git for Windows, Tailscale.
@@ -164,7 +169,7 @@ The one-page checklist was agreed by the user; built in one go (e97a1a5, 82ab063
 - Cloud (looked at 26 Nov 2026): paid closed services ruled out by the user. Renting a card judged not worth it for now. A free look test of FLUX.2 klein 4B beside Anima/Nova (6 scenes, made-up characters) was offered, not decided.
 
 ## Waiting for the user
-- His OK on the fix plan (under "Now") and his answer on the look test (first step, or optional with the usual look); his OK on Gemma's lesson; his go before any card time for the big test.
+- His go for the fix build's real checks on the card; his OK on Gemma's lesson; his go before any card time for the big test.
 - In Settings, update the SketchUp add-on to 1.4 and restart SketchUp.
 - A clean carry-on time for Wan 2.2 (the test's 27.8 min overlapped his own job).
 
@@ -182,7 +187,7 @@ The one-page checklist was agreed by the user; built in one go (e97a1a5, 82ab063
 
 ## How to work on the PC
 - The chat's device shell is a Linux VM that sees only `C:\Vyru` (after the user adds the folder). It can run the automatic tests (`python3 -m unittest tests.<module>`, ffmpeg and onnxruntime are there): one call lasts at most 3 min and background processes end with it, so long modules run class by class; it has about 4 GB of memory (the story test runs out) and no `tokenizers` or `rapidocr` (two installed-model tests error there). Ask for delete permission on `C:\Vyru` at the start of a session (Git needs it). The safety check refused access to ComfyUI's own log folder — don't ask again. ComfyUI's queue can be read in the built-in browser at `http://127.0.0.1:8188/queue`. Copying the database to the shell's /tmp fails; copy `vyru.db` and `vyru.db-wal` to `$HOME/db` instead.
-- Windows work goes through the build helper (`BuildHelper.bat`, user starts it or Claude by double-click): `inbox\NN-name.request` with `{"run": "selfcheck"|"realcheck"|"check-installed"|"setup"}`; output `logs\helper-NN-name.txt`, exit code in `inbox\NN-name.done`. A real check that finds Vyru open waits and retries every minute. Modes via `inbox\realcheck-mode.json` (consumed per run): parts, writing, guides, serve, heat, quality, node-info, node-details (`names`), node-install / node-install-direct (approved nodes only), games, comfy-templates (`want`), sketchup, marks (calibration set `C:\Vyru\calibration`), aitoolkit (read-only), aitoolkit-test, design-files, design-look, small-tests (`parts`: home, books, videos, mic, person, carry, people, everyday, wan, characters with `:cartoon`, `:dog`, `:creature`, `:anchors`, `:ref2va`, `:ref2va_chain`, carry_fixes with `:closeups`, `:chain`; runs while Vyru is open, taking turns with its jobs for the card; pictures to `logs\small-tests-<time>`), serve-sandbox (`minutes`; a seeded made-up test copy at `http://127.0.0.1:8795/`; `inbox\stop-serve` ends it), find-programs, mpfb-info, tidy-tests. Last request number: 169 (167 self-check of the UI build, 168 the click-through test copy, 169 the final self-check).
+- Windows work goes through the build helper (`BuildHelper.bat`, user starts it or Claude by double-click): `inbox\NN-name.request` with `{"run": "selfcheck"|"realcheck"|"check-installed"|"setup"}`; output `logs\helper-NN-name.txt`, exit code in `inbox\NN-name.done`. A real check that finds Vyru open waits and retries every minute. Modes via `inbox\realcheck-mode.json` (consumed per run): parts, writing, guides, serve, heat, quality, node-info, node-details (`names`), node-install / node-install-direct (approved nodes only), games, comfy-templates (`want`), sketchup, marks (calibration set `C:\Vyru\calibration`), aitoolkit (read-only), aitoolkit-test, design-files, design-look, small-tests (`parts`: home, books, videos, mic, person, carry, people, everyday, wan, characters with `:cartoon`, `:dog`, `:creature`, `:anchors`, `:ref2va`, `:ref2va_chain`, carry_fixes with `:closeups`, `:chain`; runs while Vyru is open, taking turns with its jobs for the card; pictures to `logs\small-tests-<time>`), serve-sandbox (`minutes`; a seeded made-up test copy at `http://127.0.0.1:8795/`; `inbox\stop-serve` ends it), find-programs, mpfb-info, tidy-tests. Last request number: 170 (167 self-check of the UI build, 168 the click-through test copy, 169 the final self-check, 170 the fix build's self-check).
 - The page script can be checked without a browser: `node tests\js\core_checks.js`.
 - The chat's cloud workspace (not the PC) has Chrome and Playwright: the browser click-throughs (`tests.test_ui_smoke`, `tests.test_ui_everyday`) and screenshots with made-up data run there, on a clone from a bundle of the PC's `main` (staged from `backups\`). Windows-only fonts and sizes are checked in the test copy on port 8795.
 - Computer use on PC one works through the desktop app (File Explorer, Command Prompt and Terminal at click level): Claude starts BuildHelper.bat / Vyru.bat by double-click; the console's X closes Vyru (the taskbar's terminal icon shows both console windows). Closing Vyru may take down the ComfyUI it started.
