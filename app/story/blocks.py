@@ -352,12 +352,12 @@ def _story_check(ctx, writer, store, folder, n, i) -> dict:
             raise
         res = {"has_text": False, "matches": True, "problem": ""}
     facing, single, dup = bool(res.get("facing_ok", True)), bool(res.get("single_image", True)), bool(res.get("duplicate", False))
-    extra = (res.get("extra") or "").strip()[:200]
+    extra = _words(res.get("extra"))[:200]
     looks_ok = bool(res.get("looks_ok", True))
     chk = {"ok": (not res.get("has_text")) and bool(res.get("matches", True)) and facing and single and not dup
            and looks_ok and not extra, "looks_ok": looks_ok, "extra": extra,
            "has_text": bool(res.get("has_text")), "matches": bool(res.get("matches", True)), "facing_ok": facing,
-           "single_image": single, "duplicate": dup, "problem": (res.get("problem") or "").strip()[:300],
+           "single_image": single, "duplicate": dup, "problem": _words(res.get("problem"))[:300],
            "speaker_side": res.get("speaker_side") if res.get("speaker_side") in ("left", "center", "right") else "",
            "free_corner": res.get("free_corner") if res.get("free_corner") in ("top-left", "top-right") else ""}
 
@@ -370,10 +370,20 @@ def _story_check(ctx, writer, store, folder, n, i) -> dict:
     return chk
 
 
+def _words(v) -> str:
+    """Gemma's text in a field, whatever shape it came in (a list of points, a number, nothing)."""
+    if isinstance(v, str):
+        return v.strip()
+    if isinstance(v, (list, tuple)):
+        return "; ".join(_words(x) for x in v if _words(x))
+    return "" if v is None or isinstance(v, bool) else str(v).strip()
+
+
 def _fix_words(chk: dict) -> str:
-    fix = (chk.get("problem") or "").strip()
-    if chk.get("extra"):   # the panel check flags anything the scene didn't ask for
-        fix = (f"Leave out {chk['extra'].rstrip('.')}: the scene doesn't have it. " + fix).strip()
+    chk = chk or {}
+    fix = _words(chk.get("problem"))
+    if _words(chk.get("extra")):   # the panel check flags anything the scene didn't ask for
+        fix = (f"Leave out {_words(chk['extra']).rstrip('.')}: the scene doesn't have it. " + fix).strip()
     if chk.get("looks_ok") is False:
         fix = ("Each person must look exactly as 'Right now' says. " + fix).strip()
     if chk.get("single_image") is False:
@@ -423,7 +433,10 @@ def _check_story(ctx, params):
     try:
         for i in flagged:   # one automatic redraw with Gemma's fix
             ctx.safe_point()
-            chk = store.storyboard(n)["panels"][i]["versions"][-1]["story"]
+            # Gemma's notes on the version that was checked (the chosen one), not the newest: a panel drawn with
+            # several versions failed here on the card (26 Nov 2026, the first webtoon chapter run end to end)
+            pn = store.storyboard(n)["panels"][i]
+            chk = pn["versions"][pn.get("chosen", 0)].get("story") or {}
             got = draw_panel(ctx, store, folder, n, i, style, params.get("checks"), _fix_words(chk), auto=True)
             redrawn.append(i)
             if got["ok"]:

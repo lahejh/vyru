@@ -315,3 +315,13 @@ class FaceSearchLogTests(AppTestCase):
         e = next(x for x in self.app.log.recent if x["event"] == "cast_background_failed")
         self.assertEqual(e["error"], "KeyError")
         self.assertTrue(e["where"])
+
+
+class StoryCheckRedrawTests(AppTestCase):
+    def test_gemmas_notes_come_from_the_checked_version_not_the_newest(self):
+        """On the card (26 Nov 2026) the second flagged panel failed: its newest version had no notes yet."""
+        from app.story.blocks import _fix_words
+        self.assertEqual(_fix_words(None), "")
+        self.assertIn("Leave out a dog; a cat", _fix_words({"extra": ["a dog", "a cat"], "problem": None}))
+        src = (Path(__file__).resolve().parents[1] / "app" / "story" / "blocks.py").read_text(encoding="utf-8")
+        self.assertNotIn('["versions"][-1]["story"]', src)
