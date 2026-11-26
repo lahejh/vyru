@@ -119,6 +119,13 @@ CATALOG += [
     Item(30, "MiniMax H3 reference to video (ref2va)", "comfy", "", "MiniMax H3 community licence",
          repo="Comfy-Org/MiniMax-H3", files=("diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors",)),
 ]
+# Approved 26 Nov 2026 (the user): LightX2V's official 8-step speed-up LoRA for ref2va (keep faces), ComfyUI layout,
+# 20 steps down to 8. Same MiniMax H3 community licence. The 4-step one was skipped (reported artifacts in fight scenes).
+CATALOG += [
+    Item(31, "MiniMax H3 keep-faces speed-up (ref2va turbo LoRA, 8 steps)", "comfy", "loras",
+         "MiniMax H3 community licence", repo="lightx2v/Minimax-h3-Turbo",
+         files=("minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",)),
+]
 # where a repo's own folders map onto ComfyUI's (files kept in ComfyUI's folder of that name)
 COMFY_FOLDERS = {"split_files/diffusion_models": "diffusion_models", "split_files/text_encoders": "text_encoders",
                  "split_files/vae": "vae", "distilled": "unet", "text_encoders": "text_encoders", "vae": "vae"}
