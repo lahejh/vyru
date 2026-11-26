@@ -122,6 +122,11 @@ def panel_tags(panel: dict, cards: list[dict], style_tags: str = "") -> tuple[st
         t = " ".join(str(t).replace("(", "").replace(")", "").replace(":", " ").split()).lower()[:40]
         if t:
             pos.append(f"({t}:1.2)")
+    # the place in words the model knows (a card test drew "the quay, evening" as a golden field)
+    for t in (read.get("place") or [])[:3]:
+        t = " ".join(str(t).replace("(", "").replace(")", "").replace(":", " ").split()).lower()[:30]
+        if t:
+            pos.append(f"({t}:1.1)")
     setting = (panel.get("setting") or "").strip().rstrip(".")
     if setting:
         pos.append(setting.lower())

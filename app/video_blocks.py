@@ -995,7 +995,7 @@ def _video_long(ctx, params):
     if total <= ONE_SHOT_SECONDS:   # one shot: your own words are the scene and the motion
         raw = {"shots": [{"start": "new", "scene": description, "motion": description, "seconds": total}]}
     else:
-        raw, note = _split_shots(ctx, description, total)
+        raw, note = _split_shots(ctx, description, total, _who_for_shots(ctx, params.get("characters")))
     gemma_said = raw
     shots = plan_shots(raw, total)
     shots = _fill_length(shots, total)
@@ -1005,12 +1005,20 @@ def _video_long(ctx, params):
     return _make_long(ctx, params, description, shots, note, gemma_said)
 
 
-def _split_shots(ctx, description: str, total: float) -> tuple[dict, str]:
+def _who_for_shots(ctx, refs) -> list[dict]:
+    """The picked characters for the shot list: their names and how they look (the card test of 26 Nov 2026: Gemma
+    wasn't told who "she" was and wrote "a woman in a long dress", so Mira lost her jeans)."""
+    from . import characters as ch
+    return [{"name": c["name"], "looks": ch.appearance(c.get("card") or {})}
+            for c in ch.resolve_characters(ctx.app, refs or [])]
+
+
+def _split_shots(ctx, description: str, total: float, who: list[dict] | None = None) -> tuple[dict, str]:
     """Gemma's shot list, bounded to the length; a cut-off answer keeps its finished shots. If Gemma can't answer in
     form twice, the video is one continuous shot of your words instead of a failed job (said in the result)."""
     from .story.writer import Gemma
     try:
-        return _ask_shots(Gemma(ctx), description, total), ""
+        return _ask_shots(Gemma(ctx), description, total, who), ""
     except PlainError as e:
         if e.code != "bad_json":
             raise
@@ -1028,8 +1036,11 @@ def _fill_length(shots: list[dict], total: float) -> list[dict]:
     return shots
 
 
-def _ask_shots(gemma, description: str, total: float) -> dict:
+def _ask_shots(gemma, description: str, total: float, who: list[dict] | None = None) -> dict:
     most = max(1, int(math.ceil(total / 3.0)))
+    ask = {"idea": description, "total_seconds": total, "at_most_shots": most}
+    if who:
+        ask["characters"] = who
     return gemma.json([
         {"role": "system", "content": (
             "Split a video idea into short shots of 3 to 8 seconds for an image-to-video model. 'start' is 'new' "
@@ -1041,11 +1052,14 @@ def _ask_shots(gemma, description: str, total: float) -> dict:
             "Each new shot's still is drawn on its own, without seeing the other shots, so its 'scene' must name and "
             "describe every main subject in full with the same words each time (for example 'a small white folded "
             "paper boat', never just 'the boat'). "
+            "When 'characters' are given, 'she', 'he' or 'they' in the idea mean them: call each by name in 'scene' "
+            "and 'motion' and never describe their clothes, hair or looks (their own pictures show them; 'looks' is "
+            "only so you know who is who). "
             "Name every thing plainly so it can't be read two ways: a red toy kite on a string, not a red kite; a "
             "computer mouse, not a mouse. "
             "Only what the idea says; no new characters or animals. Keep 'scene' and 'motion' short and plain (under 60 and 30 "
             "words), and use no more shots than 'at_most_shots'. Answer in JSON.")},
-        {"role": "user", "content": json.dumps({"idea": description, "total_seconds": total, "at_most_shots": most})}],
+        {"role": "user", "content": json.dumps(ask, ensure_ascii=False)}],
         shots_schema(total), temperature=0.4, num_predict=min(4096, 250 + 220 * most), salvage=salvage_shots)
 
 

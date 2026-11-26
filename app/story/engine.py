@@ -164,8 +164,10 @@ def draw_chain(ctx, store, folder: Path, n: int, todo: list[int], style: str, ch
         plans[i] = {"sentences": sentences, "tags": pos, "negative": neg, "size": (w, h), "cards": cards,
                     "kind": kind, "panel": panel, "scale": scaled, "face": face,
                     "style": style_weight(cards, float(look.get("style", 1.0))), "hires": hires_for(panel),
+                    # a crowd isn't counted (a card test: "15 people found, 2 asked for" on a busy quay)
                     "request": Request(subject=_panel_subject(panel, [c[0] for c in cast]), style=style,
-                                       people=len(cast) or None, kind="panel",
+                                       people=None if (panel.get("read") or {}).get("crowd") else (len(cast) or None),
+                                       kind="panel",
                                        characters=[{"name": c["name"], "references": c["references"]} for c in linked],
                                        checks=wanted)}
         if face:

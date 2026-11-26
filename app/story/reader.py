@@ -25,8 +25,10 @@ PANEL_SYSTEM = (
     "words ask for readable writing in the picture (a sign, a letter, a screen), \"crowd\": true if unnamed extra people "
     "fill the scene, \"things\": [up to four objects the moment needs, each a short plain tag with its look so it "
     "can't be read two ways, e.g. \"brass lantern\", \"red toy kite\"], \"doing\": [up to two short tags of what the "
-    "people visibly do, e.g. \"holding lantern\", \"reaching out\"]}")
-PANEL_READ_VERSION = "2"   # readings made before "things" and "doing" are read again
+    "people visibly do, e.g. \"holding lantern\", \"reaching out\"], \"place\": [up to three common short tags "
+    "for where it happens and when, the words a picture model knows, e.g. \"harbor\", \"stone pier\", \"dusk\" for a "
+    "quay at evening]}")
+PANEL_READ_VERSION = "3"   # readings made before "things", "doing" and "place" are read again
 
 
 def _key(text: str) -> str:

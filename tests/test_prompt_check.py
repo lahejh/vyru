@@ -111,3 +111,47 @@ class LengthAndChainTests(AppTestCase):
         self.assertIn("shots used", text)
         self.assertIn("prompt (", text)
         self.assertIn("motion prompt", text)
+
+
+class PlaceAndCrowdTests(AppTestCase):
+    def test_the_place_goes_in_words_the_model_knows(self):
+        from app.story.tags import panel_tags
+        from app.story.reader import PANEL_SYSTEM
+        self.assertIn("place", PANEL_SYSTEM)
+        pos, _ = panel_tags({"setting": "The Quay, Evening", "read": {"place": ["harbor", "stone pier", "dusk"]}}, [])
+        self.assertIn("(harbor:1.1)", pos)
+        self.assertIn("(stone pier:1.1)", pos)
+
+    def test_a_crowd_panel_isnt_counted(self):
+        src = (Path(__file__).resolve().parents[1] / "app" / "story" / "engine.py").read_text(encoding="utf-8")
+        self.assertIn('people=None if (panel.get("read") or {}).get("crowd")', src)
+
+
+class ShotListKnowsWhoTests(AppTestCase):
+    asked = []
+
+    @staticmethod
+    def responder(body):
+        fmt = body.get("format")
+        if isinstance(fmt, dict) and set(fmt.get("properties", {})) == {"shots"}:
+            ShotListKnowsWhoTests.asked.append(body)
+        return made_up_gemma(body)
+    ollama_responder = responder
+
+    def test_the_shot_list_is_told_who_she_is(self):
+        self.comfy.image_bytes = png()
+        f = self.root / "made-up-sheet.png"
+        f.write_bytes(png((64, 64)))
+        cid = self.app.library.add("character", "Made-up Mira", data={"card": {"name": "Made-up Mira", "look": "short teal hair",
+                                                                                "outfit": "a yellow raincoat and dark jeans"},
+                                                                       "state": "ready", "style": "manhwa"})
+        self.app.library.set_files(cid, "sheet", [str(f)])
+        jid = self.app.jobs.create("made-up video", [{"name": "Video", "block": "video.long", "params": {
+            "description": "she walks along the made-up quay holding a lantern", "seconds": 10, "style": "manhwa",
+            "characters": [cid], "checks": [], "poll": 0.02}}], "heavy", start_now=True)
+        self.app.runner.run_next()
+        body = ShotListKnowsWhoTests.asked[-1]
+        text = json.dumps(body["messages"], ensure_ascii=False)
+        self.assertIn("Made-up Mira", text)
+        self.assertIn("dark jeans", text)
+        self.assertIn("never describe their clothes", text)
