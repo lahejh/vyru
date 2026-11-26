@@ -181,3 +181,11 @@ different people when faces weren't in the start frame; a photo of a baby blinki
   (kept with the clip as `looks`, so the next carry-on doesn't change it again); in a new place it's on from the start.
 - Not built: Vyru asking about pictures it's unsure of (a back view: "Mona or Character 2?"), a preview of a look
   (MOSS doesn't keep the person), and an H3 start/end picture for a look change (there's no picture of her in it).
+
+## UI build (26 Nov 2026)
+- One build from the agreed checklist: the dark gold look (`web\v3.css`), the frame (crumbs, Saving to drop-down,
+  Jobs drop-down, Gemma guide, card line), every screen from the Gemini pictures with its fixes, and the UI problems
+  from his recordings. Status note section "UI build" lists what changed and how it was checked.
+- Decisions kept from the checklist: Saving to changes only when picked; Keep faces / Fast as two chips (neither lit:
+  automatic); times from this PC's own jobs; Webtoon only = a script mode of the same writer; Upload voice uses a
+  recording as it is (copying a voice needs a new model, later); the exact version is 720p.

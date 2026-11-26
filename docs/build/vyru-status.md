@@ -1,4 +1,4 @@
-# Vyru — status (one file; replaces setup-and-status, build-handoff and the UI review; updated 25 Nov 2026, late evening)
+# Vyru — status (one file; replaces setup-and-status, build-handoff and the UI review; updated 26 Nov 2026, midday)
 Technical facts and decisions only. No story content. A new chat can carry on from here.
 
 ## Rules
@@ -174,9 +174,58 @@ and looks below.
   from the start frame 0.82/0.77 and from the last second 0.80/0.76 (20 steps: 0.84/0.78), no strangers, same clothes;
   both still cut to a close-up of her at the end (as at 20 steps). New place in a park: a glowing green patch in the
   background in every frame and 0.66/0.52, so `video.new_place` stays on 20 steps (turbo off) until a shift 12/3 or
-  4-step v0.1 (544p) test is approved. Looser colour limit not done. Last request number: 166.
+  4-step v0.1 (544p) test is approved. Looser colour limit not done. Last request number: 169 (167 self-check of
+  the UI build, 168 the click-through test copy, 169 the final self-check).
 - Not built: a preview of a look (MOSS doesn't keep the person) and an H3 start/end picture for a look change (no
   picture of her in it; the reference model gets the look picture and "changes during this shot").
+
+## UI build — new look and every UI fix (agreed and built 26 Nov 2026; Windows self-check 167: 586 passed, 0 failed)
+The one-page checklist was agreed by the user ("why don't you start"); built in one go (e97a1a5, 82ab063, 754a089). He
+allowed short graphics-card tests only (no hours of testing).
+- Look: dark gold from Gemini's 03 with less glow (`web\v3.css`, colours in `app.css`); menu Home/Projects/Books/Videos/3D/
+  Library, Settings/Help at the bottom; top bar: where-am-I crumbs (`setCrumbs`; a video's name is clickable to rename),
+  Saving to (a drop-down; changes only when picked, never by opening things), making pill with a small Jobs drop-down
+  (card line, slim rows, one status line, thin bar, × / Retry, Pause everything, See all jobs), Gemma guide (help
+  answers from any page). No bell, no profile picture; theme in Settings. Bottom line: card use and what holds it
+  (`app\cardinfo.py`, cached 8 s; status no longer runs nvidia-smi each time; the first screen doesn't wait for it).
+- Times from this PC's own finished jobs (`app\estimates.py`, `GET estimates`; first values keep 300 s, fast 120 s, Wan
+  360 s per 5 s).
+- Plain failures: Ollama errors are "Gemma couldn't answer…" plus how full the card was, what held it and what to do
+  (`CARD_CODES` in the runner); Start it only for ollama_down/comfy_down; queued jobs say what they wait for; handing over
+  the card shows "Getting the graphics card ready…"; book writing shows "scene 2 of 4" live (`ctx.say`).
+- Home (03+05): kind tabs, bar with 📎 and mic, ideas (+ More ideas… for Starting points), Style/Cast/Shape (Length,
+  Size, Material, Kind per kind) as picture cards beside Make it with the time; Just made big with round progress;
+  Characters and Projects rows. With something attached, `library/<id>/make`: Gemma says change or animate (asks when
+  unsure); a video is carried on; a sound asks which video.
+- Videos (04): clips left (a click on one already in picks it, + adds again, Take out), prompt bar with example chips,
+  player (34 vh), Keep faces / Fast chips with times, model chip, faces kept; Speech/Music/Text panel (speech text with a
+  voice row per name and ▶, + Give X a voice, speed (ffmpeg atempo), subtitles and mouths-follow switches, upload voice,
+  no speech); timeline Video/Speech/Music with Remove/Split/Carry on from here/Group; Undo/Redo beside the time (placed
+  parts named); Save video smaller with 16:9/9:16/1:1. Fixes: a click is measured in pixels; removing the only clip
+  clears the picture; saved videos always listed; the exact version at 720p, shown big with Close top right.
+- Who's in this video: a faces strip on a video's page, found in the background after upload (`video_cast.find_soon`,
+  `peek`); cards per 08 (This is… keeps the picked card's name, moves say where, + Add a picture from a file, a pasted
+  snip or a moment of the video — the face most like the card is cut out and measured, New look from a picture, Change
+  body); only Done gold. Fixes: like-with-like vectors in Looks like (the 768-wide animal cards crashed it); the
+  animal search skips people (object detector boxes) and looks for creatures only in drawn videos. Real check on PC one
+  (made-up cafe pair): people 38 s, whole look ~2.5 min in the background, 3 person cards, no "Human" duplicates.
+- Books: new book in 3 steps (story and characters / how you want to write / Start); Start the book starts Gemma's plan,
+  which now also fills the world's rules and adds the characters the premise names as Found (real check: 10 chapters,
+  Mona, Rafi, Biscuit, ~40 s). "Webtoon only" = story mode `script` (scenes as [what we see] / NAME: words, 40 % of the
+  prose length, no polish). Book page: Contents (open chapter lit) / the chapter with live writing line / chapter plan
+  with Write it with Gemma; Pictures and clips tab; Delete the book in place; Books in the menu returns to the book
+  (`state.lastBook`); cards show chapters, words, Imported book, a character's sheet as cover; no look test before a
+  chapter is written. Webtoon editor (11): chapters, the panel strip, Scene/Fix/Expression (named)/Pose (Pose from a
+  picture: Gemma reads the pose, `library/<id>/pose_words`)/Things, the panel's versions, Generate (redraw with change).
+- Projects: picture-first cards with counts the way you see them (things = items + videos; Empty); Library page in
+  rows with See all. Item pages: crumbs by section, "← Back to …", Carry on card (choices kept on the follow-up
+  question), Bring it to life says why Gemma's ideas didn't come and needs words. Mic: one retry, then a plain reason
+  (free memory, the job running). Toasts: the same message once. Menus close on outside click / Escape.
+- Help pages rewritten for the new screens (getting-started, video-sound-timeline, writing-and-comics,
+  characters-and-edits). New tests: `tests\test_ui_build.py`; the browser click-throughs follow the new screens.
+- Linux: 591 tests, only the known rapidocr one errors; click-through in a test copy on PC one (port 8795) with real
+  Gemma: Who's in this video, This is…, move, rename, add a moment, Bring it to life ideas, Videos, new book plan.
+- His open Vyru still runs the old code until he restarts it (close its window, then Vyru.bat).
 
 ## Next build: characters (agreed 25 Nov 2026; tests first)
 Order: tests done (runs 147–152, above) → the user decides what the build takes from them → one build.
@@ -204,75 +253,12 @@ Order: tests done (runs 147–152, above) → the user decides what the build ta
 - Cloud (looked at 26 Nov 2026): paid closed services (Kling, Veo, Seedance, Wan 3.0) ruled out by the user. Renting a card (RunPod A100 80 GB ~$2/h, H100 ~$4.40/h, ~$14/month to keep ~200 GB of models) looked at for FLUX.2 dev, full Wan 2.2 14B, faster keep faces and a bigger guide (Qwen3.8 27B, Gemma 4 31B); judged not worth it for now (a 1-min fight ~$15–25). Stays fully local. A free look test of FLUX.2 klein 4B beside Anima/Nova (6 scenes, made-up characters) was offered, not decided.
 
 ## Waiting for the user
-- UI check (25 Nov 2026, evening; nothing changed yet): the user says there are many UI issues and he can't remove a
-  clip added to the timeline by mistake. Found in the code: on a video longer than about a minute a click on a clip
-  counts as a drag (threshold 0.05 s, not pixels), so it shifts and isn't selected (no Remove); clicking "✓ In this
-  video" in the clips panel adds another copy; carry-on's follow-up question drops Fast/Keep faces and the model; Home's
-  📎 takes videos/sounds but only picture changes work; menus (New project, More ▾, ⋯, Home's type tag) never close;
-  Your videos hides saved videos when none is in progress; Who's in this video? pictures overlap (window 640 px, not
-  900); time estimates too short (keep faces measured 7–8 min per 5 s; Videos plan 5 min per 5 s for everything); new
-  looks only by drag and drop; some errors shown twice. Next: a full click-through like a user in a test copy
-  (serve-sandbox; the user starts BuildHelper.bat himself — he declined computer use for it), then fix all in one go.
-- UI check, Books and Jobs (26 Nov 2026, from his screen recording and voice notes; nothing changed yet): "Start the
-  book" only makes an empty book (should start Gemma's plan); the premise doesn't fill Story notes or the characters it
-  names; Webtoon tab offers a 15-min look test before any chapter; premise cut off at the top and repeated in Story
-  notes; "Delete the book…" only opens the folder page; book cards show "0 things · 2 KB" and a blank icon; Books in the
-  rail (and a Book plan started from Home, and a failed load) go to the list of all books instead of the book he was in.
-  Jobs: "Gemma's plan for the book" showed only "running" for 6 min, then failed "Ollama reported an error" (Ollama had
-  nothing loaded; the card had 11.9 of 12 GB used, not by ComfyUI per its stats; Docker Desktop, Comfy Desktop, Steam,
-  browsers on the card). Jobs must say what a job waits for and name what holds the card. His 25 Nov plan job sat
-  queued 12 min and was dismissed.
-- UI check, two more recordings (26 Nov 2026, 06:56 silent and 07:05 narrated; nothing changed yet): Home in a book
-  ("What next for Baka?") sends uploads and results into the book, whose page shows no pictures/clips, and Projects →
-  a book opens the book page ("that video was made in Books, not sure why"); "Saving to" changes silently as he opens
-  things; "bring it to life" with an attached picture made a still edit (every attached request = change the picture);
-  microphone fails "That value can't be used…" (likely no card room for the speech model during a video job); item
-  page title "Library" while the rail shows Books, Back labels vary; Bring it to life: Gemma's ideas never came, empty
-  words allowed; Carry on row squeezed; Videos: removing the only clip leaves the picture under "This video is empty",
-  timeline below the window's bottom, no prompt examples ("is this a proper format?"), exact-version viewer small with
-  Close bottom-left and looks low quality, Undo "the last change"; deleted clip but Baka "still showing"; Murim 00 (his
-  imported book, 56 MB): doesn't know what it is or how to delete it; pages blank up to ~20 s while a video job runs;
-  Jobs shows "Start it" for an Ollama error although Ollama runs; My stuff "0 things · 231 MB". Quality: bring-to-life
-  lost two of three people, turn-around changed jersey numbers and hair through the helmet (checks flagged both).
-- Who's in this video? fails on any video with people: "That value can't be used…" (dialog and toast). Cause found:
-  `video_cast._looks_like` compares face vectors (n×512) with every saved Library character's vectors, and two saved
-  animal cards hold SigLIP vectors (k×768) → matmul ValueError. Compare only like with like; never let it break the cards.
-- His voice report on another video (two women): slow, then six cards (Person 1, Person 2, Human 1–4): the "animal /
-  creature" search found the same women again and Gemma named them "human". He used "These two are the same…" to say
-  "this is Person 1"; it merges the other way (keeps the card he's on, removes Person 1), with no word about it, so in
-  the end only Human 3 and Human 4 were left; he saved those, which are the two 768-d "animal" characters now in the
-  Library (and the cause of the crash above). Moving a picture gives no sign where it went. He wants: move wrong
-  pictures to the right person easily, and add his own picture to a person's card (a snip/screenshot from outside, a
-  file, or a frame from the video).
-- Agreed 26 Nov 2026 (voice): ONE build — every UI fix above plus a new clean look (his references: one question and
-  one main button per screen, big rounded panels with "See all", picture-first cards, almost no help text, controls in
-  one bar, purple only for what matters; result big on the right with settings on the left, picture cards instead of
-  dropdowns, Ideas chips, time beside the button, "where am I" line, graphics-card line at the bottom, live progress;
-  Books in three columns with live writing; Webtoon as a panel editor with Scene/Fix/Expression/Pose/Things tabs; new
-  book in 3 steps; a Speech bar: Speech text / Upload voice / No speech, voices with ▶, speed, subtitles, "Give Rafi a
-  voice", mouths follow the words). Nothing removed. Sketches first, for his OK: Design canvas
-  https://claude.ai/artifact/5sq5FjPCQBPwx1Gq7cF8e3 (Home, Videos, Book, Webtoon, New book; made-up content).
-  Also agreed: a "Webtoon only" start — Gemma writes a script (scenes and lines) instead of prose, straight to panels.
-- 26 Nov: the user had Gemini draw the screens from Claude's prompts (pictures in `docs\design\`, made-up content;
-  Gemini's menu labels and body text are garbled, ignore them). Look chosen: 03 dark gold "cinematic", with 02's single
-  Style/Cast/Shape row and round progress; menu and top bar as in 03 on every screen. Per screen, keep Gemini's layout
-  except: Videos — names on voice rows, Undo, smaller Save video; Home — Style/Cast/Shape picture cards beside Make it
-  (05); New book — "how you want to write" is its own step 2; Book — highlight the open chapter; Who's in this video —
-  only Done in gold; Projects — Library on its own page, no repeated rows; Jobs (10, ignore its "AI Studio" page behind)
-  — a failed job says why in plain words and what to do, no 100 % red bar; waiting jobs say what they wait for. No bell,
-  no profile picture, realistic times, the bottom line names what holds the card. The user found Jobs (10) "too much":
-  Jobs becomes a small quiet drop-down under the "making" pill (slim rows, small thumbnail, one status line, thin
-  progress, small × to stop; a failure is one short red line with what to do and a small Retry; one quiet card line on
-  top; no glow, no big cards). Webtoon editor (11, "AI Studio" frame again — ignore it and its glow): layout kept (pages
-  left, page centre with the panel selected, Scene/Fix/Expression/Pose/Things on the right, Pose from a picture,
-  Generate); add names under the expressions and the two versions of the selected panel to pick from. Overall: less
-  glow and lighter frames everywhere than Gemini drew.
-- UI check, Who's in this video? (26 Nov 2026, by voice; agreed by the user, not built): he didn't know how to use it
-  (it made three "Person" cards; clicking shows pictures, but nothing says what to do next or what they're for), and
-  nothing shows that carry-on keeps those people. Agreed fix: a strip of faces on the video page itself, filled in
-  automatically after upload ("Person 1, Person 2"); tap a face to name it or say it's wrong (optional); Carry on shows
-  the same strip under "Keeping these faces"; a one-line explanation; no separate window to find. Goes with the other
-  UI fixes.
+- Later, from the UI build checklist (26 Nov 2026): looks in carry-on (the armour never came on: a check that the look
+  shows, then GPU tests with his OK); bring to life losing people and turn-arounds changing details (checks flag them);
+  new places on the speed-up (shift 12/3 or 4-step test); a looser colour limit for keep faces; look previews; copying a
+  voice from a recording (needs a new model; Upload voice uses the recording as it is); SeedVR2, face unblur, the FLUX.2
+  klein look test, hand check, fights, cut on the beat, chapter to video, 3D people poses/hair/clothes. The mic during a
+  video job is untested on the PC (it now retries once and says why).
 - Decide from the 25 Nov results (proposed by Claude, not decided): H3 reference mode instead of the MOSS new start
   picture for "zoom out"/"show everyone" and new places; ref2va for carry-ons with people (run 153 stopped the drift);
   drop end-pinning; head crops (and maybe Gemma) for animals and creatures; a drift
