@@ -555,6 +555,7 @@ def route(app, method: str, path: str, query: dict, body: dict, raw: bytes | Non
         result = app.guide.plan(text, body.get("template"), body.get("type") or None, chosen)
         if isinstance(result, dict):
             return result
+        _clicked_length(result, text, chosen)
         from .api2 import estimate
         result.estimate_s = estimate(app, result.template)
         app.plans[result.id] = result
@@ -1032,6 +1033,18 @@ def carry_on(app, item: dict, body: dict, job) -> dict:
     res = job(title, "video.extend", params, "heavy")
     res["note"] = "Carrying on" + (f" from {vp.clock(at)}" if at is not None else "") + f" for {int(round(seconds))} seconds"
     return res
+
+
+def _clicked_length(plan, text: str, chosen: list[str]) -> None:
+    """A Length clicked under the bar ("10 seconds long") is the length, not something for Gemma to read again
+    (26 Nov 2026 on the card: it became 8 s). Your own words still win when they give a length themselves."""
+    import re
+    if plan.template.need("seconds") is None or re.search(r"\d+\s*(s|secs?|seconds?|mins?|minutes?)\b", text, re.I):
+        return
+    for c in chosen:
+        m = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*seconds?\s+long\s*", c, re.I)
+        if m:
+            answer(plan, "seconds", m.group(1))
 
 
 CHARACTER_BLOCKS = ("image.draw", "video.long")

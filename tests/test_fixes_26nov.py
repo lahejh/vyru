@@ -325,3 +325,23 @@ class StoryCheckRedrawTests(AppTestCase):
         self.assertIn("Leave out a dog; a cat", _fix_words({"extra": ["a dog", "a cat"], "problem": None}))
         src = (Path(__file__).resolve().parents[1] / "app" / "story" / "blocks.py").read_text(encoding="utf-8")
         self.assertNotIn('["versions"][-1]["story"]', src)
+
+
+class ClickedLengthTests(AppTestCase):
+    @staticmethod
+    def responder(body):   # Gemma reads 8 s out of a 10 s click (what happened on the card)
+        prompt = str(body.get("prompt") or "")
+        if '"needs"' in prompt:
+            return json.dumps({"template": "video_from_description", "filled": {
+                "description": {"value": "a made-up kite", "quote": "a made-up kite"},
+                "seconds": {"value": 8, "quote": "10 seconds long"}, "style": {"value": "cartoon", "quote": "cartoon"}}})
+        return made_up_gemma(body)
+    ollama_responder = responder
+
+    def test_a_clicked_length_is_the_length_unless_the_words_say_one(self):
+        plan = post(self.app, "guide/plan", {"text": "a made-up kite in cartoon style", "template": "video_from_description",
+                                             "chosen": ["10 seconds long"]})
+        self.assertEqual(plan["values"]["seconds"]["value"], 10)
+        plan = post(self.app, "guide/plan", {"text": "a made-up kite, 20 seconds, cartoon style",
+                                             "template": "video_from_description", "chosen": ["10 seconds long"]})
+        self.assertNotEqual(plan["values"].get("seconds", {}).get("value"), 10)
