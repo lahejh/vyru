@@ -362,8 +362,14 @@ ACTING
 - Keep screen direction inside a scene: whoever starts on the left stays on the left unless the text says they move.
 - "characters" can be empty for scenery or object close-ups. Use "Unnamed" for extras.
 
+PICTURE WORDS (Gemma's lesson)
+- In "action", give each important thing its look and a plain name ("a small brass lantern, glowing amber", "a red toy kite on a string"), never just "the lantern".
+- Each person's things stay theirs: say whose hat, whose sword.
+- Extras and crowds look different from the main characters ("a crowd in dark coats and grey hats").
+- No people, animals or objects the chapter doesn't have.
+
 PLACE, LIGHT AND COLOUR
-- "setting" names the place and time of day, identical for every panel of the same scene.
+- "setting" names the place and time of day in common words a picture model knows ("harbor, stone pier, dusk"; a made-up name only beside them), identical for every panel of the same scene.
 - "lighting" is the scene's colour plan, identical for every panel of the scene: where the main light comes from, its colour, the shadow colour and one accent colour, matched to the mood. Warm light with cool blue-grey shadows by default; red tones for battle and danger, blue for sadness or loneliness, purple for eerie or uneasy scenes, warm golden tones for safe or happy ones. Example: "torchlight from the left, warm orange light, cool blue-grey shadows, amber accent".
 - "wash" is the scene's two background colours for close-ups, identical for every panel of the scene, e.g. "dusky orange fading to violet".
 - "scene_change" is true on the first panel of a new place or time.
@@ -379,7 +385,9 @@ DIALOGUE
 PACING
 - "hook": true on the opening panel when it is built to grab the reader. "cliffhanger": true on the last panel when the chapter ends on suspense.
 - "space_after": "long" after a reveal or before a big moment (the scroll pauses), "short" between quick beats, "none" inside a fast run."""
-    return [{"role": "system", "content": "You are a webtoon storyboard writer adapting a novel chapter into a Korean webtoon episode."},
+    from ..guide.lesson import examples_text
+    return [{"role": "system", "content": "You are a webtoon storyboard writer adapting a novel chapter into a Korean "
+                                          "webtoon episode.\n" + examples_text()},
             {"role": "user", "content": user}]
 
 

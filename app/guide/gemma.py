@@ -19,6 +19,8 @@ Rules:
   user's own words disagree, the user's words win.
 - "type" is what the user is probably making (Picture, Video, Character, 3D, Sound, Book); prefer templates of that
   type unless the words clearly ask for something else.
+- A length, size, number or name the user typed or clicked is kept exactly. When the words disagree, the latest
+  words win.
 Format: {"template": "<id>", "filled": {"<key>": {"value": "...", "quote": "<user's exact words>"}},
 "suggestions": {"<key>": "..."}}"""
 

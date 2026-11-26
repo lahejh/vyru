@@ -155,3 +155,21 @@ class ShotListKnowsWhoTests(AppTestCase):
         self.assertIn("Made-up Mira", text)
         self.assertIn("dark jeans", text)
         self.assertIn("never describe their clothes", text)
+
+
+class LessonTests(AppTestCase):
+    """Gemma's lesson (the doc of 26 Nov 2026) is in her instructions where she plans, storyboards and splits shots."""
+
+    def test_the_lesson_reaches_the_storyboard_the_shot_list_and_the_planner(self):
+        from app.guide.gemma import PLAN_SYSTEM
+        from app.guide.lesson import EXAMPLES, HABITS, picture_lesson
+        from app.story.prompts import script_messages
+        self.assertEqual(len(EXAMPLES), 5)
+        self.assertIn("never guess", HABITS)
+        self.assertIn("red toy kite", picture_lesson())
+        msgs = json.dumps(script_messages({"title": "x"}, [{"name": "Mira"}], 1, "t", "made-up text", 3, 4), ensure_ascii=False)
+        self.assertIn("harbor, stone pier, dusk", msgs)
+        self.assertIn("a crowd in dark coats", msgs)
+        self.assertIn("latest", PLAN_SYSTEM)
+        src = (Path(__file__).resolve().parents[1] / "app" / "video_blocks.py").read_text(encoding="utf-8")
+        self.assertIn("examples_text()", src)

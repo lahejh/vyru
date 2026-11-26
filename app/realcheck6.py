@@ -21,8 +21,8 @@ def fixes_test(app, api, run, files_of, items_of, report, say, out, pid, scenes=
     made = {}
     for key in scenes:
         try:
-            {"video": _video, "plan": _plan, "webtoon": _webtoon}[key](app, api, run, files_of, items_of, report, say,
-                                                                        out, pid, made)
+            {"video": _video, "plan": _plan, "webtoon": _webtoon, "lesson": _lesson}[key](
+                app, api, run, files_of, items_of, report, say, out, pid, made)
         except Exception as e:  # noqa: BLE001
             report(False, f"Fixes {key}: {type(e).__name__}: {str(e)[:300]}")
 
@@ -191,3 +191,47 @@ def _webtoon(app, api, run, files_of, items_of, report, say, out, pid, made) -> 
     report(job["state"] == "done" and len(panels) >= 3 and matched > 0,
            f"Webtoon: chapter 1 in {secs:.0f} s, {len(panels)} panels in {model[-1].get('model') if model else '?'}, "
            f"{matched} versions compared with the sheets{'; ' + str(job.get('error_plain')) if job['state'] != 'done' else ''}")
+
+
+# Gemma's lesson, graded by Claude (the doc of 26 Nov 2026): what she does with a wide set of made-up requests. Only
+# Gemma runs (no pictures); her plans and shot lists go to lesson_grades.jsonl for Claude to read.
+LESSON_REQUESTS = [
+    ("a cat", "Picture", []), ("my two kids on a beach, golden hour, they're building a sandcastle", "Picture", []),
+    ("a 30 s ad for my bakery, upbeat", "Video", []), ("music video, sad rainy city", "Video", []),
+    ("a dragon fight, 2 minutes, no blood", "Video", []), ("a 3-bedroom bungalow", "3D", []),
+    ("an oak side table, 50 cm high", "3D", []), ("a product shot of a blue water bottle", "Picture", []),
+    ("a calm narrator voice for chapter 1", "Sound", []), ("something cool", "Picture", []),
+    ("a red car, actually make it blue", "Picture", []), ("a 10 seconds video of waves", "Video", ["30 seconds long"]),
+    ("a red kite flying over a hill", "Picture", []), ("a woman walks her dog in the park at night, rain", "Video", []),
+]
+SHOT_REQUESTS = [("a 30 s ad for a made-up bakery: fresh bread out of the oven, a smiling baker, the shop sign", 30),
+                 ("a sad music video in a rainy city at night: a man walks alone, neon reflections, he stops at a bus stop", 20),
+                 ("a red kite rises over a green hill and loops in the wind", 10)]
+
+
+def _lesson(app, api, run, files_of, items_of, report, say, out, pid, made) -> None:
+    rows = []
+    for text, kind, chosen in LESSON_REQUESTS:
+        t0 = time.time()
+        try:
+            plan = api("POST", "guide/plan", {"text": text, "type": kind, "chosen": chosen})
+        except Exception as e:  # noqa: BLE001
+            plan = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
+        rows.append({"request": text, "type": kind, "chosen": chosen, "secs": round(time.time() - t0, 1),
+                     "template": plan.get("template"), "pick": plan.get("pick_template"),
+                     "values": {k: {"value": v.get("value"), "source": v.get("source"), "label": v.get("label")}
+                                for k, v in (plan.get("values") or {}).items()},
+                     "questions": [q.get("text") for q in plan.get("questions") or []], "error": plan.get("error")})
+    for text, secs in SHOT_REQUESTS:
+        jid = app.jobs.create("Lesson: shots", [{"name": "Shots", "block": "video.long", "params": {
+            "description": text, "seconds": secs, "style": "realistic", "plan_only": True}}], "light", start_now=True)
+        job, took = run(jid)
+        res = (job["steps"][0].get("result") or {})
+        rows.append({"shots_for": text, "seconds": secs, "state": job["state"], "secs": round(took, 1),
+                     "gemma": res.get("gemma_shots"), "note": res.get("note")})
+    with (out / "lesson_grades.jsonl").open("w", encoding="utf-8") as fh:
+        for r in rows:
+            fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+    answered = sum(1 for r in rows if not r.get("error") and (r.get("template") or r.get("pick") or r.get("gemma")))
+    report(answered == len(rows), f"Lesson: Gemma answered {answered} of {len(rows)} made-up requests (graded by Claude "
+                                  f"from lesson_grades.jsonl)")

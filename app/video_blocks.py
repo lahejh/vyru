@@ -1002,6 +1002,8 @@ def _video_long(ctx, params):
     from .modelcards import video_model
     if video_model(ctx.app, params.get("video_model")) == "wan22":
         shots = fit_shots(shots, WAN22_MAX_SECONDS)
+    if params.get("plan_only"):   # Claude's grading of Gemma's shot lists: the plan, nothing drawn
+        return {"shots": shots, "gemma_shots": gemma_said, "note": note, "files": [], "items": []}
     return _make_long(ctx, params, description, shots, note, gemma_said)
 
 
@@ -1037,6 +1039,7 @@ def _fill_length(shots: list[dict], total: float) -> list[dict]:
 
 
 def _ask_shots(gemma, description: str, total: float, who: list[dict] | None = None) -> dict:
+    from .guide.lesson import examples_text
     most = max(1, int(math.ceil(total / 3.0)))
     ask = {"idea": description, "total_seconds": total, "at_most_shots": most}
     if who:
@@ -1057,8 +1060,10 @@ def _ask_shots(gemma, description: str, total: float, who: list[dict] | None = N
             "only so you know who is who). "
             "Name every thing plainly so it can't be read two ways: a red toy kite on a string, not a red kite; a "
             "computer mouse, not a mouse. "
-            "Only what the idea says; no new characters or animals. Keep 'scene' and 'motion' short and plain (under 60 and 30 "
-            "words), and use no more shots than 'at_most_shots'. Answer in JSON.")},
+            "Only what the idea says; no new characters or animals. In 'scene', give each thing its look and the place "
+            "in common words (harbor, stone pier, dusk), with the light and time of day. "
+            "Keep 'scene' and 'motion' short and plain (under 60 and 30 "
+            "words), and use no more shots than 'at_most_shots'. Answer in JSON.\n" + examples_text())},
         {"role": "user", "content": json.dumps(ask, ensure_ascii=False)}],
         shots_schema(total), temperature=0.4, num_predict=min(4096, 250 + 220 * most), salvage=salvage_shots)
 
