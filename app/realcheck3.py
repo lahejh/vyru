@@ -802,6 +802,18 @@ def small_tests(say=print, parts=("home", "books", "videos", "mic", "person")) -
         pass
     except Exception as e:  # noqa: BLE001
         report(False, f"Characters: {type(e).__name__}: {str(e)[:300]}")
+    # 12. The fix build of 26 Nov 2026 ("fixes" for all, or "fixes:plan", "fixes:webtoon", "fixes:video")
+    try:
+        picked = [p.split(":", 1)[1] for p in parts if p.startswith("fixes:")]
+        if "fixes" not in parts and not picked:
+            raise LookupError
+        from .realcheck6 import fixes_test
+        fixes_test(app, api, run, files_of, items_of, report, say, out, pid,
+                   **({"scenes": tuple(picked)} if picked else {}))
+    except LookupError:
+        pass
+    except Exception as e:  # noqa: BLE001
+        report(False, f"Fixes: {type(e).__name__}: {str(e)[:300]}")
     # 9. Wan 2.2 beside MiniMax H3 (24 Nov 2026): the same made-up still made into 5 s by each, then a 5 s carry-on
     #    with Wan; time, size, sharpness at the same screen size, and whether the faces stay the people's
     try:
