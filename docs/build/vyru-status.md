@@ -201,6 +201,7 @@ Order: tests done (runs 147–152, above) → the user decides what the build ta
 ## Ideas kept for later (user's choice, 24 Nov 2026)
 - SeedVR2 (ByteDance, Apache-2.0, 3B/7B, GGUF for 12 GB): HD on Save video (carry-ons are ~480p), Sharper and bigger for pictures, Clean up for old or compressed clips. Not downloaded.
 - Unblurring a deliberately blurred face needs a clear photo of the same person (reference-based fix: MOSS now, or PuLID-Flux / HonestFace later). Other options looked at: PhotoDeblur (camera shake only), CodeFormer, HYPIR, InstantIR, LucidFlux (FLUX.1-dev licence, heavy), SUPIR.
+- Cloud (looked at 26 Nov 2026): paid closed services (Kling, Veo, Seedance, Wan 3.0) ruled out by the user. Renting a card (RunPod A100 80 GB ~$2/h, H100 ~$4.40/h, ~$14/month to keep ~200 GB of models) looked at for FLUX.2 dev, full Wan 2.2 14B, faster keep faces and a bigger guide (Qwen3.8 27B, Gemma 4 31B); judged not worth it for now (a 1-min fight ~$15–25). Stays fully local. A free look test of FLUX.2 klein 4B beside Anima/Nova (6 scenes, made-up characters) was offered, not decided.
 
 ## Waiting for the user
 - UI check (25 Nov 2026, evening; nothing changed yet): the user says there are many UI issues and he can't remove a
@@ -266,6 +267,12 @@ Order: tests done (runs 147–152, above) → the user decides what the build ta
   left, page centre with the panel selected, Scene/Fix/Expression/Pose/Things on the right, Pose from a picture,
   Generate); add names under the expressions and the two versions of the selected panel to pick from. Overall: less
   glow and lighter frames everywhere than Gemini drew.
+- UI check, Who's in this video? (26 Nov 2026, by voice; agreed by the user, not built): he didn't know how to use it
+  (it made three "Person" cards; clicking shows pictures, but nothing says what to do next or what they're for), and
+  nothing shows that carry-on keeps those people. Agreed fix: a strip of faces on the video page itself, filled in
+  automatically after upload ("Person 1, Person 2"); tap a face to name it or say it's wrong (optional); Carry on shows
+  the same strip under "Keeping these faces"; a one-line explanation; no separate window to find. Goes with the other
+  UI fixes.
 - Decide from the 25 Nov results (proposed by Claude, not decided): H3 reference mode instead of the MOSS new start
   picture for "zoom out"/"show everyone" and new places; ref2va for carry-ons with people (run 153 stopped the drift);
   drop end-pinning; head crops (and maybe Gemma) for animals and creatures; a drift
