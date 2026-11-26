@@ -345,3 +345,48 @@ class ClickedLengthTests(AppTestCase):
         plan = post(self.app, "guide/plan", {"text": "a made-up kite, 20 seconds, cartoon style",
                                              "template": "video_from_description", "chosen": ["10 seconds long"]})
         self.assertNotEqual(plan["values"].get("seconds", {}).get("value"), 10)
+
+
+class TwiceAndOwnLookTests(AppTestCase):
+    """From the card test of 26 Nov 2026: with Mira picked under Who, the start picture showed her twice, realistic
+    instead of her manhwa look, and passed."""
+
+    def test_the_same_person_twice_fails_the_face_check(self):
+        from unittest import mock
+        import numpy as np
+        from PIL import Image
+        from app.checks import run as R
+        a, b = np.array([1.0, 0.0]), np.array([0.0, 1.0])
+        store = mock.Mock()
+        store.has = lambda *k: True
+        req = R.Request(subject="made-up", style="realistic", characters=[{"name": "Mira", "references": ["sheet.png"]}])
+        img = Image.new("RGB", (64, 64))
+        mark = {"min_face": 0.35, "min_face_px": 1}
+        two = [{"kps": 1, "box": (0, 0, 200, 200)}, {"kps": 2, "box": (0, 0, 200, 200)}]
+        with mock.patch.object(R.m, "faces", return_value=two), \
+                mock.patch.object(R, "_big_faces", side_effect=lambda f, px: f), \
+                mock.patch.object(R, "_reference_faces", return_value=[a]):
+            with mock.patch.object(R.m, "face_vector", side_effect=[a, a]):
+                res = R.check_character_match(img, req, store, mark)
+            self.assertFalse(res["ok"])
+            self.assertIn("Mira is in the picture twice", res["why"])
+            with mock.patch.object(R.m, "face_vector", side_effect=[a, b]):   # Mira and someone else: fine
+                self.assertTrue(R.check_character_match(img, req, store, mark)["ok"])
+
+    def test_a_picked_characters_own_look_wins_over_gemmas_style(self):
+        from app.guide.planner import Value
+        cid = self.app.library.add("character", "Made-up Mira", data={"card": {"name": "Made-up Mira"}, "state": "ready",
+                                                                       "style": "manhwa"})
+
+        def approve(style_source):
+            plan = post(self.app, "guide/plan", {"text": "a made-up quay at dusk", "template": "video_from_description",
+                                                 "chosen": ["10 seconds long"]})
+            p = self.app.plans[plan["id"]]
+            p.values["description"] = Value("a made-up quay at dusk", "stated", True)
+            p.values["style"] = Value("realistic" if style_source != "stated" else "painted", style_source, True)
+            p.questions = []
+            job = post(self.app, "guide/approve", {"plan": plan["id"], "who": ["Made-up Mira"]})
+            return self.app.jobs.get(job["job"])["steps"][0]["params"]
+        params = approve("you_choose")   # Gemma picked realistic
+        self.assertEqual((params["characters"], params["style"]), ([cid], "manhwa"))
+        self.assertEqual(approve("stated")["style"], "painted", "a style you said yourself stays yours")

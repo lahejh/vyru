@@ -272,11 +272,15 @@ def check_character_match(img, req, store, mark) -> dict:
         vecs = [m.face_vector(img, f["kps"], store) for f in found]
         for c in req.characters:
             refs = [v for p in c["references"] for v in _reference_faces(p, store, mark.get("min_face_px", 80))]
-            best = max((float(a @ b) for a in vecs for b in refs), default=0.0)
+            per_face = [max((float(a @ b) for b in refs), default=0.0) for a in vecs]
+            best = max(per_face, default=0.0)
             scores[c["name"]] = round(best, 3)
             if best < mark["min_face"]:
                 problems.append(f"{c['name']} doesn't look like the reference sheet (likeness {best:.2f}, "
                                 f"needs {mark['min_face']:.2f})")
+            elif len(req.characters) < len(per_face) and sum(x >= mark["min_face"] for x in per_face) > 1:
+                # the same person twice (a card test of 26 Nov 2026: Mira drawn twice side by side passed)
+                problems.append(f"{c['name']} is in the picture twice")
     else:
         crops = _people_crops(img, store)
         if not crops:
@@ -290,6 +294,8 @@ def check_character_match(img, req, store, mark) -> dict:
             if best > mark["max_difference"]:
                 problems.append(f"{c['name']} doesn't look like the reference sheet (difference {best:.2f}, "
                                 f"needs under {mark['max_difference']:.2f})")
+            elif len(req.characters) < len(here) and int((diff.min(axis=1) <= mark["max_difference"]).sum()) > 1:
+                problems.append(f"{c['name']} is in the picture twice")
     ok = not problems
     return _result("character_match", ok, "; ".join(problems), score=scores, mark=mark)
 

@@ -586,9 +586,16 @@ def route(app, method: str, path: str, query: dict, body: dict, raw: bytes | Non
         # (26 Nov 2026: a video with a picked character got only the words "with ...")
         who = _picked_characters(app, body.get("who"))
         if who:
+            # a picked character's own look wins over a style Gemma picked (not over one you said or clicked): the
+            # card test of 26 Nov 2026 drew a manhwa character realistic
+            sv = plan.values.get("style")
+            own = ((app.library.get(who[0]) or {}).get("data") or {}).get("style")
+            restyle = own and sv is not None and sv.source in ("default", "you_choose", "guess")
             for st in steps:
                 if st["block"] in CHARACTER_BLOCKS and not st["params"].get("characters"):
                     st["params"]["characters"] = who
+                if restyle and "style" in st["params"]:
+                    st["params"]["style"] = own
         ref = app.library.get(str(body.get("reference") or "")) if body.get("reference") else None
         if ref:   # "Use as reference": the next picture is drawn in the style of this one
             for st in steps:
