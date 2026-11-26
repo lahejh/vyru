@@ -76,6 +76,8 @@ def _video(app, api, run, files_of, items_of, report, say, out, pid, made) -> No
                f"{'; ' + str(job.get('error_plain')) if job['state'] != 'done' else ''}")
         if who:
             report(bool(chars) and chars == [made["character"]], f"Video ({name}): the picked character reached the job: {chars}")
+        from .chain import job_chain
+        (out / f"chain_video_{name.replace(' ', '_')}.txt").write_text(job_chain(app, jid), encoding="utf-8")
 
 
 def _plan(app, api, run, files_of, items_of, report, say, out, pid, made) -> None:
@@ -182,6 +184,8 @@ def _webtoon(app, api, run, files_of, items_of, report, say, out, pid, made) -> 
             fh.write(json.dumps({"panel": i + 1, "shot": p.get("shot"), "characters": p.get("characters"),
                                  "action": p.get("action"), "setting": p.get("setting")}) + "\n")
     say("INFO  Webtoon panels: " + " | ".join(rows))
+    from .chain import chapter_chain
+    (out / "chain_webtoon_chapter1.txt").write_text(chapter_chain(app, store, 1), encoding="utf-8")
     model = _events(app, t0, ("panel_model",))
     matched = sum(1 for r in rows if "match=(" in r and "match=(None" not in r)
     report(job["state"] == "done" and len(panels) >= 3 and matched > 0,

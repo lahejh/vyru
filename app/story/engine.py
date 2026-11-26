@@ -207,6 +207,10 @@ def draw_chain(ctx, store, folder: Path, n: int, todo: list[int], style: str, ch
                                 seed=seed, images=images)
         if p["scale"]:
             recipe["true_scale"] = {"camera": p["scale"]["camera"], "problems": p["scale"]["problems"]}
+        if len(p["cards"]) == 2:   # two people: each side again with only their own words (your earlier pipeline)
+            got, sides = repaint_sides(ctx, got, p, refs, seed, work, extra_negative)
+            if sides:
+                recipe["sides"] = sides
         return _keep(ctx, got, _version_file(folder, n, i, seed)), recipe
 
     def scale_check(i, file, report):
@@ -282,7 +286,12 @@ def _add_version(ctx, store, folder, n, i, file: Path, seed, recipe, report, cha
     summ = summary(report)
     recipe = {**recipe, "panel": {"chapter": n, "index": i}, "model": "anima_nova", "prompt": plan["tags"],
               "layout_prompt": plan["sentences"], "negative": plan["negative"], "style_weight": plan["style"],
-              "hires": plan["hires"], "seed": seed}
+              "hires": plan["hires"], "seed": seed,
+              # the chain's start, so it can be read end to end: what the panel plan said and Gemma's reading of it
+              "source": {k: plan["panel"].get(k) for k in ("shot", "characters", "action", "setting", "lighting",
+                                                           "placement", "dialogue") if plan["panel"].get(k)},
+              "read": {k: v for k, v in (plan["panel"].get("read") or {}).items() if k != "key"},
+              **({"face": plan["face"]["lora"]} if plan.get("face") else {})}
     tags = ["panel", f"chapter-{n}"] + (["review"] if summ and not summ["ok"] else [])
     iid = ctx.app.library.add("result", f"Chapter {n} panel {i + 1} (seed {seed})", recipe=recipe,
                               files={"image": [str(file)]}, tags=tags, data={"checks": summ} if summ else None)
@@ -308,6 +317,72 @@ def _add_version(ctx, store, folder, n, i, file: Path, seed, recipe, report, cha
         return sb
     store.update_storyboard(n, fn)
     return {"ok": bool(summ is None or summ["ok"]), "report": report, "file": str(file)}
+
+
+# ------------------------------------------------------------------ two people in one panel
+
+def garments(card: dict) -> list[str]:
+    """A card's clothes and things worn, as plain words ("navy wool cap"), from Gemma's reading of its words."""
+    out = []
+    for o in (card.get("read") or {}).get("outfit") or []:
+        if isinstance(o, dict) and o.get("garment"):
+            out.append(" ".join(f"{o.get('colour') or ''} {o['garment']}".split()).lower())
+    return out
+
+
+def sides_for(boxes: list[tuple], panel: dict, cards: list[dict]) -> list[tuple[dict, tuple]]:
+    """Which found person is which card: by where the panel plan puts them (left/right), else in the order named."""
+    boxes = sorted(boxes, key=lambda b: (b[0] + b[2]) / 2)
+    placement = panel.get("placement") or {}
+    pos = [(placement.get(c.get("name"), {}) or {}).get("position") for c in cards]
+    if pos == ["right", "left"] or (pos[0] == "right" and pos[1] != "right") or (pos[1] == "left" and pos[0] != "left"):
+        cards = list(reversed(cards))
+    return list(zip(cards, boxes))
+
+
+def repaint_sides(ctx, got: list[str], p: dict, refs: list, seed, work: Path, extra_negative=()) -> tuple[list[str], list]:
+    """Tags can't say whose cap is whose, so one person's things land on the other (the card test of 26 Nov 2026: the
+    sailor's navy cap on Mira, again after a redraw). Each person found in the picture is repainted on their own
+    (mask, denoise 0.55) with only their own words, the other's clothes in the negative. Skipped when two people
+    aren't found."""
+    from PIL import Image
+    from ..blocks import run_comfy
+    from ..checks import measures as m
+    from ..graphs import nova_repaint
+    from . import poses
+    try:
+        with Image.open(got[0]) as im:
+            img = im.convert("RGB")
+        found = [tuple(b["box"]) for b in m.people_drawn(img, ctx.app.check_models, 0.35)]
+    except Exception as e:  # noqa: BLE001 - without the person finder the panel stays as drawn
+        ctx.app.log.write("sides_skipped", why=type(e).__name__)
+        return got, []
+    if len(found) != 2:
+        ctx.app.log.write("sides_skipped", why=f"{len(found)} people found")
+        return got, []
+    work.mkdir(parents=True, exist_ok=True)
+    current, done = got[0], []
+    pair = sides_for(found, p["panel"], p["cards"])
+    for card, box in pair:
+        other = next(c for c, _ in pair if c is not card)
+        mine = set(garments(card))
+        theirs = [g for g in garments(other) if g not in mine]
+        pad = 0.06 * img.width
+        box = (max(0, box[0] - pad), max(0, box[1] - pad), min(img.width, box[2] + pad), min(img.height, box[3] + pad))
+        mask_file = work / f"side-{seed}-{time.time_ns()}.png"
+        poses.mask_for((img.width, img.height), box).save(mask_file)
+        g = nova_repaint(style_refs=len(refs), denoise=0.55, style=min(p["style"], 0.6), mask=True,
+                         width=img.width, height=img.height, brightness=1.0)
+        words = ", ".join(x for x in (p["tags"].split(", ")[0], _person_tags(card), (p["panel"].get("setting") or "").lower()) if x)
+        neg = ", ".join(x for x in (p["negative"], *theirs, *extra_negative) if x)
+        out, _ = run_comfy(ctx, g, prompt=words, negative=neg, seed=seed, width=img.width, height=img.height,
+                           images=[current, str(mask_file)] + list(refs))
+        if current != got[0]:
+            Path(current).unlink(missing_ok=True)
+        current = out[0]
+        done.append({"name": card.get("name"), "box": [round(v) for v in box], "not": theirs})
+    ctx.app.log.write("sides_repainted", people=len(done))
+    return [current], done
 
 
 # ------------------------------------------------------------------ special panels (your earlier pipeline)

@@ -400,7 +400,7 @@ Look at the image and answer:
 - single_image: is this ONE single picture? False if it looks like a comic page with several panels, a grid, a split screen or inset frames.
 - duplicate: is the same character drawn twice in the picture?
 - looks_ok: does each person look the way "right now" says for them (for example wet hair, a bleeding cut)? True if nothing is said about it.
-- extra: anything the picture shows that this moment didn't ask for (someone extra, bare skin, blood, a weapon, an object that doesn't belong), in a few words; empty if nothing.
+- extra: something that changes the moment, in a few words: someone who shouldn't be there, a weapon, blood or bare skin the moment didn't ask for, a person wearing or holding what belongs to someone else (one person's hat on another), or an object that contradicts the moment. Ordinary background that fits the place and time (a pier on a quay, boats in a harbour, trees in a park, clouds) is not extra. Empty if nothing.
 - problem: if something is wrong, one short sentence saying what to fix. Otherwise an empty string.
 - speaker_side: where is {first or "the person who speaks"}'s face in the image: left, center or right? "none" if nobody speaks or you can't tell.
 - free_corner: which top corner has no face or important detail, so a speech bubble can go there: top-left or top-right?"""

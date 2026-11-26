@@ -115,6 +115,13 @@ def panel_tags(panel: dict, cards: list[dict], style_tags: str = "") -> tuple[st
             neg.append(c["avoid"])
     if not cards:
         neg.append("1girl, 1boy, people")
+    # the things the moment needs and what the people do, from Gemma's reading of the panel: the repaint drew a
+    # brass lantern as a yellow cup when only the layout's sentences named it (card test, 26 Nov 2026)
+    read = panel.get("read") or {}
+    for t in [*(read.get("doing") or [])[:2], *(read.get("things") or [])[:4]]:
+        t = " ".join(str(t).replace("(", "").replace(")", "").replace(":", " ").split()).lower()[:40]
+        if t:
+            pos.append(f"({t}:1.2)")
     setting = (panel.get("setting") or "").strip().rstrip(".")
     if setting:
         pos.append(setting.lower())

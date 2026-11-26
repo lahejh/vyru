@@ -210,3 +210,20 @@ His five findings, causes found from the code and job records (status note, "Cau
   who has a taught face for Nova is drawn with it (trigger word, denoise 0.8, as in his earlier pipeline).
 - The background face search logs where it broke (`cast_background_failed` with `where`); the KeyError of
   26 Nov wasn't found from the records.
+
+## Prompt check, first build (26 Nov 2026, night; his go)
+From the two card runs (171, 173) and Claude looking at every panel and clip:
+- Chains: `app\chain.py` reads a job end to end (asked or the panel plan → Gemma's reading / shot list → each exact
+  prompt per model → result and checks). Panels now keep their `source` (the panel plan) and Gemma's `read`;
+  long videos keep Gemma's shot list (`gemma_shots`) and their stills and clips (`parts`). Real checks write
+  `chain_*.txt` beside the pictures.
+- Two people in a panel: after the Nova repaint, each person found (the drawn-person finder) is repainted on their
+  own (mask, denoise 0.55, style ≤ 0.6) with only their own words and the other person's clothes in the negative;
+  skipped unless exactly two are found (`sides_skipped`). The sailor's navy cap kept landing on Mira.
+- A panel's things and actions: Gemma's panel reading also gives `things` (plain tags with their look) and
+  `doing`; they go into Nova's tags at 1.2 (only the layout's sentences named the lantern, so Nova made a cup).
+  Readings are versioned (`PANEL_READ_VERSION`).
+- Plain words: the shot list names things so they can't be read two ways (a red toy kite on a string) and adds no
+  animals. Pictures from Home still take the words as said; that belongs to Gemma's lesson (plan step 4).
+- Story check: background that fits the place and time isn't "extra"; one person's things on another is.
+- Length: a long video's clips are cut to their shots and the whole to the length asked.

@@ -996,12 +996,13 @@ def _video_long(ctx, params):
         raw = {"shots": [{"start": "new", "scene": description, "motion": description, "seconds": total}]}
     else:
         raw, note = _split_shots(ctx, description, total)
+    gemma_said = raw
     shots = plan_shots(raw, total)
     shots = _fill_length(shots, total)
     from .modelcards import video_model
     if video_model(ctx.app, params.get("video_model")) == "wan22":
         shots = fit_shots(shots, WAN22_MAX_SECONDS)
-    return _make_long(ctx, params, description, shots, note)
+    return _make_long(ctx, params, description, shots, note, gemma_said)
 
 
 def _split_shots(ctx, description: str, total: float) -> tuple[dict, str]:
@@ -1040,15 +1041,17 @@ def _ask_shots(gemma, description: str, total: float) -> dict:
             "Each new shot's still is drawn on its own, without seeing the other shots, so its 'scene' must name and "
             "describe every main subject in full with the same words each time (for example 'a small white folded "
             "paper boat', never just 'the boat'). "
-            "Only what the idea says; no new characters. Keep 'scene' and 'motion' short and plain (under 60 and 30 "
+            "Name every thing plainly so it can't be read two ways: a red toy kite on a string, not a red kite; a "
+            "computer mouse, not a mouse. "
+            "Only what the idea says; no new characters or animals. Keep 'scene' and 'motion' short and plain (under 60 and 30 "
             "words), and use no more shots than 'at_most_shots'. Answer in JSON.")},
         {"role": "user", "content": json.dumps({"idea": description, "total_seconds": total, "at_most_shots": most})}],
         shots_schema(total), temperature=0.4, num_predict=min(4096, 250 + 220 * most), salvage=salvage_shots)
 
 
-def _make_long(ctx, params, description: str, shots: list[dict], note: str = "") -> dict:
+def _make_long(ctx, params, description: str, shots: list[dict], note: str = "", gemma_said: dict | None = None) -> dict:
     ctx.app.log.write("video_shots", shots=len(shots), seconds=round(sum(s["seconds"] for s in shots)))
-    clips, prev, items = [], None, []
+    clips, prev, items, stills = [], None, [], []
     first_image = params.get("image")
     for k, s in enumerate(shots):
         ctx.safe_point()
@@ -1062,6 +1065,7 @@ def _make_long(ctx, params, description: str, shots: list[dict], note: str = "")
                                                          "shape": "landscape" if params.get("shape") != "vertical" else "portrait",
                                                          "characters": params.get("characters"), "poll": params.get("poll")})
                 still = drawn["files"][0]
+                stills += drawn.get("items") or []
             res = _video_animate(ctx, {**common, "image": still, "motion": s["motion"], "camera": s["camera"],
                                        "seconds": s["seconds"]})
         else:
@@ -1072,10 +1076,21 @@ def _make_long(ctx, params, description: str, shots: list[dict], note: str = "")
         items += res["items"]
         ctx.progress((k + 1) / (len(shots) + 1))
     work = ctx.app.paths.cache / "video" / f"long_{int(time.time())}"
-    joined = media.join_clips(ctx.app, clips, clips[-1].with_name(f"video_{int(time.time())}.mp4"), work)
+    # each clip as long as its shot, the whole as long as asked (the card test made 12.2 s of a 10 s video)
+    total = float(params.get("seconds") or sum(s["seconds"] for s in shots))
+    lengths, left = [], total
+    for s in shots:
+        take = max(0.5, min(float(s["seconds"]), left)) if left > 0.25 else 0.0
+        lengths.append(take)
+        left -= take
+    keep = [(c, ln) for c, ln in zip(clips, lengths) if ln > 0]
+    joined = media.join_clips(ctx.app, [c for c, _ in keep], clips[-1].with_name(f"video_{int(time.time())}.mp4"), work,
+                              lengths=[ln for _, ln in keep])
     still = media.poster(ctx.app, joined, joined.with_suffix(".jpg"))
     iid = ctx.app.library.add("result", ("Video: " + description)[:80], recipe={"shots": shots, "clips": [str(c) for c in clips],
-                                                                              "asked": {k: v for k, v in params.items() if k != "poll"}},
+                                                                              "asked": {k: v for k, v in params.items() if k != "poll"},
+                                                                              "gemma_shots": gemma_said or {}, "note": note,
+                                                                              "parts": stills + items},
                               files={"video": [str(joined)], "image": [str(still)]}, tags=["made", "video", "long"])
     timeline = None
     try:

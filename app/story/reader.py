@@ -23,7 +23,10 @@ PANEL_SYSTEM = (
     "creature that isn't a person is the subject) or \"plain\", \"poses\": [one pose per person in order, each one of: "
     "stand, walk, run, punch, kick, block, dodge, fall, swing, grab, crouch, jump], \"text_wanted\": true only if the "
     "words ask for readable writing in the picture (a sign, a letter, a screen), \"crowd\": true if unnamed extra people "
-    "fill the scene}")
+    "fill the scene, \"things\": [up to four objects the moment needs, each a short plain tag with its look so it "
+    "can't be read two ways, e.g. \"brass lantern\", \"red toy kite\"], \"doing\": [up to two short tags of what the "
+    "people visibly do, e.g. \"holding lantern\", \"reaching out\"]}")
+PANEL_READ_VERSION = "2"   # readings made before "things" and "doing" are read again
 
 
 def _key(text: str) -> str:
@@ -57,7 +60,7 @@ def read_panel(ctx, panel: dict) -> dict:
     text = json.dumps({k: panel.get(k) for k in ("action", "setting", "shot", "who", "dialogue", "caption", "mood") if panel.get(k)},
                       ensure_ascii=False)
     have = panel.get("read") or {}
-    if have.get("key") == _key(text):
+    if have.get("key") == _key(PANEL_READ_VERSION + text):
         return have
     from .writer import Gemma
     try:
@@ -65,7 +68,7 @@ def read_panel(ctx, panel: dict) -> dict:
                                {"type": "object"}, temperature=0.0)
     except PlainError:
         data = {}
-    data["key"] = _key(text)
+    data["key"] = _key(PANEL_READ_VERSION + text)
     panel["read"] = data
     return data
 
