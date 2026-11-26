@@ -300,9 +300,9 @@ async function videoEditor(c, vid) {
       toast({ on: "New parts keep the faces (slower).", off: "New parts are made fast.", auto: "Vyru keeps faces when it matters." }[f]); drawFaces(); };
     const chips = t.keep_faces_ready ? [
       h("button", { class: "facechip" + (t.keep_faces === "on" ? " on" : ""), "aria-pressed": String(t.keep_faces === "on"), onclick: () => pick(t.keep_faces === "on" ? "auto" : "on") },
-        "☺ Keep faces", h("span", { class: "muted" }, `· ${minutes((tm.keep || 300) * n5)} per 5 s`)),
+        "☺ Keep faces", h("span", { class: "muted", title: `${minutes((tm.keep || 300) * n5)} for every 5 seconds` }, `· ${shortMin((tm.keep || 300) * n5)} / 5 s`)),
       h("button", { class: "facechip" + (t.keep_faces === "off" ? " on" : ""), "aria-pressed": String(t.keep_faces === "off"), onclick: () => pick(t.keep_faces === "off" ? "auto" : "off") },
-        "Fast", h("span", { class: "muted" }, `· ${minutes((tm.fast || 120) * n5)} per 5 s`))] : [];
+        "Fast", h("span", { class: "muted", title: `${minutes((tm.fast || 120) * n5)} for every 5 seconds` }, `· ${shortMin((tm.fast || 120) * n5)} / 5 s`))] : [];
     const model = modelChip(t.video_models, t.video_model, async (m) => { const r = await api(`${V}/model`, { model: m }); t = r; toast(`New parts of this video are made with ${LABELS[m] || m}.`); drawFaces(); });
     facesRow.replaceChildren(chips.length || model ? h("div", { class: "facechips" }, ...chips, model) : "",
       (t.people || []).length ? h("div", { class: "facestrip small" }, h("span", { class: "lab" }, t.keep_faces === "off" ? "In this video" : "Keeping these faces"),
@@ -429,7 +429,7 @@ async function videoEditor(c, vid) {
       h("div", { class: "segbar" }, [["", "All"], ["video", "Clips"], ["picture", "Pictures"], ["audio", "Sounds"]].map(([k, l]) => h("button", { class: kind === k ? "on" : "", onclick: () => { kind = k; drawClips(); } }, l))),
       shown.length ? h("div", { class: "cliplist" }, shown.map((i) => h("div", { class: "clipitem" + (isIn(i) ? " used" : "") },
         h("button", { class: "clipthumb" + (isIn(i) ? " used" : ""), title: isIn(i) ? `${i.name} — in this video (click to select it)` : `Add ${i.name}`, "aria-label": isIn(i) ? `${i.name}, in this video` : `Add ${i.name}`, onclick: () => pick(i) },
-          i.picture !== false ? h("img", { src: pictureSrc(i), alt: "", loading: "lazy", onerror: (e) => e.target.replaceWith(h("span", { class: "ticon" }, i.audio ? "♪" : "▶")) }) : h("span", { class: "ticon" }, "♪"),
+          i.picture !== false ? h("img", { src: pictureSrc(i), alt: "", loading: "lazy", onerror: (e) => e.target.replaceWith(h("span", { class: "ticon" }, i.audio && !i.video ? "♪" : "▶")) }) : h("span", { class: "ticon" }, i.audio && !i.video ? "♪" : "▶"),
           isIn(i) ? h("span", { class: "in" }, "✓ In") : null, h("span", { class: "nm" }, i.name)),
         isIn(i) ? h("button", { class: "btn small ghost", title: "Add it again", "aria-label": `Add ${i.name} again`, onclick: () => add(i) }, "+") : null)))
         : h("p", { class: "muted small" }, usable.length ? "Nothing of this kind here." : `Nothing in ${t.project_name} yet. Upload from your PC, or pick from another project.`),

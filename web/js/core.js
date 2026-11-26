@@ -76,6 +76,7 @@ function hhmm(text) { const m = /^(\d\d):(\d\d)$/.exec(String(text || "")); if (
   return new Date(2000, 0, 1, +m[1], +m[2]).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }); }
 const tonightAt = () => hhmm(state.status && state.status.overnight ? state.status.overnight[0] : "01:00");
 function minutes(s) { s = Math.round(s || 0); if (s < 60) return s < 45 ? `about ${Math.max(5, Math.round(s / 5) * 5)} seconds` : "about a minute"; const m = Math.round(s / 60); return m < 60 ? `about ${m} minute${m === 1 ? "" : "s"}` : `about ${Math.floor(m / 60)} h ${m % 60} min`; }
+function shortMin(s) { s = Math.round(s || 0); return s < 90 ? `${Math.max(5, Math.round(s / 5) * 5)} s` : `${Math.round(s / 60)} min`; }
 function clock(s) { s = Math.max(0, Math.round(s)); const hh = Math.floor(s / 3600), mm = Math.floor(s / 60) % 60, ss = s % 60;
   return (hh ? `${hh}:${String(mm).padStart(2, "0")}` : `${mm}`) + `:${String(ss).padStart(2, "0")}`; }
 function liveTime(started, progress) { const t = Date.now() / 1000 - started; const p = Number(progress) || 0;

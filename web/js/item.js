@@ -37,7 +37,8 @@ SCREENS.item = async (c, id) => {
   // Back takes you where you came from (search, Jobs, the Library, Home...), else to where it lives (code review,
   // 24 Nov 2026: Back always went to its project)
   const from = state.cameFrom && state.cameFrom.screen !== "item" ? state.cameFrom : null;
-  const fromLabel = from ? (["project", "book"].includes(from.screen) && where && from.arg === it.project_id ? where.name : TITLES[from.screen] || "Back") : null;
+  const fromId = from && ["project", "book"].includes(from.screen) ? (from.arg && from.arg.id) || from.arg : null;
+  const fromLabel = from ? (fromId ? ((state.projects.find((x) => x.id === fromId) || {}).name || TITLES[from.screen]) : TITLES[from.screen] || "where you were") : null;
   const top = h("div", { class: "row between" },
     h("button", { class: "btn ghost", onclick: () => from ? show(from.screen, from.arg) : it.project_id ? show(where && where.kind === "book" ? "book" : "project", it.project_id) : show("library") },
       `← Back to ${fromLabel || (where ? where.name : "the Library")}`),
@@ -146,7 +147,13 @@ SCREENS.item = async (c, id) => {
     let vmodel = it.video_model;
     const length = carryLength(() => faces, it.times, () => vmodel);
     const chip = modelChip(it.video_models, vmodel, (m) => { vmodel = m; });
-    const fchip = facesChip(faces, it.keep_faces_ready, (f) => { faces = f; length.refresh(); });
+    // Keep faces / Fast as two chips with their times, like the Videos page (automatic when neither is lit)
+    const tm = it.times || {};
+    const fchip = it.keep_faces_ready ? h("span", { class: "facechips" }, [["on", "☺ Keep faces", tm.keep || 300], ["off", "Fast", tm.fast || 120]].map(([v, label, per]) => {
+      const b = h("button", { class: "facechip", "aria-pressed": "false", onclick: () => { faces = faces === v ? "auto" : v;
+        fchip.querySelectorAll(".facechip").forEach((x) => { const on = x === b && faces === v; x.classList.toggle("on", on); x.setAttribute("aria-pressed", String(on)); }); length.refresh(); } },
+        label, h("span", { class: "muted", title: `${minutes(per)} for every 5 seconds` }, `· ${shortMin(per)} / 5 s`));
+      return b; })) : null;
     const go = () => carryOn(id, { motion: motion.value.trim(), seconds: length.value(), video_model: vmodel, ...(faces === "auto" ? {} : { keep_faces: faces }) }).then((ok) => { if (ok) motion.value = ""; });
     motion.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
     parts.push(h("section", { class: "card carrycard" }, h("h3", {}, "Carry on"),

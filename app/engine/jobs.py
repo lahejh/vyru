@@ -147,7 +147,18 @@ class StepContext:
         return [f for s in job["steps"][:self.idx] for f in ((s.get("result") or {}).get("files") or [])]
 
     def acquire_gpu(self, holder: str, need_mb: int = 0) -> None:
-        self.runner.gpu.acquire(holder, need_mb)
+        # while the card is handed over the job says so (a book plan showed only "running" for 6 minutes)
+        had = self.runner.notes.get(self.job["id"])
+        if self.runner.gpu.holder != holder:
+            self.say({"gemma": "Getting the graphics card ready for Gemma", "comfyui": "Getting the graphics card ready for ComfyUI",
+                      "blender": "Getting the graphics card ready for Blender"}.get(holder, "Getting the graphics card ready"))
+        try:
+            self.runner.gpu.acquire(holder, need_mb)
+        finally:
+            if had:
+                self.runner.notes[self.job["id"]] = had
+            else:
+                self.runner.notes.pop(self.job["id"], None)
 
     def save_output(self, filename: str, data: bytes) -> Path:
         folder = self.app.output_folder(self.job)

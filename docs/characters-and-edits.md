@@ -19,3 +19,7 @@ Open any picture in the Library:
 - Say what to change: if the picture comes back almost the same, Vyru tries once more asking for a clearly visible change; if it still didn't change, it says so (and suggests Fix a spot) instead of reporting it done.
 Every edit is a new version stacked under the picture it came from (one tile, "2 versions"); the original is kept, so nothing is lost. Make again and Make 3 variations use the picture's recipe.
 On Home, the 📎 attaches a picture to start from. It stays attached while you look at other pages. Take it off with ✕ Remove, or close Vyru's page without using it, and it goes to Recently deleted (Undo brings it back); a picture you used is kept. Dragging pictures around inside Vyru never makes copies.
+
+## Who's in this video?
+A video's page shows the people (and animals) in it as a strip of faces, found by themselves after you upload it, so carrying on keeps those faces. Tap a face to open the cards: each with its name (✎ to rename), its pictures, This is… (when a card is really someone else: its pictures go to the card you pick, which keeps its name), Not this one, + Add a picture (paste a snip with Ctrl+V, choose a file, or pick a moment of the video; a face is cut out and remembered), Save to Library, New look from a picture (or drop a picture on the card) and Change body. Click a picture to move it to the right person; the card says where it went. Name something else to find it (the red umbrella). Only Done is gold.
+

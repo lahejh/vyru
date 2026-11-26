@@ -31,6 +31,7 @@ DEFAULT_STORY = {
     "lengths": {"chapter_words": [2500, 3500], "panels": [40, 60]},
     "look": {}, "look_test": {}, "panel_model": "", "places": {},   # the series' locked look (model, style panels) and its test
     "plan": {}, "rules_off": [], "stop_after_chapter": False,   # The plan (point of view, tense, hooks, answers); rule switches
+    "mode": "prose", "how": "",   # prose, or a "Webtoon only" script; how you chose to write (the new-book steps)
 }
 
 

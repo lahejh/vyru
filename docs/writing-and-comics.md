@@ -1,7 +1,9 @@
 # Writing and comics
 
-## Projects
-Every story lives in a project (Project screen). Pick one or make one; the writing, import and webtoon buttons and templates work on the open project. The project's folder has a random name, so nothing about the story shows on disk.
+## Books
+Books lists your books as picture cards (chapters, words, size; an imported book says so). + New book takes three steps: 1. the story and characters (a title, what it's about, and characters from your Library, all optional but the title), 2. how you want to write — Gemma plans it, I check · Webtoon only (Gemma writes a script of scenes and lines instead of prose, straight to panels) · I write it myself · or bring in a book you have — and 3. Start the book, which starts Gemma's plan right away (about 2 minutes). Books in the menu brings you back to the book you were in; Books in the line at the top lists them all.
+A book has Chapters, Characters, Story notes, Webtoon, Writing rules and Pictures and clips (what you made for it from Home or uploaded into it). ⋯ has Save as Word, Save as PDF, Save new things here, the book's folder, and Delete the book (type its name; Recently deleted for 3 days).
+Chapters is three columns: Contents (each chapter Written, Being written or Planned; the open one is lit), the chapter itself, scene by scene with Change this scene under each, and the chapter's plan (who tells it, what happens, the place, its scenes with who's in them) with Write it with Gemma and its time. While Gemma writes, a line under the chapter says which scene, with Stop.
 
 ## The story
 Write the premise (what the story is about), your writing rules (point of view, tense, tone, anything to avoid) and the language. Before the first chapter Gemma writes a story guide from the premise: the world, how power or conflict works, the tone, and hard rules the story must never break.
@@ -26,6 +28,9 @@ Pick a Word (.docx), text (.txt) or PDF file. Vyru splits it at its chapter head
 
 ## Characters
 Each character has a role, a personality for the writer, a look for the artist and a face line for close-ups, plus their current state from the memory. Named people who turn up in two or more panels without a card get one, so they look the same every time.
+
+## The webtoon editor
+Webtoon waits until a chapter is written (no look test before that), then asks once for the look. After that it's an editor: chapters on the left, the chapter's panels in the middle (the one you're on is lit; arrow keys move), and on the right Scene, Fix, Expression, Pose and Things for the picked panel. Expression has named faces (Calm, Smiling, Angry…), Pose has words or Pose from a picture (Gemma reads the pose from a picture you give), Fix marks a spot to redraw. The panel's versions are there to pick from; Generate draws another version with what you chose, and the one you had stays. Move the speech bubbles… opens the lettering view.
 
 ## Webtoon chapter
 Make webtoon on a chapter runs four steps: Gemma storyboards it into panels within your panel range (long chapters part by part), each panel is drawn in the project's style and checked (blur, stray text, people count, prompt match) and redrawn if it fails, Gemma looks at each panel that passed (writing, the right moment, who faces where, one single picture, no duplicates) and flagged panels are redrawn once with Gemma's fix, then the speech bubbles, thoughts, narration and sound effects are lettered in and the strip is cut into 800×1280 slices. Panels that still fail wait in the review tray on Make; Redo there redraws that panel in its chapter. See the webtoon on a chapter shows every panel with its versions side by side: click one to keep it, Draw another for one more version of that panel, Contact sheets and Read it like a reader to look at the whole chapter, and Letter the chapter to letter and slice it with your picks. A chapter with many panels is a heavy job: start it yourself or queue it for the night.
