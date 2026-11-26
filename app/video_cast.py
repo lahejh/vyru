@@ -7,6 +7,7 @@ picture to another card, or say "Not this one"; a rebuilt list keeps what you sa
 """
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import numpy as np
@@ -156,7 +157,24 @@ def _animal_not_person(app, people: dict, card: dict) -> bool:
     return "person" not in labels and any(x in ANIMAL_KINDS for x in labels)
 
 
-def _find_groups(app, people: dict, phrases, least: float = THING_LEAST) -> tuple[list, np.ndarray, list[list[int]]]:
+def _person_boxes(img, store) -> list:
+    """Where the people are in a picture (the object detector: fast, on the processor). [] without it."""
+    from .checks import measures as m
+    try:
+        return [d["box"] for d in m.objects(img, store, 0.4) if d["label"] == "person"]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _inside(a, b) -> float:
+    """How much of box a lies inside box b (0-1)."""
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    area = max(1e-6, (a[2] - a[0]) * (a[3] - a[1]))
+    return ix * iy / area
+
+
+def _find_groups(app, people: dict, phrases, least: float = THING_LEAST, skip_people: bool = False) -> tuple[list, np.ndarray, list[list[int]]]:
     """Everything the words find in the video's clear pictures (Grounding DINO, big enough to matter), grouped by how
     alike the crops look (SigLIP 2). ([], [], []) without the measuring models."""
     from .checks import measures as m
@@ -172,10 +190,13 @@ def _find_groups(app, people: dict, phrases, least: float = THING_LEAST) -> tupl
             img = m.load_rgb(f)
             if not vp.is_clear(vp.frame_stats(img), people.get("typical")):
                 continue   # a black or faded picture (a click-through found "a glass of water" filling a black one)
+            people_boxes = _person_boxes(img, store) if skip_people else []
             for hit in m.find_things(img, list(phrases), store, box_threshold=0.35):
                 x0, y0, x1, y1 = hit["box"]
                 if y1 - y0 < least * img.height or (x1 - x0) * (y1 - y0) > 0.9 * img.width * img.height:
                     continue
+                if any(_inside(hit["box"], b) > 0.6 for b in people_boxes):
+                    continue   # a person, already on a person card
                 found.append({"crop": m.crop(img, hit["box"]), "score": hit["score"], "label": hit["label"]})
         if not found:
             return [], np.zeros((0, 1)), []
@@ -209,7 +230,8 @@ def _thing_card(people: dict, found: list, vecs, g: list[int], cid: str, stem: s
 def things(app, people: dict) -> list[dict]:
     """Cards for the animals and creatures over the video: found by kind in the video's pictures, grouped by how
     alike they look, a card for each one seen at least twice. [] without the measuring models."""
-    found, vecs, groups = _find_groups(app, people, THING_WORDS)
+    words = THING_WORDS if people.get("family") != "realistic" else ("animal",)   # creatures are drawn
+    found, vecs, groups = _find_groups(app, people, words, skip_people=True)
     out = []
     for g in [g for g in groups if len(g) >= 2]:
         k = len(out) + 1
@@ -370,8 +392,13 @@ def _looks_like(app, cast: dict) -> None:
         if c["kind"] != "person" or c["auto_name"] in cast["answered"] or not c.get("vectors") or not Path(c["vectors"]).is_file():
             continue
         mine = np.load(c["vectors"])
-        best = max(((iid, name, float((mine @ v.T).max(axis=1).mean())) for iid, name, v in saved),
-                   key=lambda x: x[2], default=None)
+        alike = [(iid, name, v) for iid, name, v in saved
+                 if getattr(v, "ndim", 0) == 2 and mine.ndim == 2 and v.shape[1] == mine.shape[1]]
+        try:
+            best = max(((iid, name, float((mine @ v.T).max(axis=1).mean())) for iid, name, v in alike),
+                       key=lambda x: x[2], default=None)
+        except (ValueError, TypeError):   # never let a saved card break the list
+            best = None
         if best and best[2] >= LOOKS_LIKE:
             c["looks_like"] = {"id": best[0], "name": best[1], "how": round(best[2], 2)}
 
@@ -413,6 +440,58 @@ def _merge(keep: dict, gone: dict) -> None:
         pass
 
 
+_building: set[str] = set()
+_build_lock = __import__("threading").Lock()
+
+
+def ready(item: dict) -> dict | None:
+    """The cards when they're made and current, else None."""
+    cast = (item.get("data") or {}).get("cast")
+    if cast and cast.get("version") == CAST_VERSION and cast.get("video") == str(_video_of(item)):
+        return cast
+    return None
+
+
+def find_soon(app, iid: str) -> bool:
+    """Find who's in a video in the background (the processor; one video at a time), so the faces strip is ready
+    when you open it. False when it's already being found. Never while a test copy of Vyru holds the measuring models
+    on the card: the measuring models run on the processor unless Settings says otherwise."""
+    import threading
+    if not app.check_models.has("face_detect"):
+        return False   # no measuring models on this PC: the page says so when you open the cards
+    with _build_lock:
+        if iid in _building:
+            return False
+        _building.add(iid)
+
+    def run():
+        try:
+            with _one_at_a_time:
+                item = app.library.get(iid)
+                if item and (item.get("files") or {}).get("video") and not ready(item):
+                    get(app, item)
+        except Exception as e:  # noqa: BLE001 - the page asks again and says why
+            app.log.write("cast_background_failed", error=type(e).__name__)
+        finally:
+            with _build_lock:
+                _building.discard(iid)
+    threading.Thread(target=run, daemon=True, name=f"cast-{iid}").start()
+    return True
+
+
+_one_at_a_time = __import__("threading").Lock()
+
+
+def peek(app, item: dict) -> dict:
+    """The cards if they're made; otherwise they're found in the background and the page asks again."""
+    cast = ready(item)
+    if cast is not None:
+        return cast
+    if not find_soon(app, item["id"]) and item["id"] not in _building:
+        return get(app, item)   # no background finding here (no models, or tests): found now
+    return {"building": True, "cards": []}
+
+
 def get(app, item: dict, rebuild: bool = False) -> dict:
     cast = (item.get("data") or {}).get("cast")
     if rebuild or not cast or cast.get("version") != CAST_VERSION or cast.get("video") != str(_video_of(item)):
@@ -450,6 +529,17 @@ def change(app, item: dict, body: dict) -> dict:
         cast["same"].append([keep["auto_name"], gone["auto_name"]])
         _merge(keep, gone)
         cast["cards"].remove(gone)
+    elif op == "this_is":   # "This is… Person 1": this card's pictures go to Person 1, who keeps the name
+        gone, keep = _card(cast, str(body.get("id"))), _card(cast, str(body.get("to")))
+        if keep is gone:
+            raise PlainError("Pick another card.", "same_card")
+        cast["same"].append([keep["auto_name"], gone["auto_name"]])
+        _merge(keep, gone)
+        cast["cards"].remove(gone)
+        cast["said"] = f"{gone['name']}'s pictures are on {keep['name']} now."
+    elif op == "add_picture":   # a picture of your own: a file, a pasted snip, or a frame of the video
+        card = _card(cast, str(body.get("id")))
+        cast["said"] = add_picture(app, item, card, body)
     elif op == "remove":
         card = _card(cast, str(body.get("id")))
         cast["not_these"].append(card["auto_name"])
@@ -488,6 +578,7 @@ def change(app, item: dict, body: dict) -> dict:
             raise PlainError("That picture isn't on this card.", "no_picture")
         src["pictures"].remove(pic)
         dst["pictures"].append(pic)
+        cast["said"] = f"Moved to {dst['name']}."
     elif op == "save":   # Save to Library: a character to use again in other videos and pictures
         card = _card(cast, str(body.get("id")))
         cast["saved"] = {**(cast.get("saved") or {}), card["auto_name"]: save_card(app, item, card)}
@@ -513,8 +604,60 @@ def change(app, item: dict, body: dict) -> dict:
         cast.setdefault("wearing", {})[card["auto_name"]] = card["wearing"]
     else:
         raise PlainError("Vyru doesn't know that change to the list.", "bad_op")
+    said = cast.pop("said", "")
     app.library.update(item["id"], data={"cast": cast})
-    return cast
+    return {**cast, "said": said} if said else cast
+
+
+def add_picture(app, item: dict, card: dict, body: dict) -> str:
+    """Put a picture of your own on a card: an uploaded picture (a file or a pasted snip) or the video's frame at a
+    time. A person's face is cut out and measured, so carry-ons and checks know this view too."""
+    from PIL import Image
+    from . import media
+    from .checks import measures as m
+    folder = Path(app.paths.cache) / "video_people" / "added"
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = f"{item['id']}_{card['id']}_{int(time.time() * 1000)}"
+    if body.get("item"):
+        src = app.library.get(str(body["item"]))
+        files = ((src or {}).get("files") or {}).get("image") or []
+        if not files:
+            raise PlainError("That picture isn't there any more. Add it again.", "no_picture")
+        img = m.load_rgb(Path(files[0]))
+    elif body.get("at") is not None:
+        out = folder / f"{stem}_frame.png"
+        media.poster(app, _video_of(item), out, at=max(0.0, float(body["at"])))
+        img = m.load_rgb(out)
+    else:
+        raise PlainError("Choose a picture, paste one, or pick a moment of the video.", "no_picture")
+    pic = img
+    if card.get("kind") in ("person", "character"):
+        try:
+            faces = m.faces(img, app.check_models, conf=0.5)
+        except Exception:  # noqa: BLE001 - no face model: the whole picture goes on the card
+            faces = []
+        if faces:
+            f = max(faces, key=lambda x: (x["box"][2] - x["box"][0]) * (x["box"][3] - x["box"][1]))
+            pic = vp._face_crop(img, f["box"])
+            try:
+                vec = m.face_vector(img, f["kps"], app.check_models)
+                old = np.load(card["vectors"]) if card.get("vectors") and Path(card["vectors"]).is_file() else None
+                rows = np.concatenate([old, vec[None]]) if old is not None and old.shape[1] == len(vec) else vec[None]
+                out = folder / f"{stem}.npy"
+                np.save(out, rows.astype(np.float32))
+                card["vectors"] = str(out)
+            except Exception:  # noqa: BLE001 - kept as a picture only
+                pass
+        elif card.get("kind") == "person":
+            raise PlainError("Vyru can't see a face in that picture. Try one where the face shows.", "no_face")
+    if max(pic.size) > 768:
+        pic.thumbnail((768, 768), Image.LANCZOS)
+    path = folder / f"{stem}.png"
+    pic.save(path)
+    card["pictures"] = [str(path)] + [p for p in card["pictures"] if p != str(path)]
+    cast_added = card.setdefault("added", [])
+    cast_added.append(str(path))
+    return f"Added to {card['name']}."
 
 
 def labelled_people(people: dict, cast: dict | None) -> dict:

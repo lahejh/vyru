@@ -203,12 +203,15 @@ class VyruApp:
         return {"ollama": up(self.ollama), "comfyui": up(self.comfy)}
 
     def status(self) -> dict:
-        r = self.monitor.read()
+        from .cardinfo import card
+        c = card(self)   # kept a few seconds: a busy card made nvidia-smi slow and pages waited on it
+        r = self.monitor.last or self.monitor.read()
         counts = {}
         for row in self.db.query("SELECT state, COUNT(*) n FROM jobs GROUP BY state"):
             counts[row["state"]] = row["n"]
         return {"version": VERSION, "gpu": {"name": r.name, "temp_c": r.temp_c, "used_mb": r.used_mb,
                                             "total_mb": r.total_mb, "profile": r.profile, "holder": self.gpu.holder},
+                "card": c,
                 "paused": sorted(self.runner.pause_reasons), "jobs": counts, "thermal": self.thermal.summary(),
                 "mode": self.settings.get("mode"), "theme": self.settings.get("theme"),
                 "overnight": [self.settings.get("overnight_start"), self.settings.get("overnight_end")],

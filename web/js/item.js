@@ -26,7 +26,10 @@ SCREENS.item = async (c, id) => {
   // review of 24 Nov 2026 found them landing in whichever project was open before
   const ownProject = it.project_id && !it.shared ? it.project_id : undefined;
   const intoOwnProject = () => { if (ownProject) setProject(ownProject === "mystuff" ? null : ownProject); };
-  railOn(where ? (where.kind === "book" ? "books" : "projects") : "library");
+  const section = where ? (where.kind === "book" ? "books" : "projects") : "library";
+  railOn(section);
+  setCrumbs([[{ books: "Books", projects: "Projects", library: "Library" }[section], () => show(section)],
+    where ? [where.name, () => show(where.kind === "book" ? "book" : "project", where.id)] : null, it.name]);
   // the strip on top: back to where it lives, prev / next with the arrow keys
   const siblings = it.project_id ? await api(`projects/${it.project_id}/items?limit=400`).catch(() => []) : [];
   const at = siblings.findIndex((s) => s.id === id);
@@ -37,7 +40,7 @@ SCREENS.item = async (c, id) => {
   const fromLabel = from ? (["project", "book"].includes(from.screen) && where && from.arg === it.project_id ? where.name : TITLES[from.screen] || "Back") : null;
   const top = h("div", { class: "row between" },
     h("button", { class: "btn ghost", onclick: () => from ? show(from.screen, from.arg) : it.project_id ? show(where && where.kind === "book" ? "book" : "project", it.project_id) : show("library") },
-      `← ${fromLabel || (where ? where.name : it.shared ? "Library" : "Back")}`),
+      `← Back to ${fromLabel || (where ? where.name : "the Library")}`),
     siblings.length > 1 && at >= 0 ? h("div", { class: "row small muted" }, h("button", { class: "btn ghost", disabled: at <= 0, onclick: () => go(-1), "aria-label": "Previous" }, "‹"),
       `${at + 1} of ${siblings.length}`, h("button", { class: "btn ghost", disabled: at >= siblings.length - 1, onclick: () => go(1), "aria-label": "Next" }, "›")) : null);
   c.addEventListener("keydown", (e) => { if (e.target.matches("input, textarea, select")) return; if (e.key === "ArrowLeft") go(-1); if (e.key === "ArrowRight") go(1); });
@@ -63,7 +66,8 @@ SCREENS.item = async (c, id) => {
   const title = h("input", { class: "titleedit", value: it.name, "aria-label": "Name" });
   title.addEventListener("change", () => title.value.trim() && title.value.trim() !== it.name && act("rename", { name: title.value.trim() }));
   work.prepend(h("div", { class: "row between" }, title, h("span", { class: "muted small" }, [it.type || "", dateText(it.data.taken || it.created)].filter(Boolean).join(" · "),
-    it.project_name ? h("button", { class: "projchip", title: "Open the project it's in", onclick: () => { if (it.project_id) { setProject(it.project_id === "mystuff" ? null : it.project_id); show("project", it.project_id); } } }, `In ${it.project_name}`) : null)));
+    it.project_name ? h("button", { class: "projchip", title: "Open the project it's in", onclick: () => { if (it.project_id) show(where && where.kind === "book" ? "book" : "project", it.project_id); } }, `In ${it.project_name}`) : null)));
+  if (it.kind === "result" && fc.video) work.append(facesStrip(id));
   if (fc.new_part) work.append(h("div", { class: "row" }, h("span", { class: "muted small" }, `Your video up to ${clock((it.recipe || {}).started_at || 0)}, then ${Math.round((it.recipe || {}).seconds || 0)} new seconds.`),
     h("button", { class: "btn ghost small", onclick: () => viewerVideo(`/api/library/${id}/file/new_part/0`) }, "Watch only the new part")));
   if (it.description) work.append(h("p", { class: "muted small" }, it.description));
@@ -139,14 +143,16 @@ SCREENS.item = async (c, id) => {
   if (it.kind === "result" && fc.video) {
     const motion = h("input", { class: "grow", "aria-label": "What happens next", placeholder: "What happens next, for example from 3:15 they sit down and order" });
     let faces = "auto";
-    const length = carryLength(() => faces);
     let vmodel = it.video_model;
+    const length = carryLength(() => faces, it.times, () => vmodel);
     const chip = modelChip(it.video_models, vmodel, (m) => { vmodel = m; });
     const fchip = facesChip(faces, it.keep_faces_ready, (f) => { faces = f; length.refresh(); });
     const go = () => carryOn(id, { motion: motion.value.trim(), seconds: length.value(), video_model: vmodel, ...(faces === "auto" ? {} : { keep_faces: faces }) }).then((ok) => { if (ok) motion.value = ""; });
     motion.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
-    mainActs.push(h("div", { class: "row grow" }, motion, length.el, chip, fchip, h("button", { class: "btn primary", onclick: go }, "Carry on")),
-      h("button", { class: "btn", onclick: () => whoIsIn(id) }, "Who's in this video?"),
+    parts.push(h("section", { class: "card carrycard" }, h("h3", {}, "Carry on"),
+      h("div", { class: "carryrow" }, motion, h("button", { class: "btn primary", onclick: go }, "Carry on")),
+      h("div", { class: "row" }, length.el, chip, fchip)));
+    mainActs.push(h("button", { class: "btn", onclick: () => whoIsIn(id) }, "Who's in this video?"),
       h("button", { class: "btn", onclick: () => act("smooth") }, "Smoother"),
       h("button", { class: "btn", onclick: () => toVideos(id, ownProject) }, "Use in a video"));
   }
@@ -229,18 +235,30 @@ function voiceParts(it, id, act) {
   return h("section", { class: "card" }, h("div", { class: "row" }, line, h("button", { class: "btn", onclick: () => act("test_line", { text: line.value }) }, "Say it")));
 }
 
-// "Bring it to life": three motions suggested from the picture itself, or your own words
+// "Bring it to life": three motions suggested from the picture itself, or your own words. When Gemma can't look,
+// it says why; Make the clip waits for words (a click-through of 26 Nov 2026: the ideas never came, empty words went)
 async function bringToLife(id, act) {
   let close;
   const words = h("input", { class: "grow", "aria-label": "What moves", placeholder: "What moves? For example her hair in the wind" });
-  const sugg = h("div", { class: "row" }, h("span", { class: "muted small" }, "Gemma looks at the picture…"));
+  const sugg = h("div", { class: "row" }, h("span", { class: "muted small", role: "status" }, "Gemma looks at the picture…"));
   const secs = h("select", { "aria-label": "How long" }, [5, 8, 10].map((s) => h("option", { value: s }, `${s} seconds`)));
   const est = h("span", { class: "muted small" });
-  api(`library/${id}/motions`).then((r) => { sugg.replaceChildren(...(r.motions || []).map((m) => h("button", { class: "chip", onclick: () => { words.value = m; } }, m)));
-    est.textContent = r.estimate_s ? `Needs your computer's full power: ${minutes(r.estimate_s)}. You can keep working.` : ""; }).catch(() => sugg.replaceChildren());
+  const go = h("button", { class: "btn primary", disabled: true }, "Make the clip");
+  const ready = () => { go.disabled = !words.value.trim(); };
+  words.addEventListener("input", ready);
+  let per = 120;
+  const time = () => { est.textContent = `About ${minutes(per * Math.ceil(+secs.value / 5))}. You can keep working.`; };
+  secs.addEventListener("change", time);
+  api(`library/${id}/motions`).then((r) => {
+    per = r.estimate_s || per; time();
+    sugg.replaceChildren(...(r.motions || []).map((m) => h("button", { class: "chip", onclick: () => { words.value = m; ready(); words.focus(); } }, m)),
+      !(r.motions || []).length ? h("span", { class: "muted small" }, r.why || "No ideas this time. Type what moves.") : null);
+  }).catch(() => sugg.replaceChildren(h("span", { class: "muted small" }, "Gemma couldn't look just now. Type what moves.")));
+  time();
+  go.addEventListener("click", () => { if (!words.value.trim()) return words.focus(); close(); act("animate", { motion: words.value.trim(), seconds: +secs.value }); });
+  words.addEventListener("keydown", (e) => { if (e.key === "Enter" && words.value.trim()) go.click(); });
   const box = h("div", { class: "card" }, h("h3", {}, "Bring it to life"), h("div", { class: "row" }, words, secs), sugg, est,
-    h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => { close(); act("animate", { motion: words.value.trim(), seconds: +secs.value }); } }, "Make the clip"),
-      h("button", { class: "btn ghost", onclick: () => close() }, "Cancel")));
+    h("div", { class: "row" }, go, h("button", { class: "btn ghost", onclick: () => close() }, "Cancel")));
   close = dialog(box, words);
 }
 
@@ -288,17 +306,17 @@ function markSpot(id, label, done) {
 }
 
 // Carry on: how long (5 s to 2 min, or your own), and Gemma's question when it isn't clear what happens next
-function carryLength(faces = () => "auto") {
+function carryLength(faces = () => "auto", times = {}, model = () => "h3") {
   const pick = h("select", { "aria-label": "How long to carry on", title: "How long the new part is" },
     [["5", "5 seconds"], ["10", "10 seconds"], ["20", "20 seconds"], ["30", "30 seconds"], ["60", "1 minute"], ["other", "Other…"]]
       .map(([v, label]) => h("option", { value: v }, label)));
   let own = null;
   const value = () => pick.value === "other" ? (own || 5) : parseInt(pick.value, 10);
-  // for every five seconds on this card: about 5 minutes keeping faces, 1½ fast (more when a piece is made again);
-  // automatic keeps faces past one piece
+  // per five seconds, as this PC measured it (keep faces, fast, Wan); automatic keeps faces past one piece
   const time = h("span", { class: "muted small", title: "How long making it takes" });
   const showTime = () => { const f = faces(); const keep = f === "on" || (f === "auto" && value() > 5);
-    time.textContent = minutes(Math.ceil(value() / 5) * (keep ? 300 : 90)); };
+    const per = model() === "wan22" ? (times.wan || 360) : keep ? (times.keep || 300) : (times.fast || 120);
+    time.textContent = minutes(Math.ceil(value() / 5) * per); };
   pick.addEventListener("change", async () => {
     if (pick.value === "other") {
       const n = Math.round(parseFloat(await askText("How many seconds? (up to 120)", "for example 45")));
@@ -318,7 +336,9 @@ async function carryOn(id, body) {
   if (!res.question) return;
   let close;
   const own = h("input", { class: "grow", "aria-label": "What happens next", placeholder: "Or say what happens next" });
-  const pickIt = (what) => { if (!what) return own.focus(); close(); carryOn(id, { what, at: res.at, seconds: res.seconds }); };
+  // the answer keeps what you chose beside the box: Keep faces or Fast, the model, the length (a click-through of
+  // 26 Nov 2026: the follow-up question dropped them)
+  const pickIt = (what) => { if (!what) return own.focus(); close(); carryOn(id, { ...body, motion: undefined, what, at: res.at, seconds: res.seconds }); };
   own.addEventListener("keydown", (e) => { if (e.key === "Enter") pickIt(own.value.trim()); });
   close = dialog(h("div", { class: "card" }, h("h3", {}, res.question.text),
     res.question.picture ? h("img", { src: res.question.picture, alt: "Where the video carries on from", class: "askpic" }) : null,
@@ -364,52 +384,106 @@ function cropPicture(id, label, done) {
 }
 
 
-// Who's in this video?: a card for each person (or cartoon character), animal and creature found over the whole video,
-// and things you name; rename, say two are the same, move a picture, or "Not this one". Carrying on uses the names.
-async function whoIsIn(id) {
+// Who's in this video? (agreed 26 Nov 2026): a strip of faces on the video's page, found by themselves after upload.
+// Tap a face to name it or fix it; Carry on keeps those faces. The cards (drawn screen 08): a big picture with the name,
+// its pictures (click one to move it), This is… (this card's pictures go to the one you pick, which keeps its name),
+// Not this one, Add a picture (a file, a pasted snip or a moment of the video), Save to Library. Only Done is gold.
+const KIND_WORD = { character: "Character", animal: "Animal", creature: "Creature", thing: "Thing" };
+function facesStrip(id) {
+  const box = h("div", { class: "facestrip", role: "status" }, h("span", { class: "lab" }, "Finding who's in this video…"));
+  let tries = 0;
+  const fill = async () => {
+    let cast;
+    try { cast = await api(`library/${id}/cast`, { peek: true }, { quiet: true }); } catch (e) {
+      box.replaceChildren(h("span", { class: "lab" }, "Vyru couldn't look through this video."), h("button", { class: "linkbtn small", onclick: () => { tries = 0; fill(); } }, "Try again")); return; }
+    if (!box.isConnected && tries) return;
+    if (cast.building) { if (tries++ < 90) setTimeout(fill, 4000); return; }
+    const cards = (cast.cards || []).filter((c) => c.pictures && c.pictures.length);
+    box.replaceChildren(h("span", { class: "lab" }, cards.length ? "In this video — Carry on keeps these faces. Tap one to name it or fix it." : "Vyru didn't find anyone it can tell apart in this video."),
+      ...cards.map((c) => h("button", { class: "facebtn", title: `${c.name}: tap to name it or fix it`, onclick: () => whoIsIn(id, c.id, fill) },
+        h("span", { class: "av" }, h("img", { src: `/api/library/${id}/cast/${c.id}/0`, alt: "", onerror: (e) => e.target.remove() })), h("span", { class: "nm" }, c.name))),
+      cards.length ? null : h("button", { class: "linkbtn small", onclick: () => whoIsIn(id, null, fill) }, "Look again"));
+  };
+  setTimeout(fill, 0);
+  return box;
+}
+
+async function whoIsIn(id, focus, after) {
   const box = h("div", { class: "card castbox" }, h("p", { class: "muted", role: "status" }, "Looking through the whole video…"));
   let close = dialog(box);
+  let said = "";
   const draw = (cast) => {
     const cards = cast.cards || [];
-    const change = async (body) => { try { draw(await api(`library/${id}/cast`, body)); } catch (e) { toast(e.message || "That didn't work."); } };
+    said = cast.said || "";
+    const change = async (body) => { try { const r = await api(`library/${id}/cast`, body); draw(r); if (after) after(); } catch (e) { /* the message is shown once */ } };
     const byId = Object.fromEntries(cards.map((c) => [c.id, c]));
-    box.replaceChildren(h("h3", {}, "Who's in this video?"),
+    box.replaceChildren(h("div", { class: "row between" }, h("h2", {}, "Who's in this video?"), h("span", { class: "muted small" }, "Carry on keeps these faces; names go into what you ask for.")),
       cards.length ? null : h("p", { class: "muted" }, "Vyru didn't find anyone it could tell apart in this video."),
       ...(cast.questions || []).map((q) => h("section", { class: "card" },
         h("div", { class: "row" }, h("img", { src: `/api/library/${id}/cast/q/${encodeURIComponent(q.id)}`, alt: "Someone Vyru couldn't place", class: "castpic" }),
           h("strong", {}, `${q.choices.map((c) => (byId[c] || {}).name).filter(Boolean).join(" or ")}?`)),
         h("div", { class: "row small" }, q.choices.filter((c) => byId[c]).map((c) => h("button", { class: "btn small", onclick: () => change({ op: "answer", q: q.id, id: c }) }, byId[c].name)),
           h("button", { class: "btn small ghost", onclick: () => change({ op: "answer", q: q.id, id: "" }) }, "Neither")))),
-      ...cards.map((c) => h("section", { class: "card", title: c.kind === "person" || c.kind === "character" ? "Drop a picture here (clothes, armour) to give them a new look" : null,
-        ondragover: (e) => e.preventDefault(),
-        ondrop: async (e) => { e.preventDefault(); const f = [...(e.dataTransfer.files || [])].find((x) => x.type.startsWith("image/")); if (!f) return;
-          const up = (await uploadFiles([f], { purpose: "look" }))[0]; if (!up) return;
-          const take = await chooseTake(c.name); if (!take) return;
-          change({ op: "look", id: c.id, picture: up.item, ...take }); } },
-        h("div", { class: "row between" }, h("strong", {}, c.name),
-          h("span", { class: "muted small" }, `${{ character: "Character", animal: "Animal", creature: "Creature", thing: "Thing" }[c.kind] || "Person"} · seen ${c.seen} times${c.private ? " · private" : ""}`)),
-        h("div", { class: "onerow" }, c.pictures.map((pic, n) => h("img", { src: `/api/library/${id}/cast/${c.id}/${n}`, alt: `${c.name}, picture ${n + 1}`, class: "castpic",
-          title: cards.length > 1 ? "Click to move this picture to another card" : null,
-          onclick: cards.length > 1 ? async () => { const to = await pickCard(`Who is in ${c.name}'s picture ${n + 1}?`, cards.filter((o) => o.id !== c.id)); if (to) change({ op: "move", id: c.id, picture: pic, to }); } : null }))),
-        h("div", { class: "row small" },
-          h("button", { class: "btn small", onclick: async () => { const name = await askText(`A name for ${c.name}`, "for example Mona", c.name); if (name) change({ op: "rename", id: c.id, name }); } }, "Rename"),
-          cards.length > 1 ? h("select", { "aria-label": `${c.name} is the same as…`, onchange: (e) => e.target.value && change({ op: "same", id: c.id, other: e.target.value }) },
-            h("option", { value: "" }, "These two are the same…"), cards.filter((o) => o.id !== c.id).map((o) => h("option", { value: o.id }, o.name))) : null,
-          (cast.saved || {})[c.auto_name] ? h("span", { class: "muted small" }, "Saved to the Library")
-            : h("button", { class: "btn small", onclick: () => change({ op: "save", id: c.id }).then(() => toast(`${c.name} is in the Library now, to use in other videos.`)) }, "Save to Library"),
-          h("button", { class: "btn small ghost", onclick: () => change({ op: "remove", id: c.id }) }, "Not this one"),
-          c.kind === "person" || c.kind === "character" ? h("button", { class: "btn small", onclick: async () => { const w = await askText(`How does ${c.name}'s body change?`, "for example thinner, or more muscular"); if (w) change({ op: "body", id: c.id, words: w }); } }, "Change body") : null),
-        (c.looks || []).length ? h("div", { class: "row small" }, h("span", { class: "muted" }, "Next carry-on:"),
-          h("select", { "aria-label": `${c.name}'s look`, onchange: (e) => change({ op: "wear", id: c.id, look: e.target.value }) },
-            h("option", { value: "", selected: c.wearing == null || null }, "As in the video"),
-            c.looks.map((l, n) => h("option", { value: String(n), selected: c.wearing === n || null }, l.name)))) : null,
-        c.looks_like ? h("div", { class: "row small" }, h("span", {}, `Looks like ${c.looks_like.name}?`),
-          h("button", { class: "btn small", onclick: () => change({ op: "looks_like", id: c.id, yes: true }) }, "Yes"),
-          h("button", { class: "btn small ghost", onclick: () => change({ op: "looks_like", id: c.id, yes: false }) }, "No")) : null)),
+      h("div", { class: "castgrid" }, cards.map((c) => castCard(c, cards, change, cast, focus === c.id))),
       findRow(change),
-      h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: (e) => { const b = e.target; b.disabled = true; b.textContent = "Looking through the whole video…"; change({ again: true }).finally(() => { b.disabled = false; b.textContent = "Look again"; }); } }, "Look again"), h("button", { class: "btn", onclick: () => close() }, "Done")));
+      h("div", { class: "row between" }, h("button", { class: "btn ghost", onclick: (e) => { const b = e.target; b.disabled = true; b.textContent = "Looking through the whole video…"; change({ again: true }).finally(() => { b.disabled = false; b.textContent = "Look again"; }); } }, "Look again"),
+        h("button", { class: "btn primary", onclick: () => close() }, "Done")));
+    if (focus) setTimeout(() => box.querySelector(".castcard.focus")?.scrollIntoView({ block: "nearest" }), 30);
   };
-  try { draw(await api(`library/${id}/cast`, {})); } catch (e) { box.replaceChildren(h("p", {}, e.message || "Vyru couldn't look through the video."), h("button", { class: "btn", onclick: () => close() }, "Close")); }
+  const castCard = (c, cards, change, cast, isFocus) => {
+    const others = cards.filter((o) => o.id !== c.id);
+    const person = c.kind === "person" || c.kind === "character";
+    const head = h("div", { class: "casthead" }, h("img", { src: `/api/library/${id}/cast/${c.id}/0`, alt: "", onerror: (e) => e.target.remove() }),
+      h("span", { class: "nm" }, c.name),
+      h("button", { class: "pen", "aria-label": `Rename ${c.name}`, title: "Rename", onclick: async () => { const name = await askText(`A name for ${c.name}`, "for example Mona", c.name); if (name) change({ op: "rename", id: c.id, name }); } }, "✎"),
+      said && said.includes(c.name) ? h("span", { class: "said" }, said) : null);
+    const card = h("section", { class: "castcard" + (isFocus ? " focus" : ""), title: person ? "Drop a picture here (clothes, armour) to give them a new look" : null,
+      ondragover: (e) => e.preventDefault(),
+      ondrop: async (e) => { e.preventDefault(); const f = [...(e.dataTransfer.files || [])].find((x) => x.type.startsWith("image/")); if (f) newLook(c, f, change); } },
+      head,
+      h("div", { class: "castmeta" }, `${KIND_WORD[c.kind] || "Person"} · seen ${c.seen} times${c.private ? " · private" : ""}`),
+      h("div", { class: "castpics" }, c.pictures.map((pic, n) => h("button", { "aria-label": `${c.name}, picture ${n + 1}${others.length ? ": click to move it to someone else" : ""}`,
+        title: others.length ? "Not them? Click to move this picture to the right card" : null,
+        onclick: others.length ? async () => { const to = await pickCard(`Who is in this picture?`, others); if (to) change({ op: "move", id: c.id, picture: pic, to }); } : null },
+        h("img", { src: `/api/library/${id}/cast/${c.id}/${n}`, alt: "" })))),
+      h("div", { class: "castbtns" },
+        others.length ? h("button", { class: "btn", title: "This card is really someone else: its pictures go to that card, which keeps its name",
+          onclick: async () => { const to = await pickCard(`${c.name} is really…`, others); if (to) change({ op: "this_is", id: c.id, to }); } }, "This is… →") : h("span"),
+        h("button", { class: "btn ghost", onclick: () => change({ op: "remove", id: c.id }) }, "Not this one"),
+        h("button", { class: "btn ghost", onclick: () => addPicture(c, change) }, "+ Add a picture"),
+        (cast.saved || {})[c.auto_name] ? h("span", { class: "muted small center" }, "Saved to the Library")
+          : h("button", { class: "btn ghost", onclick: () => change({ op: "save", id: c.id }).then(() => toast(`${c.name} is in the Library now, to use in other videos.`)) }, "Save to Library"),
+        person ? filePicker("New look from a picture", "image/*", (files) => newLook(c, files[0], change)) : null,
+        person ? h("button", { class: "btn ghost", onclick: async () => { const w = await askText(`How does ${c.name}'s body change?`, "for example thinner, or more muscular"); if (w) change({ op: "body", id: c.id, words: w }); } }, "Change body") : null),
+      (c.looks || []).length ? h("div", { class: "castmeta row" }, h("span", {}, "Next carry-on:"),
+        h("select", { "aria-label": `${c.name}'s look`, onchange: (e) => change({ op: "wear", id: c.id, look: e.target.value }) },
+          h("option", { value: "", selected: c.wearing == null || null }, "As in the video"),
+          c.looks.map((l, n) => h("option", { value: String(n), selected: c.wearing === n || null }, l.name)))) : null,
+      c.looks_like ? h("div", { class: "castmeta row" }, h("span", {}, `Looks like ${c.looks_like.name}?`),
+        h("button", { class: "btn small", onclick: () => change({ op: "looks_like", id: c.id, yes: true }) }, "Yes"),
+        h("button", { class: "btn small ghost", onclick: () => change({ op: "looks_like", id: c.id, yes: false }) }, "No")) : null);
+    return card;
+  };
+  // a picture of your own on a card: a file, a snip you paste, or a moment of the video
+  const addPicture = (c, change) => {
+    let close2;
+    const vid = h("video", { src: `/api/library/${id}/file/video/0`, controls: true, preload: "metadata", class: "player", "aria-label": "Pick a moment" });
+    const fromFile = async (file) => { const up = (await uploadFiles([file], { purpose: "look" }))[0]; if (!up || !up.item) return; close2(); change({ op: "add_picture", id: c.id, item: up.item }); };
+    const paste = (e) => { const f = [...(e.clipboardData || {}).files || []].find((x) => x.type.startsWith("image/")); if (f) { e.preventDefault(); fromFile(f); } };
+    document.addEventListener("paste", paste);
+    close2 = dialog(h("div", { class: "card wide" }, h("h3", {}, `Add a picture of ${c.name}`),
+      h("p", { class: "muted small" }, "Paste a snip (Ctrl+V), choose a file, or pick a moment of the video. A face is cut out and remembered."),
+      h("div", { class: "row" }, filePicker("Choose a file…", "image/*", (files) => fromFile(files[0]))), vid,
+      h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => { close2(); change({ op: "add_picture", id: c.id, at: vid.currentTime || 0 }); } }, "Use this moment"),
+        h("button", { class: "btn ghost", onclick: () => close2() }, "Cancel"))));
+    const stop = setInterval(() => { if (!document.contains(vid)) { document.removeEventListener("paste", paste); clearInterval(stop); } }, 1000);
+  };
+  const newLook = async (c, file, change) => {
+    const up = (await uploadFiles([file], { purpose: "look" }))[0]; if (!up) return;
+    const take = await chooseTake(c.name); if (!take) return;
+    change({ op: "look", id: c.id, picture: up.item, ...take });
+  };
+  try { draw(await api(`library/${id}/cast`, {})); } catch (e) { box.replaceChildren(h("p", {}, "Vyru couldn't look through the video."), h("button", { class: "btn", onclick: () => close() }, "Close")); }
 }
 
 

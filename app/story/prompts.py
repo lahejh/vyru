@@ -254,6 +254,13 @@ STORY TEXT JUST BEFORE THIS SCENE:
 TASK: Write scene {i + 1} of {len(scenes)} in full, about {words} words.{fight}
 Start exactly where the text above stops. Stay inside this scene's beat: don't jump ahead to later scenes and don't end the chapter early.
 Prose only: no title, no scene number, no notes, no summary at the end."""
+    if (project or {}).get("mode") == "script":   # a "Webtoon only" book: a script that goes straight to panels
+        user = user.replace(f"Write scene {i + 1} of {len(scenes)} in full, about {words} words.",
+                            f"Write scene {i + 1} of {len(scenes)} as a webtoon script, about {words} words.")
+        user = user.replace("Prose only: no title, no scene number, no notes, no summary at the end.",
+                            "Script only, ready to draw as panels: each line is either what we see, in square brackets "
+                            "([Mona runs up the pier, rain in her face]), or a line of speech as NAME: words. A few words "
+                            "of thought or narration as NARRATION: words. No prose paragraphs, no title, no notes.")
     return [{"role": "system", "content": writer_system(project)}, {"role": "user", "content": user}]
 
 

@@ -186,6 +186,8 @@ class Writer:
         if past:
             pack += "\n\n=== EARLIER PASSAGES (exact words from long-past chapters, for continuity) ===\n" + past
         target, k = P.words_for(s["lengths"]["chapter_words"])
+        if s.get("mode") == "script":   # a script is far shorter than prose for the same story
+            target = max(400, round(target * 0.4))
         per_scene = round(target / k)
 
         if not ch.get("plan"):
@@ -220,7 +222,7 @@ class Writer:
 
         from .rules import is_on
         joined = "\n\n* * *\n\n".join(ch["scenes_text"])
-        body = self.polish(joined) if is_on(s, "repeats") else joined
+        body = self.polish(joined) if is_on(s, "repeats") and s.get("mode") != "script" else joined
         self.store.save_chapter_text(n, f"# Chapter {n}: {ch['title']}\n\n{body}\n")
         ch["written"], ch["words"] = True, words(body)
         self.store.save_chapter(n, ch)

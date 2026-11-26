@@ -7,6 +7,7 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/v2.css">
+<link rel="stylesheet" href="/v3.css">
 <script src="/js/core.js" defer></script>
 <script src="/js/home.js" defer></script>
 <script src="/js/projects.js" defer></script>
@@ -21,7 +22,7 @@
 <body>
 <div class="shell">
   <nav class="rail" aria-label="Main">
-    <div class="logo"><span class="dot"></span>Vyru</div>
+    <div class="logo"><svg class="vmark" viewBox="0 0 32 28" aria-hidden="true"><defs><linearGradient id="vg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F6D490"/><stop offset="1" stop-color="#D79E3F"/></linearGradient></defs><path fill="url(#vg)" d="M1 2h8.5l6.5 15.5L22.5 2H31L18.6 27h-5.2z"/><path fill="#0D0E10" opacity=".35" d="M9.5 2h3.2L16 10.4 19.3 2h3.2L16 17.5z"/></svg><span>Vyru</span></div>
     <button class="ri" data-screen="home"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Home</span></button>
     <button class="ri" data-screen="projects"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Projects</span></button>
     <button class="ri" data-screen="books"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 5v16M8 7h7"/></svg><span>Books</span></button>
@@ -35,16 +36,15 @@
   </nav>
   <div class="main">
     <header class="top">
-      <div class="title"><h1 id="screen-title">Home</h1><span class="where small" id="where"></span></div>
+      <div class="title"><h1 id="screen-title" class="sr">Home</h1><nav class="crumbs" id="crumbs" aria-label="Where you are"></nav><span class="where" id="where"></span></div>
       <div class="ctl">
         <span class="pill warn hidden" id="paused" role="status"></span>
-        <button class="jobspill" id="jobs-pill" aria-label="Jobs"></button>
-        <button class="btn ghost" id="pause-all" title="Pause every job and free your computer's full power">Pause everything</button>
-        <button class="icon" id="theme" aria-label="Switch between dark and light"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/></svg></button>
+        <div class="dropwrap"><button class="jobspill" id="jobs-pill" aria-haspopup="true" aria-expanded="false" aria-label="Jobs"></button><div class="jobsdrop hidden" id="jobs-drop" aria-label="Jobs"></div></div>
+        <div class="dropwrap"><button class="guidebtn" id="guide-btn" aria-haspopup="true" aria-expanded="false">Gemma guide <span class="spark" aria-hidden="true">✦</span></button><div class="guidedrop hidden" id="guide-drop"></div></div>
       </div>
     </header>
     <main class="content" id="content"></main>
-    <footer class="foot small muted">Nothing leaves your PC.</footer>
+    <footer class="foot small muted" id="cardline">Nothing leaves your PC</footer>
     <div class="sr" id="announce" aria-live="polite"></div>
   </div>
 </div>

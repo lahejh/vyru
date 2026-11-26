@@ -307,6 +307,8 @@ def route(app, method: str, path: str, query: dict, body: dict, raw: bytes | Non
                 item["video_model"] = video_model(app, (item.get("recipe") or {}).get("video_model"))
                 from .video_blocks import reference_ready
                 item["keep_faces_ready"] = reference_ready(app)
+            from .estimates import all_times
+            item["times"] = all_times(app)   # realistic times beside Carry on and Bring it to life
             return item
         if len(parts) == 5 and parts[0] == "library" and parts[2] == "cast":   # a card's picture: card id, number
             item = app.library.get(parts[1])
@@ -844,7 +846,7 @@ def _timeline_change(app, t, op, body):
 LIBRARY_ACTIONS = ("pick", "lock", "unlock", "favourite", "export", "again", "variations", "rename", "change", "not_right",
                    "lora_package", "test_grid", "try_again", "remove", "fix", "extend", "restyle", "outfit", "voice",
                    "animate", "carry_on", "smooth", "card", "more_options", "test_line", "upscale", "cutout", "crop",
-                   "cast")
+                   "cast", "make")
 
 
 def _plain_error(e: Exception) -> str:
@@ -1000,7 +1002,9 @@ def carry_on(app, item: dict, body: dict, job) -> dict:
         typical = vp.quick_typical(app, video, duration, work)
         frame, t0 = vp.clear_frame_before(app, video, duration if at is None else at, work / "start.png", typical, duration)
         return {"question": {"text": f"What happens next, from {vp.clock(t0)}?", "choices": vp.suggestions(app, frame),
-                             "picture": vp.picture_data(frame)}, "at": at, "seconds": seconds}
+                             "picture": vp.picture_data(frame)}, "at": at, "seconds": seconds,
+                # the choices beside the box go with the answer (a click-through: the follow-up dropped them)
+                "keep_faces": body.get("keep_faces"), "video_model": body.get("video_model")}
     asked = item["recipe"].get("asked") or {}
     params = {"video": item["id"], "motion": plan["what"], "seconds": seconds, "start_at": at}
     if plan.get("new_people"):   # you asked for someone new: new faces don't fail the check
@@ -1085,8 +1089,16 @@ def _jobs_view(app) -> list[dict]:
                 tid = json.loads(videos[j["id"]]).get("timeline")
             except ValueError:
                 tid = None
-            if tid and (app.paths.data / "timelines" / f"{tid}.json").is_file():
-                j["cover"] = f"/api/videos/{tid}/cover"
+            tpath = app.paths.data / "timelines" / f"{tid}.json" if tid else None
+            if tpath and tpath.is_file():
+                try:   # a video whose project was deleted has no cover to show (its job row asked and got 409)
+                    tp = json.loads(tpath.read_text(encoding="utf-8")).get("project_id") or "mystuff"
+                except (OSError, ValueError):
+                    tp = None
+                if tp and not names.get(tp, ("", 0, 0))[2] and (tp == "mystuff" or tp in names):
+                    j["cover"] = f"/api/videos/{tid}/cover"
+                elif tp and names.get(tp, ("", 0, 0))[2]:
+                    j["project_gone"] = True
     return jobs
 
 
@@ -1149,6 +1161,24 @@ def _games_post(app, body) -> dict:
     return _games(app)
 
 
+INTENT_SYSTEM = """Someone attached a still picture and wrote what they want. Decide: do they want the still picture
+changed (a new still), or a short moving clip made from it (it comes to life, moves, animates, a camera move)?
+Reply with JSON only: {"kind": "change"} or {"kind": "animate"} or {"kind": "unsure"}"""
+
+
+def _picture_intent(app, text: str) -> str:
+    """change / animate / unsure, from Gemma reading the words (a click-through of 26 Nov 2026: "bring it to life"
+    with a picture attached made a still edit). unsure when she can't answer: the page asks."""
+    from .guide.gemma import parse_json
+    try:
+        raw = app.ollama.generate(app.guide_model(), json.dumps({"words": text}, ensure_ascii=False), system=INTENT_SYSTEM,
+                                  json_format=True)
+        kind = str((parse_json(raw) or {}).get("kind") or "")
+    except Exception:  # noqa: BLE001 - Gemma not there: ask
+        return "unsure"
+    return kind if kind in ("change", "animate") else "unsure"
+
+
 def _library_action(app, iid, action, body):
     item = app.library.get(iid)
     if not item:
@@ -1190,6 +1220,25 @@ def _library_action(app, iid, action, body):
         safe = _re.sub(r"[^\w-]+", "_", name)[:40] or "item"
         path = app.library.export_package([iid], out / f"{safe}_{int(time.time())}.vyru.zip")
         return {"path": str(path)}
+    if action == "make":   # Home with something attached: Gemma reads the words and Vyru does the fitting thing
+        text = str(body.get("text") or "").strip()[:1500]
+        if not text:
+            raise ApiError(400, "Say what to make from it.")
+        if item["files"].get("video"):   # a video: carry it on (Gemma reads where and how long)
+            return {**carry_on(app, item, {"motion": text, "seconds": body.get("seconds")}, job), "did": "carry_on"}
+        if item["files"].get("audio") and not item["files"].get("image"):
+            return {"needs_video": True}   # a sound goes into a video: the page asks which
+        if not item["files"].get("image"):
+            raise ApiError(409, "Vyru can't make anything from this kind of file yet.")
+        how = body.get("how") or _picture_intent(app, text)
+        if how == "animate":
+            return {**job("Bring it to life", "video.animate", {"image": iid, "motion": text, "seconds": float(body.get("seconds") or 5)},
+                          "heavy"), "did": "animate"}
+        if how == "change":
+            return {**_library_action(app, iid, "change", {**body, "change": text}), "did": "change"}
+        return {"question": {"text": "Change the picture, or make a moving clip from it?",
+                             "choices": [{"label": "Change the picture", "how": "change"},
+                                         {"label": "Make a moving clip", "how": "animate"}]}}
     if action == "change":   # "Say what to change" under every picture
         text = str(body.get("change") or "").strip()[:500]
         if not text:
@@ -1290,6 +1339,8 @@ def _library_action(app, iid, action, body):
             raise ApiError(409, "There's no video here.")
         if body.get("op"):
             return video_cast.change(app, item, body)
+        if body.get("peek"):   # the faces strip: the cards if made, else found in the background
+            return video_cast.peek(app, item)
         return video_cast.get(app, item, rebuild=bool(body.get("again")))
     if action in ("carry_on", "smooth"):
         if not item["files"].get("video"):

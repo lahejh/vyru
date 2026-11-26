@@ -34,6 +34,9 @@ def _where(e: BaseException) -> str:
     return f"{Path(f.filename).name}:{f.lineno} {f.name}" if f else ""
 
 
+# failures that come from a full graphics card: the message says what held it
+CARD_CODES = ("gemma_error", "out_of_memory", "card_busy", "handover_failed")
+
 class JobStopped(Exception):
     pass
 
@@ -124,6 +127,11 @@ class StepContext:
             overall = (self.idx + max(0.0, min(fraction, 1.0))) / n
             self.runner.store.set(self.job["id"], progress=round(overall, 4))
             self.runner.publish_job(self.job["id"])
+
+    def say(self, note: str) -> None:
+        """What the step is doing now, in a few words (shown live: "Gemma is writing scene 2 of 4")."""
+        self.runner.notes[self.job["id"]] = str(note)[:120]
+        self.runner.publish_job(self.job["id"])
 
     def safe_point(self) -> None:
         self.runner.safe_point(self.job["id"], self.key)
@@ -375,12 +383,18 @@ class Runner:
                 self.overnight_report.append({"event": "window_end", "job": jid})
         except Exception as e:  # noqa: BLE001 — every failure becomes a plain message
             problem = explain(e)
-            self.store.set(jid, state="failed", error_code=problem.code, error_plain=problem.plain)
+            plain = problem.plain
+            if problem.code in CARD_CODES and getattr(self, "app", None) is not None:
+                from ..cardinfo import full_note
+                plain += full_note(self.app)   # how full the card was and what held it (26 Nov 2026: "Ollama
+                                               # reported an error" with 11.9 of 12 GB held by other programs)
+            self.store.set(jid, state="failed", error_code=problem.code, error_plain=plain)
             self.log.write("job_failed", job=jid, code=problem.code, error=type(e).__name__,
                            reason=str(getattr(e, "reason", "") or getattr(e, "status", ""))[:40], where=_where(e))
             self.overnight_report.append({"event": "failed", "job": jid, "code": problem.code})
         finally:
             self.current_job = None
+            self.notes.pop(jid, None)
             self.publish_job(jid)
 
     def _start_service(self, name: str) -> bool:

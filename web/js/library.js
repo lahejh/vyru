@@ -14,29 +14,38 @@ SCREENS.library = async (c) => {
   const shelves = await api("shared");
   const q = h("input", { "aria-label": "Search everything", placeholder: "Search everything: words, who's in it…" });
   q.addEventListener("keydown", (e) => { if (e.key === "Enter" && q.value.trim()) show("search", { q: q.value.trim() }); });
-  c.append(h("section", { class: "card" }, h("div", { class: "row" }, h("label", { class: "cmdbox grow" }, q),
-      h("button", { class: "btn", onclick: () => show("search", { q: q.value.trim() }) }, "Search")),
-    h("p", { class: "muted small" }, "Shared things are used by every project: a character drawn once looks the same in every book and video. Pictures and videos live in their projects.")));
-  const filled = shelves.filter((s) => s.items.length);
+  c.append(h("div", { class: "pagehead" }, h("h2", {}, "Library"),
+    h("div", { class: "row" }, h("label", { class: "cmdbox" }, q), h("button", { class: "btn ghost", onclick: () => show("bin") }, "Recently deleted"))));
+  // one row per kind, picture first; See all opens the row (with Choose… to delete or tag several)
   for (const s of shelves) {
     if (!s.items.length && !NEW_SHARED[s.key]) continue;
     const all = s.items;
-    const grid = h("div", { class: "lgrid" });
+    let open = false;
+    const strip = h("div", { class: "libstrip" });
+    const slot = h("div", { class: "selslot" });
     const drawShelf = () => {
       if (state.select && state.select.shelf === s.key) state.select.items = all;
-      grid.replaceChildren(...all.map((i) => tile(i, { meta: i.builtin ? "comes with Vyru" : dateText(i.created), drag: false, after: () => show("library") })));
+      strip.classList.toggle("open", open);
+      if (open || state.select) strip.replaceChildren(...all.map((i) => tile(i, { meta: i.builtin ? "comes with Vyru" : dateText(i.created), drag: false, after: () => show("library") })));
+      else strip.replaceChildren(...all.slice(0, NEW_SHARED[s.key] ? 5 : 6).map(libCard),
+        NEW_SHARED[s.key] ? h("button", { class: "libcard new", onclick: NEW_SHARED[s.key][1] }, `+ ${NEW_SHARED[s.key][0]}`) : null);
+      slot.replaceChildren(state.select && state.select.shelf === s.key ? state.select.bar() : "");
     };
+    const seeAll = all.length > 5 ? h("button", { class: "seeall", onclick: () => { open = !open; seeAll.textContent = open ? "Show less" : `See all ${all.length}`; drawShelf(); } }, `See all ${all.length}`) : null;
     drawShelf();
-    const sec = h("section", { class: "card shelf" + (all.length ? "" : " empty") }, h("div", { class: "row between" }, h("h3", {}, `${s.label}${all.length ? ` (${all.length})` : ""}`),
-      h("div", { class: "row" }, NEW_SHARED[s.key] ? h("button", { class: "btn ghost", onclick: NEW_SHARED[s.key][1] }, NEW_SHARED[s.key][0]) : null,
-        all.length ? h("button", { class: "btn ghost", onclick: () => { state.select = selection(all, () => { drawShelf(); sec.querySelector(".selslot").replaceChildren(state.select ? state.select.bar() : ""); }, { move: false, after: () => show("library") });
-          state.select.shelf = s.key; drawShelf(); sec.querySelector(".selslot").replaceChildren(state.select.bar()); } }, "Choose…") : null)),
-      h("div", { class: "selslot" }), all.length ? grid : h("p", { class: "muted small" }, "None yet."));
-    if (!all.length && filled.length) sec.classList.add("quiet");
-    c.append(sec);
+    c.append(h("section", { class: "librow" }, h("div", { class: "sechead" }, h("h3", {}, s.label),
+      h("div", { class: "row" }, all.length ? h("button", { class: "btn quiet small", onclick: () => { open = true; state.select = selection(all, drawShelf, { move: false, after: () => show("library") });
+        state.select.shelf = s.key; drawShelf(); } }, "Choose…") : null, seeAll)), slot,
+      all.length || NEW_SHARED[s.key] ? strip : h("p", { class: "muted small" }, "None yet.")));
   }
-  c.append(h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: () => show("bin") }, "Recently deleted")));
 };
+
+// a Library thing as a picture card (opens its page)
+function libCard(i) {
+  const pic = i.picture !== false ? h("img", { src: pictureSrc(i), alt: "", loading: "lazy", onerror: (e) => e.target.replaceWith(h("span", { class: "letter" }, TYPE_ICON[i.type] || "▣")) })
+    : h("span", { class: "letter" }, TYPE_ICON[i.type] || "▣");
+  return h("button", { class: "libcard", "data-id": i.id, title: i.builtin ? "Comes with Vyru" : i.name, onclick: () => openItem(i.id) }, pic, h("span", { class: "shade" }), h("span", { class: "name" }, i.name));
+}
 
 // search everything: words (names, tags, what you asked for, notes), who's in it, dates, project; private ones only when ticked
 SCREENS.search = async (c, arg) => {

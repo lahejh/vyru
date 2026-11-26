@@ -104,8 +104,10 @@ class PageSmoke(AppTestCase):
             page.wait_for_selector(".clip.video", timeout=5000)
             page.wait_for_selector(".clipspanel .cliplist", timeout=5000)
             text = page.inner_text("#content")
-            for words in ("← Your videos", "Save video", "+ Voice", "+ Music", "+ Sound", "+ Text", "Add to the video", "Play"):
+            for words in ("Save video", "+ Voice", "+ Music", "+ Sound", "+ Text", "Clips", "Speech text", "Watch the exact version"):
                 self.assertIn(words, text)
+            self.assertTrue(page.query_selector("button[aria-label=Play]"))
+            self.assertIn("Made-up harbour film", page.inner_text("#crumbs"))   # where you are, with the video's name
             page.click(".clip.video >> nth=0")
             page.wait_for_selector(".clipstrip:not(.hidden)")
             self.assertIn("Fade in and out:", page.inner_text(".clipstrip"))

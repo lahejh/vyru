@@ -60,6 +60,14 @@ def route(app, method, parts, q, body, raw=None):
 
 # ------------------------------------------------------------------ GET
 
+def _writing_now(app, pid) -> dict | None:
+    """What Gemma is writing in this book right now (the live line under the chapter): its job, step and note."""
+    row = app.db.one("SELECT id, title, progress FROM jobs WHERE project_id=? AND state='running' ORDER BY created LIMIT 1", (pid,))
+    if not row:
+        return None
+    return {"job": row["id"], "title": row["title"], "progress": row["progress"] or 0, "note": app.runner.notes.get(row["id"], "")}
+
+
 def _get(app, rest, q):
     from . import projects as P
     if not rest:
@@ -80,7 +88,10 @@ def _get(app, rest, q):
                 "look_locked": bool((s.get("look") or {}).get("locked")), "chapters": statuses, "cast": store.cast(),
                 "outline": store.memory()["outline"], "import_pending": bool(_pending(store)),
                 "rules": rules_view(s), "parts": [{"key": k, "label": PART_LABELS[k]} for k in PARTS],
-                "deep_parts": [{"key": k, "label": PART_LABELS[k]} for k in DEEP_PARTS]}
+                "deep_parts": [{"key": k, "label": PART_LABELS[k]} for k in DEEP_PARTS],
+                "mode": s.get("mode") or "prose", "how": s.get("how") or "",
+                "imported": any(st.get("source") == "imported" for st in statuses),
+                "writing": _writing_now(app, pid)}
     if rest[1:] == ["notes"]:
         return notes(store, int(q("upto", "0") or 0))
     if len(rest) == 3 and rest[1] == "chapters":
@@ -89,8 +100,12 @@ def _get(app, rest, q):
         if ch is None:
             raise Refused(404, "No such chapter.")
         text = store.chapter_text(n)
+        plan = [{"beat": str(x.get("beat") or ""), "location": str(x.get("location") or ""),
+                 "characters": [str(c) for c in x.get("characters") or []][:6]} for x in (ch.get("plan") or {}).get("scenes") or []]
         return {"number": n, "title": ch.get("title", ""), "text": text, "scenes": scenes_of(ch, text),
-                "changed_after_notes": bool(ch.get("changed_after_notes")), "can_undo": bool(ch.get("history"))}
+                "changed_after_notes": bool(ch.get("changed_after_notes")), "can_undo": bool(ch.get("history")),
+                "plan": plan, "scenes_done": len([x for x in ch.get("scenes_text") or [] if x]), "written": bool(ch.get("written")),
+                "beat": store.memory()["outline"]["beats"].get(str(n), "")}
     if rest[1:] == ["import"]:
         return {"chapters": _pending(store) or []}
     if len(rest) == 5 and rest[1] == "panels" and rest[4] in ("preview", "bubbles"):   # one panel with its lettering
@@ -186,9 +201,23 @@ def _post(app, rest, q, body):
         if not title:
             raise Refused(400, "Give the book a title.")
         pid = P.create(app, title, "book", bool(body.get("private")))
-        app.story(pid).update_story({"premise": str(body.get("about") or "").strip()[:4000],
-                                     "language": str(body.get("language") or "English")[:40]})
-        return {"id": pid}
+        how = str(body.get("how") or "")
+        store = app.story(pid)
+        store.update_story({"premise": str(body.get("about") or "").strip()[:4000],
+                            "language": str(body.get("language") or "English")[:40],
+                            "mode": "script" if how == "webtoon" else "prose", "how": how})
+        for cid in [str(x) for x in body.get("characters") or []][:20]:   # step 1's characters, from the Library
+            ch = app.library.get(cid)
+            if ch and ch["kind"] == "character":
+                card = (ch.get("data") or {}).get("card") or {}
+                store.upsert_character({"name": ch["name"], "library_id": cid, "appearance": card.get("look", ""),
+                                        "confirmed": True, "match_name": True})
+        out = {"id": pid}
+        # "Start the book" starts Gemma's plan right away (the UI check of 26 Nov 2026: it only made an empty book)
+        if how in ("gemma", "webtoon") and store.story().get("premise", "").strip():
+            out.update(_job(app, pid, "Gemma's plan for the book", [{"name": "Plan", "block": "writing.plan",
+                                                                    "params": {}}], "light", {}))
+        return out
     pid, op = rest[0], rest[1:]
     store = _store(app, pid)
     if op == ["story"]:
@@ -514,9 +543,11 @@ def save_parts(store, body: dict) -> dict:
 # ------------------------------------------------------------------ jobs
 
 PLAN_SYSTEM = """You plan a story with its author. From the premise, write a short plan the author will check:
-the world (a few sentences), the tone, the point of view and tense that suit it, and the first ten chapters as one
-line each. Keep it short and concrete. Reply with JSON only:
-{"world": "", "tone": "", "pov": "", "tense": "", "chapters": ["..."]}"""
+the world (a few sentences), the tone, the world's rules (what is possible and what isn't, if any), the point of view
+and tense that suit it, the first ten chapters as one line each, and the characters the premise names or clearly
+needs (name, role in the story, a few words on how they look). Keep it short and concrete. Reply with JSON only:
+{"world": "", "tone": "", "rules": "", "pov": "", "tense": "", "chapters": ["..."],
+ "characters": [{"name": "", "role": "", "look": ""}]}"""
 
 
 @register("writing.plan", "Gemma's plan for a book", "Writing", "light", "gemma",
@@ -534,7 +565,20 @@ def _plan(ctx, params):
     raw = ctx.app.ollama.generate(ctx.app.guide_model(), json.dumps({"premise": s["premise"], "language": s.get("language"),
                                   "author_answers": answers}, ensure_ascii=False), system=PLAN_SYSTEM, json_format=True)
     data = parse_json(raw) or {}
-    store.update_story({"guide": {"world": str(data.get("world") or "")[:3000], "tone": str(data.get("tone") or "")[:800]}})
+    guide = {"world": str(data.get("world") or "")[:3000], "tone": str(data.get("tone") or "")[:800]}
+    if data.get("rules"):
+        guide["rules"] = str(data["rules"])[:2000]
+    store.update_story({"guide": guide})
+    # the characters the premise names go to Characters (marked "Found": you keep or remove them)
+    have = {c["name"].strip().lower() for c in store.cast() if c.get("name")}
+    for c in [x for x in data.get("characters") or [] if isinstance(x, dict)][:12]:
+        name = " ".join(str(c.get("name") or "").split())[:80]
+        if not name or name.lower() in have:
+            continue
+        have.add(name.lower())
+        store.upsert_character({"name": name, "role": str(c.get("role") or "")[:200],
+                                "appearance": str(c.get("look") or "")[:400], "origin": "plan", "confirmed": False,
+                                "match_name": False})
     plan = dict(s.get("plan") or {})
     plan.update({"pov": str(data.get("pov") or plan.get("pov") or "")[:80], "tense": str(data.get("tense") or plan.get("tense") or "")[:80],
                  "hooks": plan.get("hooks", True), "made": time.time()})

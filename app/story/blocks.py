@@ -32,6 +32,8 @@ def story_for(ctx, params: dict) -> StoryStore:
 
 def progress_for(ctx):
     def progress(stage, detail="", fraction=None):
+        if detail and hasattr(ctx, "say"):   # the live line under the chapter: "Chapter 3 · scene 2 of 4"
+            ctx.say(f"{stage} · {detail}")
         ctx.progress(fraction)
     return progress
 

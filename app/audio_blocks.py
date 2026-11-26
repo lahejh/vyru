@@ -103,6 +103,16 @@ def _audio_voice(ctx, params):
                              "exaggeration": params.get("exaggeration", 0.5),
                              "check_model_dir": str(ctx.app.paths.models / "speech" / "whisper-large-v3-turbo")},
                        timeout=600 + 120 * len(lines))
+    speed = float(params.get("speed") or 1.0)
+    if abs(speed - 1.0) > 0.02:   # the Speed slider in Videos' Speech panel: faster or slower, same voice
+        from .media import run_ffmpeg
+        for res in batch["results"]:
+            src = Path(res["file"])
+            tmp = src.with_name(src.stem + "_speed.wav")
+            run_ffmpeg(ctx.app, ["-y", "-i", str(src), "-filter:a", f"atempo={max(0.5, min(2.0, speed)):.2f}", str(tmp)], timeout=120)
+            tmp.replace(src)
+            if res.get("seconds"):
+                res["seconds"] = res["seconds"] / speed
     for k, (line, res) in enumerate(zip(lines, batch["results"])):
         files.append(res["file"])
         heard = res.get("checks") or []

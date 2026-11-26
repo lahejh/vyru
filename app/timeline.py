@@ -29,8 +29,8 @@ from . import media
 from .engine.watchdog import PlainError
 
 TRACK_KINDS = ("video", "voice", "music", "effects", "subtitles", "titles")
-PRESETS = {"landscape": (1920, 1080), "vertical": (1080, 1920), "square": (1080, 1080), "preview": (854, 480),
-           "preview_vertical": (480, 854)}
+PRESETS = {"landscape": (1920, 1080), "vertical": (1080, 1920), "square": (1080, 1080), "preview": (1280, 720),
+           "preview_vertical": (720, 1280)}   # "the exact version" (26 Nov 2026: at 480p it looked low quality)
 UNDO_DEPTH = 50
 
 
@@ -563,7 +563,7 @@ def render(app, data: dict, out: Path, preset: str | None = None, preview: bool 
     if preview:
         w, h = PRESETS["preview_vertical" if shape == "vertical" else "preview"]
         if shape == "square":
-            w, h = 480, 480
+            w, h = 720, 720
     else:
         w, h = PRESETS.get(preset or shape, (data["width"], data["height"]))
         if preset and preset != shape and preset in ("landscape", "vertical", "square"):

@@ -25,13 +25,14 @@ function jobRow(j) {
   if (running && j.steps_total > 1) meta.push(`step ${Math.min(j.current_step + 1, j.steps_total)} of ${j.steps_total}${j.step_name ? ": " + j.step_name : ""}`);
   if (tonight) meta.push(`starts at ${tonightAt()}, stops by ${hhmm(state.status && state.status.overnight ? state.status.overnight[1] : "07:00")}`);
   if (j.state === "waiting" && !tonight) meta.push("a long job: it starts when you say so");
+  if (j.state === "queued") meta.push(jobLine(j));
   if (j.state === "done") meta.push(`finished ${timeText(j.updated)}`);
   const thumb = j.cover ? h("img", { class: "jobthumb", src: j.cover, alt: "", loading: "lazy", draggable: "false", onerror: (e) => e.target.replaceWith(h("span", { class: "jobthumb" })) }) : h("span", { class: "jobthumb" });
   return h("li", { "data-id": j.id, "data-sig": `${j.note || ""}${j.state}|${Math.round((j.progress || 0) * 100)}|${j.step_name}|${(j.items || []).length}|${j.error_plain || ""}` },
     h("span", { class: "status " + status[0] }, status[1]),
     h("div", { class: "grow row" }, thumb, h("div", { class: "grow" }, h("div", {}, j.title, j.project_name ? h("span", { class: "projchip" }, j.project_name) : null), meta.length || (running && j.started) ? h("div", { class: "muted small" }, meta.join(" · "),
         running && j.started ? h("span", { class: "live-timer", "data-started": j.started, "data-progress": j.progress || 0 }, (meta.length ? " · " : "") + liveTime(j.started, j.progress)) : null) : null,
-      j.error_plain ? h("div", { class: "bad small" }, friendly(j.error_plain), " ", startButton(friendly(j.error_plain))) : null)),
+      j.error_plain ? h("div", { class: "bad small" }, friendly(j.error_plain), " ", startButton(friendly(j.error_plain), j.error_code)) : null)),
     running || j.state === "queued" ? (() => { const bar = h("div", { class: busy ? "bar busy" : "bar", role: "progressbar", "aria-label": "Progress" }, h("span"));
       if (!busy) bar.firstChild.style.width = Math.round((j.progress || 0) * 100) + "%"; return bar; })() : h("span", { class: "barspace" }),
     h("div", { class: "acts" }, ...b));
@@ -44,7 +45,8 @@ const JOB_GROUPS = [["Waiting for you", (j) => ["paused", "failed"].includes(j.s
 SCREENS.jobs = (c) => {
   const box = h("div", { class: "screen" });
   const older = h("div");
-  c.append(h("section", { class: "card" }, h("div", { class: "row between" }, h("h3", {}, "Jobs"), h("span", { class: "muted small" }, "One job uses your computer's full power at a time; games and heat pause it.")), box), older);
+  c.append(h("div", { class: "pagehead" }, h("h2", {}, "Jobs"), h("button", { class: "btn ghost", onclick: () => pauseAll(!userPaused()) }, userPaused() ? "Resume" : "Pause everything")),
+    h("div", { class: "jobscard" }, cardRow()), h("section", { class: "card" }, h("p", { class: "muted small" }, "One job uses your computer's full power at a time; games and heat pause it."), box), older);
   const draw = () => {
     const shown = JOB_GROUPS.map(([n, t]) => [n, state.jobs.filter(t)]).filter(([, l]) => l.length);
     const day = Date.now() / 1000 - 86400;

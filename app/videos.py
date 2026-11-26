@@ -97,6 +97,7 @@ def _post(app, t, tid: str, op: str, body: dict):
         t.camera(str(body.get("clip")), str(body.get("move") or "in"))
         return view(app, t)
     if op == "crop":
+        t.doing = "move the crop"
         t.data["crop_x"] = min(max(float(body.get("x", 0.5)), 0.0), 1.0)
         t.data["fit"] = "fill"
         t.save()
@@ -283,6 +284,22 @@ def view(app, t) -> dict:
                 tied.setdefault(c["tie"], []).append(c["id"])
     d["tied"] = tied
     d["used"] = sorted(used)
+    # who's in this video's clips (their cards, when found): the Speech panel offers each a voice, the faces strip shows them
+    people, seen = [], set()
+    from .video_cast import ready as cast_ready
+    for tr in d["tracks"]:
+        if tr["kind"] != "video":
+            continue
+        for c in tr["clips"]:
+            it = app.library.get(c["item"]) if c.get("item") else None
+            cast = cast_ready(it) if it and (it.get("files") or {}).get("video") else None
+            for card in (cast or {}).get("cards") or []:
+                if card.get("kind") in ("person", "character") and card["name"] not in seen and card.get("pictures"):
+                    seen.add(card["name"])
+                    people.append({"name": card["name"], "picture": f"/api/library/{it['id']}/cast/{card['id']}/0", "item": it["id"]})
+    d["people"] = people[:12]
+    from .estimates import all_times
+    d["times"] = all_times(app)
     d["shapes"] = SHAPES
     pid = d.get("project_id") or "mystuff"
     row = app.db.one("SELECT name, private FROM projects WHERE id=?", (pid,))
@@ -702,11 +719,14 @@ def script(app, t, body: dict) -> dict:
         at = t.duration() if body.get("at") is None else float(body["at"])
         steps = []
         for ln in body["lines"][:200]:
+            speed = max(0.7, min(1.4, float(body.get("speed") or 1.0)))
             steps.append({"name": f"{ln.get('who') or 'Narrator'}: {str(ln.get('line'))[:30]}", "block": "audio.voice",
-                          "params": {"text": str(ln.get("line") or "")[:600], "voice": ln.get("voice") or _voice_for(app, ln.get("who"))}})
-            steps.append({"name": "Put it in the video", "block": "timeline.place", "params": {"timeline": t.data["id"], "track": "voice",
-                                                                                              "at": None, "subtitle": str(ln.get("line") or "")[:300],
-                                                                                              "first_at": at}})
+                          "params": {"text": str(ln.get("line") or "")[:600], "voice": ln.get("voice") or _voice_for(app, ln.get("who")),
+                                     "speed": speed}})
+            place = {"timeline": t.data["id"], "track": "voice", "at": None, "first_at": at}
+            if body.get("subtitles", True):   # the Subtitles switch in the Speech panel
+                place["subtitle"] = str(ln.get("line") or "")[:300]
+            steps.append({"name": "Put it in the video", "block": "timeline.place", "params": place})
         return {"job": _job(app, t, "Voices from the script", steps, "standard", body)}
     lines = []
     for raw in text.splitlines():   # "NAME: line" is read directly; anything else is read by Gemma
@@ -747,6 +767,8 @@ def _place_in(ctx, params, t):
         raise PlainError("Nothing came out to put in the video.", "nothing_made")
     if not params.get("all"):
         picked = picked[-1:]
+    # Undo names it ("Undo: add the new part", not "the last change")
+    t.doing = {"video": "add the new part", "voice": "add the speech", "music": "add the music", "effects": "add the sound"}.get(track, "add")
     with t.one_step():
         if params.get("trim_to_start"):   # the clip it carries on from stops where the new part starts (a black or
             started = None                # blurred end of it is left out, as in a joined carry-on)

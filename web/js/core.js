@@ -25,6 +25,25 @@ function h(tag, attrs, ...kids) {
   return el;
 }
 
+// SVG needs its own namespace (h() makes HTML elements)
+function svgEl(tag, attrs, ...kids) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v !== null && v !== undefined) el.setAttribute(k, v);
+  el.append(...kids);
+  return el;
+}
+// round progress for something being made: the share done, or turning while Vyru can't tell yet
+function ring(progress, label) {
+  const r = 42, len = 2 * Math.PI * r;
+  const fill = svgEl("circle", { class: "fill", cx: 50, cy: 50, r });
+  fill.style.strokeDasharray = `${len}`;
+  const p = Math.max(0, Math.min(1, Number(progress) || 0));
+  fill.style.strokeDashoffset = `${p > 0 ? len * (1 - p) : len * 0.75}`;
+  return h("div", { class: "ring" + (p > 0 ? "" : " busy"), role: "progressbar", "aria-label": label || "Progress", "aria-valuenow": p > 0 ? Math.round(p * 100) : null },
+    svgEl("svg", { viewBox: "0 0 100 100" }, svgEl("circle", { class: "track", cx: 50, cy: 50, r }), fill),
+    h("span", { class: "pct" }, p > 0 ? `${Math.round(p * 100)}%` : ""));
+}
+
 async function api(path, body, opts = {}) {
   const o = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Vyru": "1" }, body: JSON.stringify(body) };
   const r = await fetch("/api/" + path, o);
@@ -71,9 +90,11 @@ function gb(bytes) { bytes = Number(bytes) || 0; if (!bytes) return "nothing"; r
 const TYPE_ICON = { Picture: "▣", Video: "▶", Sound: "♪", Character: "☺", Style: "◐", Material: "▤", "3D design": "⬡", Voice: "♫", Pose: "✦", "3D file": "⬡", Book: "❐" };
 
 // ------------------------------------------------------------------ messages: they carry their next step
-let toastTimer, toastSticky = null;
+let toastTimer, toastSticky = null, lastToast = { text: "", at: 0 };
 function toast(text, opts = {}) {
   const t = $("toast");
+  if (text === lastToast.text && Date.now() - lastToast.at < 4000 && !t.classList.contains("hidden")) return;
+  lastToast = { text, at: Date.now() };
   clearTimeout(toastTimer);
   t.className = "toast" + (opts.error ? " err" : "");
   t.setAttribute("role", opts.error ? "alert" : "status");
@@ -88,7 +109,9 @@ function toast(text, opts = {}) {
 document.addEventListener("pointerdown", (e) => { if (toastSticky && !toastSticky.contains(e.target)) { toastSticky.classList.add("hidden"); toastSticky = null; } }, true);
 
 // "Start it" for the part of Vyru that makes pictures (Comfy Desktop) or runs Gemma (Ollama), when it can be found
-function startButton(text) {
+function startButton(text, code) {
+  if (code !== undefined && !["ollama_down", "comfy_down", "service_down"].includes(code)) return null;
+  if (code === undefined && !/isn't running|didn't answer|isn't answering/.test(text)) return null;
   const which = /ComfyUI|picture and video maker|pictures and videos/.test(text) ? "comfyui" : /Ollama|Gemma/.test(text) ? "ollama" : null;
   if (!which) return null;
   return h("button", { class: "btn", onclick: async () => { const r = await api("services/start", { name: which });
@@ -96,8 +119,8 @@ function startButton(text) {
 }
 
 function started(res, what = "Started") {
-  if (res && res.tonight) toast(`Waiting for tonight: it starts at ${tonightAt()}.`, { action: { label: "See jobs", run: () => show("jobs") } });
-  else toast(`${what}. You can keep working.`, { action: { label: "See jobs", run: () => show("jobs") } });
+  if (res && res.tonight) toast(`Waiting for tonight: it starts at ${tonightAt()}.`, { action: { label: "See jobs", run: () => openJobs() } });
+  else toast(`${what}. You can keep working.`, { action: { label: "See jobs", run: () => openJobs() } });
   refreshJobs();
 }
 function openFolder(path) { api("open-folder", { path }).then((r) => { if (r.ok === false) toast("The folder is: " + r.folder); }).catch(() => {}); }
@@ -384,7 +407,7 @@ async function tagDialog(ids, after) {
 
 // a project's cover picture (or its first letter; a private project shows a lock)
 function coverPic(c) {
-  if (c.private) return h("span", { class: "pcover lock", "aria-hidden": "true" }, "🔒");
+  if (c.private) return h("span", { class: "pcover letter lock", "aria-hidden": "true" }, c.name.slice(0, 1).toUpperCase());
   if (c.cover) { const img = h("img", { src: `/api/library/${c.cover}/image`, alt: "", loading: "lazy" }); const s = h("span", { class: "pcover" }, img);
     img.addEventListener("error", () => s.replaceChildren(c.name.slice(0, 1).toUpperCase())); return s; }
   return h("span", { class: "pcover letter", "aria-hidden": "true" }, c.kind === "book" ? "❐" : c.name.slice(0, 1).toUpperCase());
@@ -431,7 +454,9 @@ window.addEventListener("pagehide", () => {
   try { fetch("/api/library/delete", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json", "X-Vyru": "1" }, body: JSON.stringify({ ids: [s0.id] }) }); } catch (e) { /* closing */ }
 });
 
-// ------------------------------------------------------------------ the open project (things land there, else My stuff)
+// ------------------------------------------------------------------ Saving to: where new things land (else My stuff)
+// It changes only when you pick another place here (the UI check of 26 Nov 2026: "Saving to" changed silently as he
+// opened things). Opening a project or a book shows it; it doesn't move where your next things land.
 function setProject(id) {
   state.project = id || null;
   try { localStorage.setItem("vyru.project", state.project || ""); } catch (e) { /* private mode */ }
@@ -441,17 +466,47 @@ function currentProject() { return state.projects.find((p) => p.id === state.pro
 function drawWhere() {
   const p = currentProject();
   const el = $("where"); if (!el) return;
-  el.replaceChildren(h("span", { class: "muted" }, "Saving to"), h("strong", {}, p ? p.name : "My stuff"), p ? h("button", { class: "linkbtn small", onclick: () => { setProject(null); show(state.screen, state.arg); } }, "close") : null);
-  el.title = p ? `New things land in ${p.name}` : "No project is open, so new things land in My stuff";
+  const btn = h("button", { class: "savingto", "aria-haspopup": "true", title: p ? `New things land in ${p.name}` : "No project picked, so new things land in My stuff" },
+    h("span", {}, "Saving to:"), h("strong", {}, p ? p.name : "My stuff"), h("span", { "aria-hidden": "true" }, "▾"));
+  btn.addEventListener("click", (e) => { e.stopPropagation(); openSaveDrop(el); });
+  el.replaceChildren(btn);
+}
+function openSaveDrop(where) {
+  const old = where.querySelector(".savedrop"); if (old) { old.remove(); return; }
+  closeDrops();
+  const pick = (id) => { setProject(id); drop.remove(); toast(`New things land in ${currentProject() ? currentProject().name : "My stuff"}.`); if (state.screen === "home") show("home"); };
+  const drop = h("div", { class: "savedrop", role: "menu" },
+    state.projects.filter((x) => !x.packed).map((x) => h("button", { role: "menuitem", class: (x.my_stuff ? !state.project : x.id === state.project) ? "on" : "",
+      onclick: () => pick(x.my_stuff ? null : x.id) }, x.cover ? h("img", { class: "mini", src: `/api/library/${x.cover}/image`, alt: "" }) : h("span", { class: "mini" }),
+      h("span", { class: "grow" }, x.name), x.kind === "book" ? h("span", { class: "muted small" }, "book") : null)),
+    h("button", { role: "menuitem", onclick: async () => { drop.remove(); const n = await askText("A new project's name"); if (!n) return;
+      const r = await api("projects", { name: n }); await refreshProjects(); pick(r.id); } }, h("span", { class: "mini" }), h("span", { class: "muted" }, "New project…")));
+  drop.dataset.drop = "1";
+  where.append(drop);
 }
 async function refreshProjects() { state.projects = await api("projects").catch(() => state.projects); if (state.project && !state.projects.some((p) => p.id === state.project)) setProject(null); drawWhere(); }
 
-// ------------------------------------------------------------------ screens and the rail
+// ------------------------------------------------------------------ where you are: the line at the top
 const TITLES = { home: "Home", projects: "Projects", project: "Projects", books: "Books", book: "Books", videos: "Videos", design3d: "3D",
   library: "Library", item: "Library", search: "Search", bin: "Recently deleted", jobs: "Jobs", starts: "Starting points",
   settings: "Settings", help: "Help", review: "To look at" };
 const RAIL_OF = { project: "projects", book: "books", item: "library", search: "library", bin: "library", review: "home", starts: "home", jobs: null };
 const SCREENS = {};
+
+// crumbs: [label, () => go] pairs, the last one is where you are. A screen calls it once it knows its names.
+function setCrumbs(list) {
+  const el = $("crumbs"); if (!el) return;
+  const parts = [];
+  list.filter(Boolean).forEach((c, k, all) => {
+    const [label, go, how] = Array.isArray(c) ? c : [c, null];
+    if (k) parts.push(h("span", { class: "sep", "aria-hidden": "true" }, "›"));
+    if (k === all.length - 1 && go && how === "rename") parts.push(h("button", { class: "crumb here", title: "Click to rename", onclick: go }, label, h("span", { class: "pen", "aria-hidden": "true" }, " ✎")));
+    else parts.push(k === all.length - 1 || !go ? h("span", { class: "here" }, label) : h("button", { class: "crumb", onclick: go }, label));
+  });
+  el.replaceChildren(...parts);
+  const last = list.filter(Boolean).slice(-1)[0];
+  document.title = `${Array.isArray(last) ? last[0] : last || "Vyru"} · Vyru`;
+}
 
 function show(screen, arg = null) {
   // leaving a screen: an empty new video isn't kept
@@ -461,13 +516,12 @@ function show(screen, arg = null) {
   // where you came from, for an item page's Back (arrowing from one item to the next keeps it)
   if (screen === "item" && state.screen && state.screen !== "item") state.cameFrom = { screen: state.screen, arg: state.arg };
   state.screen = screen; state.arg = arg; state.select = null;
-  const railOn = RAIL_OF[screen] !== undefined ? RAIL_OF[screen] : screen;
-  document.querySelectorAll(".ri[data-screen]").forEach((b) => {
-    const on = b.dataset.screen === railOn;
-    b.classList.toggle("on", on); on ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current");
-  });
+  onJobsChanged = null; state.video = null;   // each screen sets its own; a left video never asks again (409s)
+  closeDrops();
+  railOn(RAIL_OF[screen] !== undefined ? RAIL_OF[screen] : screen);
   $("screen-title").textContent = TITLES[screen] || "";
   $("announce").textContent = TITLES[screen] || "";
+  setCrumbs([TITLES[screen] || "Home"]);
   // each visit draws into its own box, so a slow screen never fills the one you moved on to
   const c = h("div", { class: "screen" });
   $("content").replaceChildren(c);
@@ -475,7 +529,24 @@ function show(screen, arg = null) {
   window.scrollTo(0, 0);
 }
 
-// ------------------------------------------------------------------ top bar: the jobs pill always shows
+// ------------------------------------------------------------------ drop-downs and menus close like other apps'
+// (a click-through of 26 Nov 2026: New project, More ▾, ⋯ and Home's type menu never closed)
+function closeDrops(except) {
+  document.querySelectorAll("details.menu[open], details.cardmenu[open]").forEach((d) => { if (d !== except && !d.contains(except || null)) d.removeAttribute("open"); });
+  document.querySelectorAll("[data-drop]").forEach((d) => { if (d !== except && !(except && d.contains(except))) d.remove(); });
+  for (const [btn, drop] of [["jobs-pill", "jobs-drop"], ["guide-btn", "guide-drop"]]) {
+    const dd = $(drop); if (!dd || dd === except || (except && dd.contains(except))) continue;
+    dd.classList.add("hidden"); $(btn)?.setAttribute("aria-expanded", "false");
+  }
+}
+document.addEventListener("pointerdown", (e) => {
+  const inside = e.target.closest && e.target.closest("details.menu, details.cardmenu, [data-drop], .jobsdrop, .guidedrop, #jobs-pill, #guide-btn, .savingto, .dlgback");
+  if (!inside) closeDrops();
+  else if (e.target.closest("details.menu, details.cardmenu")) closeDrops(e.target.closest("details.menu, details.cardmenu"));
+}, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !openDialogs.length) closeDrops(); });
+
+// ------------------------------------------------------------------ the top bar: the making pill and its Jobs drop-down
 function pauseText(st) {
   const reasons = st.paused || [];
   const names = (st.games || []).join(", ");
@@ -487,7 +558,7 @@ function pauseText(st) {
   return "";
 }
 function drawPause() {
-  const st = state.status || {}, pill = $("paused"), btn = $("pause-all");
+  const st = state.status || {}, pill = $("paused");
   const reasons = st.paused || [];
   pill.replaceChildren();
   if (reasons.length) {
@@ -495,28 +566,112 @@ function drawPause() {
     if (reasons.includes("game") && (st.games || []).length)
       pill.append(h("button", { class: "linkbtn small", onclick: async () => { for (const n of st.games) await api("games", { name: n, counts: false });
         toast(`Marked ${st.games.join(", ")} as not a game. Carrying on.`); refreshStatus(); } }, "This isn't a game"));
+    if (reasons.includes("user") || reasons.includes("game_closed"))
+      pill.append(h("button", { class: "linkbtn small", onclick: () => pauseAll(false) }, "Resume"));
     pill.classList.remove("hidden");
   } else pill.classList.add("hidden");
-  const yours = reasons.includes("user") || reasons.includes("game_closed");
-  btn.textContent = yours ? "Resume" : "Pause everything"; btn.classList.toggle("primary", yours); btn.dataset.paused = yours ? "1" : "";
+}
+async function pauseAll(on) {
+  if (on) { await api("pause-all", {}); await refreshStatus(); toast("Everything is paused, and your computer's full power is free."); }
+  else { await api("resume-all", {}); await refreshStatus(); toast(state.status.paused.length ? pauseText(state.status) + "." : "Carrying on."); }
+  drawJobsDrop();
+}
+const userPaused = () => { const r = (state.status || {}).paused || []; return r.includes("user") || r.includes("game_closed"); };
+
+// what a job is doing or waiting for, in one line
+function jobLine(j) {
+  if (j.state === "failed") return friendly(j.error_plain) || "It didn't finish.";
+  if (j.state === "running") {
+    const parts = [];
+    if (j.note) parts.push(friendly(j.note));
+    else if (j.steps_total > 1) parts.push(`step ${Math.min(j.current_step + 1, j.steps_total)} of ${j.steps_total}${j.step_name ? ": " + j.step_name : ""}`);
+    else if (j.step_name && j.step_name !== j.title) parts.push(j.step_name);
+    return parts.join(" · ");
+  }
+  if (j.state === "queued") {
+    const run = state.jobs.find((x) => x.state === "running");
+    const paused = ((state.status || {}).paused || []).length;
+    return paused ? pauseText(state.status) : run ? `Waiting for ${shortValue(run.title, 40).toLowerCase()} to finish` : "Starting…";
+  }
+  if (j.state === "waiting") return j.overnight ? `Starts tonight at ${tonightAt()}` : "A long job: it starts when you say so";
+  if (j.state === "paused") return "Paused";
+  if (j.state === "done") return `Finished ${timeText(j.updated)}`;
+  if (j.state === "stopped") return "Stopped";
+  return j.state;
+}
+function jobThumb(j) {
+  return j.cover ? h("img", { class: "jt", src: j.cover, alt: "", loading: "lazy", draggable: "false", onerror: (e) => e.target.replaceWith(h("span", { class: "jt" })) }) : h("span", { class: "jt" });
+}
+function slimJob(j) {
+  const act = (verb) => async (e) => { e.stopPropagation(); await api(`jobs/${j.id}/${verb}`, {}); refreshJobs(); };
+  const running = j.state === "running";
+  const bar = running || j.state === "queued" ? (() => { const busy = !(j.progress > 0); const b = h("div", { class: busy ? "bar busy" : "bar", role: "progressbar", "aria-label": "Progress" }, h("span"));
+    if (!busy) b.firstChild.style.width = Math.round((j.progress || 0) * 100) + "%"; return b; })() : null;
+  const timer = running && j.started ? h("span", { class: "live-timer", "data-started": j.started, "data-progress": j.progress || 0 }, liveTime(j.started, j.progress)) : null;
+  const line = jobLine(j);
+  const right = j.state === "failed" ? h("div", { class: "row" }, startButton(j.error_plain || "", j.error_code), h("button", { class: "btn small", onclick: act("start") }, "Retry"),
+      h("button", { class: "x", "aria-label": "Dismiss", title: "Dismiss", onclick: act("dismiss") }, "×"))
+    : j.state === "waiting" && !j.overnight ? h("button", { class: "btn small", onclick: act("start") }, "Start")
+    : j.state === "paused" ? h("button", { class: "btn small", onclick: act("start") }, "Carry on")
+    : ["running", "queued", "waiting"].includes(j.state) ? h("button", { class: "x", "aria-label": `Stop ${j.title}`, title: "Stop", onclick: act("stop") }, "×")
+    : j.state === "done" && (j.items || []).length ? h("button", { class: "btn small ghost", onclick: (e) => { e.stopPropagation(); closeDrops(); openItem(j.items[j.items.length - 1]); } }, "Open") : null;
+  return h("div", { class: "jobrow", "data-id": j.id }, jobThumb(j),
+    h("div", { class: "grow" }, h("div", { class: "jname" }, j.title), h("div", { class: "jline" + (j.state === "failed" ? " bad" : "") }, line, line && timer ? " · " : "", timer), bar), right);
+}
+function cardRow() {
+  const c = (state.status || {}).card;
+  if (!c || !c.total_gb) return null;
+  const b = h("div", { class: "bar" }, h("span")); b.firstChild.style.width = Math.min(100, Math.round(100 * c.used_gb / c.total_gb)) + "%";
+  return h("div", { class: "cardrow" }, h("span", {}, `Graphics card ${c.used_gb.toFixed(1)} / ${c.total_gb} GB`), b,
+    (c.holders || []).length ? h("span", {}, (c.holders || []).slice(0, 3).map((x) => x.mb ? `${x.name} ${(x.mb / 1024).toFixed(1)} GB` : x.name).join(", ")) : null);
+}
+function drawJobsDrop() {
+  const drop = $("jobs-drop"); if (!drop || drop.classList.contains("hidden")) return;
+  const day = Date.now() / 1000 - 86400;
+  const live = state.jobs.filter((j) => ["running", "queued", "waiting", "paused", "failed"].includes(j.state) && !j.project_gone);
+  const order = { failed: 0, running: 1, paused: 2, waiting: 3, queued: 4 };
+  live.sort((a, b) => order[a.state] - order[b.state]);
+  const done = state.jobs.filter((j) => j.state === "done" && j.updated > day && !j.project_gone).slice(0, 4);
+  drop.replaceChildren(cardRow(),
+    live.length ? live.slice(0, 8).map(slimJob) : h("div", { class: "empty" }, "Nothing being made right now."),
+    done.length ? [h("div", { class: "muted small" }, "Finished today"), done.map(slimJob)] : null,
+    h("div", { class: "foot2" }, h("button", { class: "seeall", onclick: () => { closeDrops(); show("jobs"); } }, "See all jobs"),
+      h("button", { class: "btn small ghost", onclick: () => pauseAll(!userPaused()) }, userPaused() ? "Resume" : "Pause everything")));
+}
+function openJobs() {
+  const drop = $("jobs-drop"), pill = $("jobs-pill"); if (!drop) return show("jobs");
+  const open = drop.classList.contains("hidden");
+  closeDrops();
+  if (!open) return;
+  drop.classList.remove("hidden"); pill.setAttribute("aria-expanded", "true");
+  drop.replaceChildren(h("div", { class: "empty" }, "…"));
+  refreshJobs();   // fresh: a project you just deleted takes its jobs with it
 }
 function drawJobsPill() {
   const pill = $("jobs-pill"); if (!pill) return;
+  const making = state.jobs.filter((j) => ["running", "queued"].includes(j.state)).length;
+  const needs = state.jobs.filter((j) => ["failed", "paused"].includes(j.state) || (j.state === "waiting" && !j.overnight)).length;
+  pill.classList.toggle("making", !!making); pill.classList.toggle("needs", !making && !!needs);
+  pill.replaceChildren(h("span", { class: "led " + (making ? "warn" : needs ? "bad" : "good") }),
+    making ? `${making} making` : needs ? `${needs} need${needs === 1 ? "s" : ""} you` : "Nothing running",
+    making && needs ? h("span", { class: "bad" }, ` · ${needs} need${needs === 1 ? "s" : ""} you`) : "");
   const run = state.jobs.find((j) => j.state === "running");
-  const queued = state.jobs.filter((j) => j.state === "queued").length;
-  const done = state.status ? state.status.finished_today || 0 : state.jobs.filter((j) => j.state === "done" && j.updated > Date.now() / 1000 - 86400).length;
-  const waiting = state.jobs.filter((j) => ["failed", "paused"].includes(j.state) || (j.state === "waiting" && !j.overnight)).length;
-  pill.replaceChildren(
-    h("span", { class: "led " + (run ? "warn" : waiting ? "bad" : "good") }),
-    run ? h("span", {}, shortValue(run.title, 28), " · ", h("span", { class: "live-timer clockonly", "data-started": run.started || Date.now() / 1000 }, clock(Date.now() / 1000 - (run.started || Date.now() / 1000))),
-      queued ? ` · ${queued} next` : "") : h("span", {}, "Nothing running"),
-    !run && done ? ` · ${done} finished today` : "", waiting ? h("span", { class: "warn" }, ` · ${waiting} need you`) : "");
-  pill.title = run ? `${run.title}: ${run.step_name || "working"}` : "Jobs";
+  pill.title = run ? `${run.title}: ${jobLine(run) || "working"}` : "Jobs";
+  drawJobsDrop();
+}
+// the bottom line: how full the graphics card is and what holds it
+function drawCardLine() {
+  const el = $("cardline"); if (!el) return;
+  const c = (state.status || {}).card;
+  if (!c || !c.total_gb) { el.textContent = "Nothing leaves your PC"; return; }
+  const who = (c.holders || []).slice(0, 3).map((x) => x.mb ? `${x.name} ${(x.mb / 1024).toFixed(1)} GB` : x.name).join(", ");
+  el.replaceChildren("Graphics card ", h("span", { class: "num" + (c.used_gb > c.total_gb * 0.85 ? " full" : "") }, c.used_gb.toFixed(1)), ` / ${c.total_gb} GB`,
+    who ? ` · ${who}` : "", " · Nothing leaves your PC");
 }
 async function refreshStatus() {
   state.status = await api("status", undefined, { quiet: true });
   document.documentElement.classList.toggle("light", state.status.theme === "light");
-  drawPause(); drawJobsPill();
+  drawPause(); drawJobsPill(); drawCardLine();
 }
 async function refreshJobs() {
   state.jobs = await api("jobs", undefined, { quiet: true }).catch(() => state.jobs);
@@ -524,6 +679,29 @@ async function refreshJobs() {
   if (typeof onJobsChanged === "function") onJobsChanged();
 }
 let onJobsChanged = null;
+setInterval(() => { if (!document.hidden) refreshStatus().catch(() => {}); }, 15000);   // the card line stays current
+
+// ------------------------------------------------------------------ Gemma guide: ask about Vyru from anywhere
+function openGuide() {
+  const drop = $("guide-drop"), btn = $("guide-btn");
+  const open = drop.classList.contains("hidden");
+  closeDrops();
+  if (!open) return;
+  drop.classList.remove("hidden"); btn.setAttribute("aria-expanded", "true");
+  const out = h("div", { class: "helptext" });
+  const q = growBox({ "aria-label": "Ask Gemma about Vyru", placeholder: "Ask anything about Vyru, for example how do I fix part of a picture?" }, () => askIt());
+  const askIt = async () => {
+    const text = q.value.trim(); if (!text) return q.focus();
+    out.replaceChildren(h("p", { class: "muted small", role: "status" }, "Gemma is looking in Vyru's help…"));
+    const r = await api("help/answer", { q: text }).catch(() => null);
+    if (!r) return out.replaceChildren(h("p", { class: "muted small" }, "Gemma couldn't answer just now."));
+    out.replaceChildren(r.answer ? h("p", {}, r.answer) : h("p", {}, r.pages.length ? "Here's what Vyru's help says:" : "Vyru's help doesn't cover that yet."),
+      !r.answer && r.pages.length ? r.pages.slice(0, 1).map(helpText) : null,
+      h("button", { class: "seeall", onclick: () => { closeDrops(); show("help", text); } }, "Open Help"));
+  };
+  drop.replaceChildren(h("div", { class: "homebar" }, q, micButton(q), h("button", { class: "btn primary small", onclick: askIt }, "Ask")), out);
+  q.focus();
+}
 
 function listen() {
   const es = new EventSource("/api/events");
@@ -547,12 +725,8 @@ function listen() {
 
 document.addEventListener("DOMContentLoaded", async () => {
   document.querySelectorAll(".ri[data-screen]").forEach((b) => b.addEventListener("click", () => show(b.dataset.screen)));
-  $("jobs-pill").addEventListener("click", () => show("jobs"));
-  $("theme").addEventListener("click", () => api("action", { action: "set_theme", params: { value: document.documentElement.classList.contains("light") ? "dark" : "light" } }).then(refreshStatus));
-  $("pause-all").addEventListener("click", async () => {
-    if ($("pause-all").dataset.paused) { await api("resume-all", {}); await refreshStatus(); toast(state.status.paused.length ? pauseText(state.status) + "." : "Carrying on."); }
-    else { await api("pause-all", {}); refreshStatus(); toast("Everything is paused, and your computer's full power is free."); }
-  });
+  $("jobs-pill").addEventListener("click", (e) => { e.stopPropagation(); openJobs(); });
+  $("guide-btn")?.addEventListener("click", (e) => { e.stopPropagation(); openGuide(); });
   // drop files from your PC anywhere: they go into the open project. Dragging Vyru's own pictures never makes a copy
   // (a real report, 24 Nov 2026: three copies called "image" appeared after dragging thumbnails around)
   let innerDrag = false;
@@ -567,8 +741,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (got.length) { toast(`Added ${plural(got.length, "file", "files")} to ${currentProject() ? currentProject().name : "My stuff"}.`); show(state.screen, state.arg); }
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && state.select) { state.select = null; show(state.screen, state.arg); } });
+  drawWhere();
+  // the first screen draws at once; the card line and jobs fill in as they come (a busy card made nvidia-smi slow and
+  // the page stayed blank while a video was being made)
+  refreshStatus().catch(() => {}); refreshJobs().catch(() => {});
   state.templates = await api("templates").catch(() => []);
-  await Promise.all([refreshStatus().catch(() => {}), refreshJobs().catch(() => {}), refreshProjects()]);
+  await refreshProjects().catch(() => {});
   show(location.hash ? location.hash.slice(1) : "home");
   listen();
 });

@@ -143,6 +143,9 @@ def finish(app, uid: str) -> dict:
         out["preview"] = app.jobs.create("Light copy for smooth playback", [{"name": "Light copy", "block": "media.preview",
                                          "params": {"item": iid}}], "light", project_id=pid, start_now=True)
         app.runner.publish_job(out["preview"])
+    if role == "video" and meta.get("purpose") != "look":
+        from .video_cast import find_soon
+        find_soon(app, iid)   # the faces strip is ready when you open the video (the UI build of 26 Nov 2026)
     app.log.write("uploaded", kind=role, bytes=meta["size"])
     return out
 

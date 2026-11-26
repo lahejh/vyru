@@ -1,12 +1,20 @@
 // Projects are folders: cards five across (cover, name, count, size); inside, the work grouped the way it was made.
 "use strict";
 
+// what's in it, the way you see it (a click-through of 26 Nov 2026: "0 things · 231 MB" and book cards "0 things · 2 KB")
+function cardCount(c) {
+  if (c.kind === "book") {
+    if (!c.chapters) return c.imported ? "Imported book" : "No chapters yet";
+    return [c.imported ? "Imported book" : "", plural(c.chapters, "chapter", "chapters"), c.words ? `${c.words.toLocaleString()} words` : "", c.bytes ? gb(c.bytes) : ""].filter(Boolean).join(" · ");
+  }
+  const n = c.things !== undefined ? c.things : c.items;
+  if (!n) return "Empty";
+  return [plural(n, "thing", "things"), c.bytes ? gb(c.bytes) : ""].filter(Boolean).join(" · ");
+}
 function projectCard(c, onOpen) {
-  const el = h("button", { class: "pcard", "data-id": c.id, onclick: () => onOpen(c) }, coverPic(c),
-    h("span", { class: "tname" }, c.name),
-    h("span", { class: "muted small" }, [c.kind === "book" ? `${plural(c.chapters || 0, "chapter", "chapters")} · ` : "", plural(c.items, "thing", "things"),
-      c.bytes != null ? ` · ${gb(c.bytes)}` : ""].join("")),
-    c.private || c.kind === "book" || c.my_stuff ? h("span", { class: "badges small" }, [c.private ? "private" : "", c.kind === "book" ? "book" : "", c.my_stuff ? "where things land with no project open" : ""].filter(Boolean).join(" · ")) : null);
+  const el = h("button", { class: "pcard", "data-id": c.id, onclick: () => onOpen(c), title: c.my_stuff ? "Where things land when Saving to says My stuff" : null }, coverPic(c),
+    c.private ? h("span", { class: "plock", "aria-label": "Private" }, "🔒") : null,
+    h("span", { class: "pinfo" }, h("span", { class: "tname" }, c.name), h("span", { class: "small" }, cardCount(c))));
   dropTarget(el, c.id, () => show(state.screen, state.arg));
   return el;
 }
@@ -22,15 +30,15 @@ SCREENS.projects = async (c) => {
   const q = h("input", { "aria-label": "Find a project", placeholder: "Find a project" });
   const grid = h("div", { class: "pgrid" });
   const draw = () => { const w = q.value.trim().toLowerCase();
-    grid.replaceChildren(...cards.filter((x) => !w || x.name.toLowerCase().includes(w)).map((x) => projectCard(x, (p) => { setProject(p.my_stuff ? null : p.id); show(p.kind === "book" ? "book" : "project", p.id); }))); };
+    grid.replaceChildren(...cards.filter((x) => !w || x.name.toLowerCase().includes(w)).map((x) => projectCard(x, (p) => { show(p.kind === "book" ? "book" : "project", p.id); }))); };
   q.addEventListener("input", draw);
   draw();
-  c.append(h("section", { class: "card" }, h("div", { class: "row between" }, h("label", { class: "cmdbox grow" }, q),
-      h("details", { class: "menu" }, h("summary", { class: "btn primary" }, "New project"), h("div", { class: "menubody card" },
-        name, h("label", { class: "row small" }, priv, "Private (stays out of Home, search, covers and typing history)"),
-        h("button", { class: "btn primary", onclick: make }, "Make it"),
-        h("button", { class: "btn ghost", onclick: () => show("books") }, "A book instead? Start it under Books")))),
-    h("p", { class: "muted small" }, "Everything you make or add lands in the project you have open; with none open, in My stuff. Drag things onto a project to move them there.")),
+  const newBox = h("details", { class: "menu" }, h("summary", { class: "btn primary" }, "+ New project"), h("div", { class: "menubody card" },
+    name, h("label", { class: "row small" }, priv, "Private (stays out of Home, search, covers and typing history)"),
+    h("button", { class: "btn primary", onclick: make }, "Make it"),
+    h("button", { class: "btn ghost", onclick: () => show("books", { new: true }) }, "A book instead? Start it under Books")));
+  c.append(h("div", { class: "pagehead" }, h("h2", {}, "Projects"),
+      h("div", { class: "row" }, cards.length > 10 ? h("label", { class: "cmdbox" }, q) : null, newBox)),
     grid);
   if (packed.length) c.append(details(`Packed away (${packed.length})`, h("p", { class: "muted small" }, "Packed into one file on this PC to free space. Unpack to use them again."),
     h("ul", { class: "list" }, packed.map((p) => h("li", {}, h("div", { class: "grow" }, p.name, h("div", { class: "muted small" }, plural(p.items, "thing", "things"))),
@@ -43,7 +51,7 @@ SCREENS.project = async (c, pid) => {
   pid = pid || state.project || "mystuff";
   let p;
   try { p = await api(`projects/${pid}`); } catch (e) { show("projects"); return; }
-  if (!p.my_stuff) setProject(pid);
+  setCrumbs([["Projects", () => show("projects")], p.name]);
   const head = h("section", { class: "card" });
   const body = h("div", { class: "screen" });
   c.append(head, body);

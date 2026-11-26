@@ -148,12 +148,29 @@ def card(app, pid: str, with_size: bool = True) -> dict:
     out = {"id": pid, "name": row["name"], "kind": row["kind"], "private": bool(row["private"]),
            "packed": bool(row["archived"]), "items": n, "cover": cover(app, pid, row), "created": row["created"],
            "updated": max(row["updated"] or 0, last or 0, row["created"]), "my_stuff": pid == MY_STUFF}
+    # what you see in it, counted the way you see it: pictures and the like, plus videos (the UI check of 26 Nov 2026:
+    # "0 things · 231 MB")
+    try:
+        from .timeline import Timeline
+        out["videos"] = sum(1 for v in Timeline.all(app, pid) if v.get("clips"))
+    except Exception:  # noqa: BLE001
+        out["videos"] = 0
+    out["things"] = n + out["videos"]
     if row["kind"] == "book":
         try:
             store = app.story(pid)
-            out["chapters"] = len(store.chapter_numbers())
-        except (KeyError, OSError):
-            out["chapters"] = 0
+            nums = store.chapter_numbers()
+            out["chapters"] = len(nums)
+            sts = [store.status(k) for k in nums]
+            out["words"] = sum(int(x.get("words") or 0) for x in sts)
+            out["imported"] = any(x.get("source") == "imported" for x in sts)
+            if not out["cover"] and not row["private"]:   # a book's cover: one of its characters' sheets
+                for c in store.cast():
+                    if c.get("library_id") and app.db.one("SELECT 1 FROM items WHERE id=? AND deleted=0", (c["library_id"],)):
+                        out["cover"] = c["library_id"]
+                        break
+        except (KeyError, OSError, ValueError):
+            out["chapters"], out["words"] = 0, 0
     if with_size:
         out["bytes"] = size(app, pid)
     if row["archived"]:

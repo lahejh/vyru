@@ -32,6 +32,12 @@ def route(app, method, parts, q, body, raw=None):
 def _get(app, parts, q):
     if parts == ["starts"]:
         return starts(app)
+    if parts == ["estimates"]:   # how long things take on this PC (from its own finished jobs)
+        from .estimates import all_times
+        return all_times(app)
+    if parts == ["card"]:        # the graphics card in one line
+        from .cardinfo import card
+        return card(app)
     if parts == ["training"]:
         return training_status(app)
     if parts == ["speech", "status"]:
@@ -66,6 +72,8 @@ def _post(app, parts, q, body, raw):
     if parts == ["speech", "download"]:
         from .speech import download_job
         return download_job(app, bool(body.get("approved")))
+    if len(parts) == 3 and parts[0] == "library" and parts[2] == "pose_words":
+        return pose_words(app, parts[1])
     if len(parts) == 3 and parts[0] == "library" and parts[2] == "save_copy":
         return save_copy(app, parts[1])
     if len(parts) == 3 and parts[0] == "library" and parts[2] == "teach_face":
@@ -289,19 +297,71 @@ Reply with JSON only: {"motions": ["...", "...", "..."]}"""
 
 
 def motions(app, iid: str) -> dict:
-    from .api2 import WEIGHT_GUESS
+    """Gemma's three ideas for Bring it to life. When she can't look, the answer says why (the click-through of
+    26 Nov 2026: the ideas never came and nothing said so)."""
+    from .estimates import all_times
     from .guide.gemma import parse_json
     item = app.library.get(iid)
     if not item or not item["files"].get("image"):
         raise Refused(404, "There's no picture here.")
-    out = {"motions": [], "estimate_s": WEIGHT_GUESS["heavy"]}
+    out = {"motions": [], "estimate_s": all_times(app)["animate"], "why": ""}
     try:
         model = app.guide_model()
-        if app.ollama.can_see(model):
-            import base64
-            pic = base64.b64encode(Path(item["files"]["image"][0]).read_bytes()).decode()
+    except Exception:  # noqa: BLE001
+        out["why"] = "Gemma isn't running, so she can't suggest anything. Type what moves."
+        return out
+    if not app.ollama.can_see(model):
+        out["why"] = "Your Gemma can't look at pictures. Type what moves."
+        return out
+    import base64
+    pic = base64.b64encode(Path(item["files"]["image"][0]).read_bytes()).decode()
+    for attempt in (0, 1):
+        try:
             raw = app.ollama.generate(model, "Three motions for this picture.", system=MOTION_SYSTEM, json_format=True, images=[pic])
             out["motions"] = [str(m)[:80] for m in ((parse_json(raw) or {}).get("motions") or [])][:3]
-    except Exception:  # noqa: BLE001 — no suggestions: you type it
-        pass
+            break
+        except Exception:  # noqa: BLE001 — usually no room on the card for Gemma
+            if attempt == 0 and app._room_for_gemma():
+                continue
+            from .cardinfo import card
+            c = card(app)
+            busy = app.db.one("SELECT title FROM jobs WHERE state='running'")
+            out["why"] = (f"Gemma couldn't look: the graphics card is busy with {busy['title'].lower()}. Type what moves."
+                          if busy else f"Gemma couldn't look ({c['used_gb']:.1f} of {c['total_gb']} GB of the graphics "
+                          f"card in use). Type what moves.")
+            break
+    if not out["motions"] and not out["why"]:
+        out["why"] = "Gemma had no ideas for this one. Type what moves."
     return out
+
+
+POSE_SYSTEM = """Look at the person in the picture and describe only their pose in one short sentence a comic artist can
+draw from: body position, arms, legs, head turn, where they look. No clothes, no looks, no place.
+Reply with JSON only: {"pose": "..."}"""
+
+
+def pose_words(app, iid: str) -> dict:
+    """Pose from a picture (the webtoon editor): the pose in words, for the panel's next version."""
+    import base64
+    from .guide.gemma import parse_json
+    item = app.library.get(iid)
+    if not item or not item["files"].get("image"):
+        raise Refused(404, "There's no picture here.")
+    pic = base64.b64encode(Path(item["files"]["image"][0]).read_bytes()).decode()
+    for attempt in (0, 1):
+        try:
+            model = app.guide_model()
+            if not app.ollama.can_see(model):
+                raise Refused(409, "Your Gemma can't look at pictures, so type the pose instead.")
+            raw = app.ollama.generate(model, "The pose.", system=POSE_SYSTEM, json_format=True, images=[pic])
+            pose = str((parse_json(raw) or {}).get("pose") or "").strip()[:300]
+            if pose:
+                return {"pose": pose}
+            break
+        except Refused:
+            raise
+        except Exception:  # noqa: BLE001
+            if attempt == 0 and app._room_for_gemma():
+                continue
+            break
+    raise Refused(409, "Gemma couldn't read the pose just now. Type it instead, for example arms crossed, looking back.")

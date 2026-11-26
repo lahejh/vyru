@@ -1,95 +1,123 @@
-// Home: one quiet bar with a type tag, choices that fit the type, one row of results (Home review, 23 Nov 2026).
+// Home (the UI build of 26 Nov 2026, from the drawn screens 03 and 05): one question, the kinds as tabs, one bar to
+// say it, a few ideas, then Style / Cast / Shape as picture cards beside the one gold button with its time. What's
+// being made and what was just made, big; your characters and projects underneath.
 "use strict";
 
+const ICONS = {
+  Picture: "M4 5h16v14H4zM4 15l4-4 5 5 3-3 4 4M15 9.5a1.5 1.5 0 1 0 0-.01",
+  Video: "M3 6h13v12H3zM16 10l5-3v10l-5-3",
+  Character: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
+  "3D": "M12 2l9 5v10l-9 5-9-5V7zM12 12l9-5M12 12L3 7M12 12v10",
+  Sound: "M4 9h4l5-4v14l-5-4H4zM17 8a5 5 0 0 1 0 8M19.5 5.5a9 9 0 0 1 0 13",
+};
+const icon = (k) => { const s = svgEl("svg", { class: "i", viewBox: "0 0 24 24", "aria-hidden": "true" }, svgEl("path", { d: ICONS[k] || ICONS.Picture })); return s; };
 const TYPES = [
-  { key: "Picture", line: "a picture of anything", ex: "A lighthouse on a cliff at dusk, painted" },
-  { key: "Video", line: "a short video", ex: "Waves rolling onto a beach at sunset, 10 seconds" },
-  { key: "Character", line: "a character you can use again", ex: "A tall courier with a red scarf and short silver hair" },
-  { key: "3D", line: "a 3D design with real sizes", ex: "A small oak side table, 50 cm high" },
-  { key: "Sound", line: "a voice or a sound", ex: "Rain on a tin roof with distant thunder" },
-  { key: "Question", line: "a question about Vyru", ex: "How do I fix part of a picture?" },
+  { key: "Picture", line: "a picture of anything", ex: "A lighthouse on a cliff at dusk, painted",
+    ideas: ["A rainy harbour at night, lanterns glowing", "Two friends on a rooftop at sunset", "A cosy reading nook, morning light"] },
+  { key: "Video", line: "a short video", ex: "Waves rolling onto a beach at sunset, 10 seconds",
+    ideas: ["Waves rolling onto a beach at sunset", "A cat stretching in a sunny window", "Rain running down a café window"] },
+  { key: "Character", line: "a character you can use again", ex: "A tall courier with a red scarf and short silver hair",
+    ideas: ["A tall courier with a red scarf and short silver hair", "A cheerful baker in her sixties", "A young swordsman, calm and quiet"] },
+  { key: "3D", line: "a 3D design with real sizes", ex: "A small oak side table, 50 cm high",
+    ideas: ["A small oak side table, 50 cm high", "A ceramic mug with a wide handle", "A bookshelf for a narrow hallway"] },
+  { key: "Sound", line: "a voice or a sound", ex: "Rain on a tin roof with distant thunder",
+    ideas: ["Rain on a tin roof with distant thunder", "A busy café in the morning", "A door creaking open slowly"] },
+  { key: "Question", line: "a question about Vyru", ex: "How do I fix part of a picture?", ideas: [] },
 ];
-// the choices under the bar, per type; each ends with "Other…" so you can type your own
+// the choices beside Make it, per kind: label shown, the words they add to the request, and where the pictures come from
 const CHOICES = {
-  Picture: [["Style", ["Manhwa", "Anime", "Realistic", "Cartoon", "Painted"], "in {} style"],
-    ["Shape", ["Square", "Tall", "Wide"], "{} picture"], ["Who", "characters", "with {}"]],
-  Video: [["Length", ["5 seconds", "10 seconds", "30 seconds"], "{} long"], ["Shape", ["TV / computer", "Phone", "Square post"], "shaped for {}"],
-    ["Who", "characters", "with {}"]],
-  Character: [["Style", ["Manhwa", "Anime", "Realistic", "Cartoon", "Painted"], "in {} style"]],
-  "3D": [["Size", [], "about {}"], ["Material", ["Oak", "Walnut", "Steel", "Marble", "Fabric"], "made of {}"]],
-  Sound: [["Kind", ["A voice line", "A sound effect", "Background ambience"], "{}"]],
+  Picture: [["Style", "styles", "in {} style"], ["Who", "characters", "with {}"], ["Shape", "shapes", "{} picture"]],
+  Video: [["Who", "characters", "with {}"], ["Shape", "vshapes", "shaped for {}"], ["Length", "lengths", "{} long"]],
+  Character: [["Style", "styles", "in {} style"]],
+  "3D": [["Size", "size", "about {}"], ["Material", "materials", "made of {}"]],
+  Sound: [["Kind", "kinds", "{}"]],
   Question: [],
 };
+const CHOICE_NAMES = { Who: "Cast" };
+const FIXED = {
+  styles: ["Manhwa", "Anime", "Realistic", "Cartoon", "Painted"],
+  shapes: [["Wide", "16 / 9", "16:9"], ["Tall", "9 / 16", "9:16"], ["Square", "1 / 1", "1:1"]],
+  vshapes: [["TV / computer", "16 / 9", "16:9"], ["Phone", "9 / 16", "9:16"], ["Square post", "1 / 1", "1:1"]],
+  lengths: ["5 seconds", "10 seconds", "30 seconds"],
+  kinds: ["A voice line", "A sound effect", "Background ambience"],
+};
 const BIG_PAGE = { "3D": "design3d", Book: "books" };
+const ESTIMATE_OF = { Picture: "picture", Character: "character", "3D": "design", Sound: "sound" };
+
+async function shared(key) {
+  state.sharedCache = state.sharedCache || {};
+  if (!state.sharedCache.at || Date.now() - state.sharedCache.at > 20000) {
+    state.sharedCache = { at: Date.now(), shelves: await api("shared").catch(() => []) };
+  }
+  return ((state.sharedCache.shelves || []).find((s) => s.key === key) || {}).items || [];
+}
+async function estimates() {
+  if (!state.estimates) state.estimates = await api("estimates").catch(() => ({}));
+  return state.estimates;
+}
 
 SCREENS.home = (c) => {
   const st = state.home || (state.home = { chosen: {}, starting: null });
   const typeKey = st.type || state.type;
   const T = TYPES.find((t) => t.key === typeKey) || TYPES[0];
+  const where = currentProject();
+  setCrumbs([where && where.kind === "book" ? ["Books", () => show("books")] : null, where && where.kind === "book" ? [where.name, () => show("book", where.id)] : null, "Home"]);
   const input = growBox({ id: "cmd", "aria-label": `Describe ${T.line}`, autocomplete: "off",
-    placeholder: st.starting ? `Say what to change in ${st.starting.name}` : `Describe ${T.line}, in your own words` }, () => submit());
-  const tag = h("button", { class: "typetag", "aria-haspopup": "true", title: "What you're making (click to change)" }, T.key, " ▾");
-  const typeMenu = h("div", { class: "menubody card hidden", role: "menu" }, TYPES.map((t) => h("button", { class: "btn ghost", role: "menuitem",
-    onclick: () => { st.type = t.key; st.typeChosen = true; state.type = t.key; try { localStorage.setItem("vyru.type", t.key); } catch (e) { /* private */ } st.chosen = {}; show("home"); } }, t.key, h("span", { class: "muted small" }, ` — ${t.line}`))));
-  tag.addEventListener("click", () => typeMenu.classList.toggle("hidden"));
+    placeholder: st.starting ? `Say what to make from ${st.starting.name}` : "Describe your idea…" }, () => submit());
+  const setType = (k) => { st.type = k; st.typeChosen = true; state.type = k; try { localStorage.setItem("vyru.type", k); } catch (e) { /* private */ } st.chosen = {}; show("home"); };
+  const tabs = h("div", { class: "typetabs", role: "tablist", "aria-label": "What you're making" },
+    TYPES.filter((t) => t.key !== "Question").map((t) => h("button", { class: "typetab" + (t.key === T.key ? " on" : ""), role: "tab", "aria-selected": String(t.key === T.key),
+      onclick: () => setType(t.key) }, icon(t.key), t.key)));
   const clip = filePicker("📎", "image/*,video/*,audio/*", async (files) => {
     const got = await uploadFiles(files);
-    const pic = got.find((g) => g.item);
-    if (pic) { st.starting = { id: pic.item, name: pic.name, fresh: true }; show("home"); toast("Added. Say what to make from it, or what to change."); }
+    const one = got.find((g) => g.item);
+    if (one) { st.starting = { id: one.item, name: one.name, fresh: true, kind: /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(one.name || "") ? "video" : /\.(mp3|wav|ogg|m4a|flac|aac)$/i.test(one.name || "") ? "sound" : "picture" };
+      show("home"); toast("Added. Say what to make from it."); }
   }, true);
-  clip.querySelector("button").setAttribute("aria-label", "Add pictures, videos or sounds");
-  clip.querySelector("button").classList.add("icon");
+  const clipBtn = clip.querySelector("button");
+  clipBtn.setAttribute("aria-label", "Add a picture, a video or a sound"); clipBtn.title = "Add a picture, a video or a sound"; clipBtn.className = "icon";
   const mic = micButton(input);
-  const plus = h("button", { class: "icon", "aria-label": "Start from an example", title: "Start from an example", onclick: () => show("starts") }, "+");
-  const go = h("button", { class: "btn primary", onclick: () => submit() }, st.starting ? "Change it" : "Go");
-  const bar = h("div", { class: "homebar", id: "homebar" }, plus, tag, input, mic, clip, go);
+  const bar = h("div", { class: "askbar", id: "homebar" }, clip, input, mic);
   // up-arrow brings back what you typed before (per project; a private project's words stay out)
   let back = -1;
   const dropAttachment = () => {   // × on a picture you attached and didn't use: it isn't kept
     const s0 = st.starting; st.starting = null;
-    if (s0 && s0.fresh) api("library/delete", { ids: [s0.id] }, { quiet: true }).then(() => toast("Taken off; the picture is in Recently deleted.",
+    if (s0 && s0.fresh) api("library/delete", { ids: [s0.id] }, { quiet: true }).then(() => toast("Taken off; it's in Recently deleted.",
       { undo: true, action: { label: "Undo", run: async () => { await api("library/restore", { ids: [s0.id] }); st.starting = { ...s0 }; show("home"); } } })).catch(() => {});
   };
   input.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") { input.value = ""; input.fit(); dropAttachment(); $("plan-home")?.replaceChildren(); }
+    if (e.key === "Escape") { input.value = ""; input.fit(); $("plan-home")?.replaceChildren(); }
     else if (input.value.includes("\n")) { /* several lines: the arrows move in the text */ }
     else if (e.key === "ArrowUp") { const hist = promptHistory(); if (!hist.length) return; e.preventDefault(); back = Math.min(back + 1, hist.length - 1); input.value = hist[back]; }
     else if (e.key === "ArrowDown") { const hist = promptHistory(); if (back <= 0) { back = -1; input.value = ""; return; } e.preventDefault(); back -= 1; input.value = hist[back]; }
   });
   input.addEventListener("input", () => { back = -1; });
-  // the choices under the bar
-  const choiceRow = h("div", { class: "row choices" });
-  const drawChoices = async () => {
-    const groups = CHOICES[T.key] || [];
-    const chars = groups.some((g) => g[1] === "characters") ? (await api("shared").catch(() => [])).find((s) => s.key === "characters")?.items || [] : [];
-    choiceRow.replaceChildren(...groups.map(([label, opts, words]) => {
-      const list = opts === "characters" ? chars.filter((x) => x.state === "ready").map((x) => x.name) : opts;
-      const now = st.chosen[label];
-      const sel = h("select", { class: "optsel" + (now ? " on" : ""), "aria-label": label },
-        h("option", { value: "" }, now ? `${label}: ${now}` : label),
-        list.map((o) => h("option", { value: o, selected: o === now }, o)), h("option", { value: "__other" }, "Other…"),
-        now ? h("option", { value: "__none" }, `No ${label.toLowerCase()} choice`) : null);
-      sel.addEventListener("change", async () => {
-        if (sel.value === "__other") { const own = await askText(`${label}: your own words`); if (own) st.chosen[label] = own; }
-        else if (sel.value === "__none" || !sel.value) delete st.chosen[label];
-        else st.chosen[label] = sel.value;
-        st.words = Object.fromEntries(groups.map(([l, , w]) => [l, w]));
-        drawChoices();
-      });
-      return sel;
-    }), st.starting ? h("span", { class: "chip on" }, h("img", { class: "mini", src: `/api/library/${st.starting.id}/image`, alt: "" }), `Starting from: ${shortValue(st.starting.name, 30)}`,
-      h("button", { class: "btn ghost small", "aria-label": "Don't start from it", title: "Take this picture off", onclick: () => { dropAttachment(); show("home"); } }, "✕ Remove")) : null,
-    st.reference ? h("span", { class: "chip on" }, `In the style of: ${shortValue(st.reference.name, 30)}`,
+  const attached = st.starting ? h("div", { class: "attached" },
+    st.starting.kind === "picture" || !st.starting.kind ? h("img", { src: `/api/library/${st.starting.id}/image`, alt: "", onerror: (e) => e.target.remove() }) : h("span", {}, st.starting.kind === "video" ? "▶" : "♪"),
+    h("span", { class: "small" }, `From ${shortValue(st.starting.name, 40)}`),
+    h("button", { class: "btn quiet small", "aria-label": "Take it off", onclick: () => { dropAttachment(); show("home"); } }, "✕")) : null;
+  const ideas = h("div", { class: "ideas" }, (T.ideas || []).map((x) => h("button", { class: "chip", onclick: () => { input.value = x; input.fit(); input.focus(); } }, x)),
+    st.reference ? h("span", { class: "chip on" }, `In the style of ${shortValue(st.reference.name, 30)}`,
       h("button", { class: "linkbtn", "aria-label": "Stop using it as the style", onclick: () => { st.reference = null; show("home"); } }, " ×")) : null);
+  const makeTime = h("span", { class: "muted small" });
+  const makeBtn = h("button", { class: "btn primary", onclick: () => submit() }, "Make it");
+  const cards = h("div", { class: "row" });
+  const makerow = h("div", { class: "makerow" }, cards, h("div", { class: "makego" }, makeBtn, makeTime));
+  const drawCards = async () => {
+    const groups = CHOICES[T.key] || [];
     st.words = Object.fromEntries(groups.map(([l, , w]) => [l, w]));
+    cards.replaceChildren(...await Promise.all(groups.map(([label, src]) => choiceCard(label, src, st, drawCards))));
+    const t = await estimates();
+    let secs = 0;
+    if (st.starting) secs = st.starting.kind === "video" ? (t.keep || 300) * 2 : t.picture;
+    else if (T.key === "Video") secs = Math.ceil((parseInt(st.chosen.Length, 10) || 5) / 5) * (t.fast || 120);
+    else secs = t[ESTIMATE_OF[T.key]] || 0;
+    makeTime.textContent = secs ? `Expected time: ${minutes(secs)}` : "";
   };
-  drawChoices();
-
-  const where = currentProject();
-  c.append(h("section", { class: "homehead" },
-    h("h2", { class: "big" }, where && where.kind === "book" ? `What next for ${where.name}?` : "What do you want to make?"),
-    h("p", { class: "muted" }, "Pictures, videos, characters, 3D designs and sounds. Say it in your own words; Gemma only asks when a wrong guess would cost you time."),
-    bar, typeMenu, choiceRow, h("div", { id: "plan-home" })));
+  drawCards();
+  c.append(h("section", { class: "homehero" },
+    h("h2", {}, where && where.kind === "book" ? `What next for ${where.name}?` : "What do you want to make?"),
+    tabs, bar, attached, ideas, makerow, h("div", { id: "plan-home" })));
   const lists = h("div", { id: "home-lists", class: "screen" });
   c.append(lists);
   homeLists(lists);
@@ -99,27 +127,52 @@ SCREENS.home = (c) => {
 
   async function submit() {
     const text = input.value.trim();
-    if (!text) return input.focus();
+    if (!text) { input.focus(); toast("Say what you'd like first."); return; }
     rememberPrompt(text);
-    if (st.starting) {   // say what to change in the picture you started from
-      st.starting.fresh = false;   // used: it's kept
-      const res = await api(`library/${st.starting.id}/change`, { change: text, project: state.project });
-      input.value = ""; st.starting = null; started(res, "Changing it — it shows under Just made when it's ready"); show("home"); return;
-    }
+    if (st.starting) return makeFrom(text);
     const looksLikeQuestion = /\?\s*$/.test(text) && !st.typeChosen;
     if (T.key === "Question" || looksLikeQuestion) return answerQuestion(text);
     const chosen = Object.entries(st.chosen).map(([k, v]) => (st.words[k] || "{}").replace("{}", v));
-    $("plan-home").replaceChildren(h("p", { class: "muted", role: "status" }, "Gemma is reading it…"));
+    $("plan-home").replaceChildren(h("p", { class: "muted center", role: "status" }, "Gemma is reading it…"));
+    makeBtn.disabled = true;
     try {
       const res = await api("guide/plan", { text, type: T.key, chosen, template: st.template || null });
       if (res.pick_template) { renderPick(res.pick_template); return; }
       st.plan = res; st.template = null;
-      if (res.type && res.type !== T.key && res.type !== "Book") {   // your words win: the tag follows them
-        st.type = res.type; toast(`That sounds like a ${res.type.toLowerCase()}, so the tag now says ${res.type}.`);
+      if (res.type && res.type !== T.key && res.type !== "Book") {   // your words win: the tab follows them
+        st.type = res.type; toast(`That sounds like a ${res.type.toLowerCase()}, so it's on ${res.type} now.`);
         show("home"); return;
       }
       renderPlan();
     } catch (e) { $("plan-home").replaceChildren(); }
+    finally { makeBtn.disabled = false; }
+  }
+
+  // something attached: Gemma reads the words, Vyru does the fitting thing (a picture changed or brought to life, a
+  // video carried on, a sound put into a video). The click-through of 26 Nov 2026: every attached request was a still edit.
+  async function makeFrom(text, how) {
+    const s0 = st.starting;
+    const box = $("plan-home");
+    box.replaceChildren(h("p", { class: "muted center", role: "status" }, "Gemma is reading it…"));
+    makeBtn.disabled = true;
+    let r;
+    try { r = await api(`library/${s0.id}/make`, { text, how: how || null, project: state.project }); } catch (e) { box.replaceChildren(); return; }
+    finally { makeBtn.disabled = false; }
+    if (r.question) {
+      box.replaceChildren(h("div", { class: "card accent plan" }, h("strong", {}, r.question.text),
+        r.question.picture ? h("img", { src: r.question.picture, alt: "", class: "askpic" }) : null,
+        h("div", { class: "row" }, (r.question.choices || []).map((ch) => typeof ch === "string"
+          ? h("button", { class: "chip", onclick: () => makeFrom(ch) }, ch)
+          : h("button", { class: "chip", onclick: () => makeFrom(text, ch.how) }, ch.label)),
+          h("button", { class: "btn ghost small", onclick: () => box.replaceChildren() }, "Never mind"))));
+      return;
+    }
+    if (r.needs_video) { box.replaceChildren(); return soundIntoVideo(s0); }
+    box.replaceChildren();
+    s0.fresh = false;   // used: it's kept
+    input.value = ""; input.fit(); st.starting = null;
+    started(r, { animate: "Bringing it to life", carry_on: "Carrying it on", change: "Changing it" }[r.did] || "Started");
+    show("home");
   }
 
   async function answerQuestion(text) {
@@ -127,7 +180,7 @@ SCREENS.home = (c) => {
     box.replaceChildren(h("p", { class: "muted", role: "status" }, "Looking in Vyru's help…"));
     const r = await api("help/answer", { q: text }).catch(() => null);
     if (!r) return box.replaceChildren();
-    box.replaceChildren(h("section", { class: "card accent" }, h("div", { class: "tag" }, "Answer"),
+    box.replaceChildren(h("section", { class: "card accent plan" }, h("div", { class: "tag" }, "Answer"),
       r.answer ? h("p", {}, r.answer) : h("p", {}, r.pages.length ? "Here's what Vyru's help says:" : "Vyru's help doesn't cover that yet."),
       !r.answer && r.pages.length ? r.pages.slice(0, 2).map(helpText) : null,
       r.answer && r.pages.length ? details("Where this comes from", r.pages.map(helpText)) : null,
@@ -135,6 +188,87 @@ SCREENS.home = (c) => {
         h("button", { class: "btn ghost", onclick: () => box.replaceChildren() }, "Close"))));
   }
 };
+
+// a sound attached on Home goes into a video: which one?
+async function soundIntoVideo(s0) {
+  const d = await api(`videos?all=1${state.project ? "&project=" + state.project : ""}`).catch(() => ({ in_progress: [] }));
+  let close;
+  const put = async (vid) => { close(); await api(`videos/${vid}/add`, { item: s0.id, track: "music", start: 0 }); s0.fresh = false; state.home.starting = null;
+    toast(`${s0.name} is in the video.`); show("videos", { id: vid }); };
+  close = dialog(h("div", { class: "card wide" }, h("h3", {}, `Put ${shortValue(s0.name, 40)} into which video?`),
+    h("div", { class: "vlist" }, d.in_progress.map((v) => h("button", { class: "pcard", onclick: () => put(v.id) },
+      v.cover ? h("span", { class: "pcover" }, h("img", { src: v.cover, alt: "" })) : h("span", { class: "pcover letter" }, "▶"),
+      h("span", { class: "pinfo" }, h("span", { class: "tname" }, v.name), h("span", { class: "small" }, v.project_name))))),
+    h("div", { class: "row" }, h("button", { class: "btn primary", onclick: async () => { const v = await api("videos", { name: shortValue(s0.name, 40), project: state.project || "mystuff", add: [s0.id] });
+      close(); s0.fresh = false; state.home.starting = null; show("videos", { id: v.id }); } }, "A new video with it"),
+      h("button", { class: "btn ghost", onclick: () => close() }, "Cancel"))));
+}
+
+// one picture card beside Make it: shows what's chosen; a click opens picture cards to choose from
+async function choiceCard(label, src, st, redraw) {
+  const now = st.chosen[label];
+  const name = CHOICE_NAMES[label] || label;
+  const card = h("button", { class: "pickcard" + (now ? " set" : ""), "aria-label": `${name}: ${now || "not chosen"}`, onclick: () => openPicker(label, src, st, redraw) });
+  const fill = await choicePictures(src, now);
+  card.append(...fill, h("span", { class: "shade" }), h("span", { class: "cap" }, name), h("span", { class: "val" }, now || (src === "characters" ? "No one yet" : "Gemma picks")));
+  return card;
+}
+// what fills a card: a picture where there is one, a shape outline, faces
+async function choicePictures(src, now) {
+  if (src === "characters") {
+    const chars = (await shared("characters")).filter((x) => x.state === "ready" || x.picture);
+    const names = String(now || "").split(" and ");
+    const picked = chars.filter((x) => names.includes(x.name));
+    return picked.length ? [h("span", { class: "faces" }, picked.slice(0, 4).map((x) => h("img", { src: `/api/library/${x.id}/image`, alt: "", onerror: (e) => e.target.remove() })))] : [];
+  }
+  if (src === "shapes" || src === "vshapes") {
+    const pick = FIXED[src].find((x) => x[0] === now) || FIXED[src][0];
+    const box = h("span", { class: "shapebox" }); box.style.aspectRatio = pick[1];
+    return [box];
+  }
+  if (src === "styles" || src === "materials") {
+    const items = await shared(src === "styles" ? "styles" : "materials");
+    const it = items.find((x) => x.name === now);
+    if (it) return [h("img", { src: `/api/library/${it.id}/image`, alt: "", onerror: (e) => e.target.remove() })];
+    if (src === "styles") return [h("span", { class: "stylepic sty-" + String(now || "auto").toLowerCase() })];
+  }
+  return [];
+}
+// the picture cards to choose from (Other… for your own words; No choice lets Gemma pick)
+async function openPicker(label, src, st, redraw) {
+  let close;
+  const name = CHOICE_NAMES[label] || label;
+  const set = (v) => { if (v) st.chosen[label] = v; else delete st.chosen[label]; close(); redraw(); };
+  const options = [];
+  if (src === "styles") {
+    for (const s of FIXED.styles) options.push([s, [h("span", { class: "stylepic sty-" + s.toLowerCase() })]]);
+    for (const it of await shared("styles")) options.push([it.name, [h("img", { src: `/api/library/${it.id}/image`, alt: "", onerror: (e) => e.target.remove() })]]);
+  } else if (src === "characters") {
+    const chars = (await shared("characters")).filter((x) => x.state === "ready" || x.picture);
+    const picked = new Set(String(st.chosen[label] || "").split(" and ").filter(Boolean));
+    const grid = h("div", { class: "picker" }, chars.map((x) => { const b = h("button", { class: "pickcard" + (picked.has(x.name) ? " set" : ""), "aria-pressed": String(picked.has(x.name)),
+      onclick: () => { picked.has(x.name) ? picked.delete(x.name) : picked.add(x.name); b.classList.toggle("set"); b.setAttribute("aria-pressed", String(picked.has(x.name))); } },
+      h("img", { src: `/api/library/${x.id}/image`, alt: "", onerror: (e) => e.target.remove() }), h("span", { class: "shade" }), h("span", { class: "val" }, x.name)); return b; }),
+      h("button", { class: "pickcard plain", onclick: () => { close(); state.home = { ...(state.home || {}), type: "Character", chosen: {} }; show("home"); } }, h("span", { class: "val" }, "+ New character")));
+    close = dialog(h("div", { class: "card wide" }, h("h3", {}, "Who's in it?"), chars.length ? grid : h("p", { class: "muted" }, "No characters yet. Make one with the Character tab, or name them in your words."),
+      h("div", { class: "row" }, h("button", { class: "btn primary", onclick: () => set([...picked].join(" and ")) }, "Done"),
+        h("button", { class: "btn ghost", onclick: () => set(null) }, "No one"))));
+    return;
+  } else if (src === "shapes" || src === "vshapes") {
+    for (const [v, ratio, short] of FIXED[src]) { const box = h("span", { class: "shapebox" }); box.style.aspectRatio = ratio; options.push([v, [box], short]); }
+  } else if (src === "materials") {
+    for (const it of (await shared("materials")).slice(0, 40)) options.push([it.name, [h("img", { src: `/api/library/${it.id}/image`, alt: "", onerror: (e) => e.target.remove() })]]);
+  } else if (src === "size") {
+    const v = await askText("About how big?", "for example 50 cm high, or 120 × 60 cm", st.chosen[label] || "");
+    if (v !== null) { if (v) st.chosen[label] = v; else delete st.chosen[label]; redraw(); }
+    return;
+  } else for (const v of FIXED[src] || []) options.push([v, []]);
+  close = dialog(h("div", { class: "card wide" }, h("h3", {}, name),
+    h("div", { class: "picker" }, options.map(([v, pics, short]) => h("button", { class: "pickcard" + (st.chosen[label] === v ? " set" : ""), onclick: () => set(v) },
+      ...pics, h("span", { class: "shade" }), short ? h("span", { class: "cap" }, short) : null, h("span", { class: "val" }, v)))),
+    h("div", { class: "row" }, h("button", { class: "btn ghost", onclick: async () => { const own = await askText(`${name}: your own words`); if (own) set(own); } }, "Other…"),
+      h("button", { class: "btn ghost", onclick: () => set(null) }, "Let Gemma pick"))));
+}
 
 function promptHistory() {
   const p = currentProject();
@@ -230,31 +364,48 @@ function pickerRow(q, send) {
   return row;
 }
 
-// Home's lists: where you left off (one slim line), "N to look at", and one row of what was just made
+// Home's lists: where you left off, "N to look at", what's being made and what was just made (big), then your
+// characters and projects
 async function homeLists(box) {
   if (!box) return;
-  const d = await api(`home${state.project ? "?project=" + state.project : ""}`).catch(() => null);
+  const [d, chars] = await Promise.all([api(`home${state.project ? "?project=" + state.project : ""}`).catch(() => null), shared("characters")]);
   if (!d || !box.isConnected) return;
   const st = state.home || {};
-  const running = state.jobs.filter((j) => ["running", "queued"].includes(j.state) && (!state.project || j.project_id === state.project)).slice(0, 6);
+  const running = state.jobs.filter((j) => ["running", "queued"].includes(j.state) && (!state.project || j.project_id === state.project)).slice(0, 4);
   const parts = [];
   if (d.first_run && !d.recent.length) {
-    parts.push(h("section", { class: "card firstrun" }, h("p", {}, "New here? Try one of these — click it, then press Go:"),
+    parts.push(h("section", { class: "card firstrun" }, h("p", {}, "New here? Try one of these — click it, then press Make it:"),
       h("div", { class: "row" }, TYPES.slice(0, 3).map((t) => h("button", { class: "chip", onclick: () => { st.type = t.key; st.typeChosen = true; state.type = t.key; show("home"); setTimeout(() => { $("cmd").value = t.ex; $("cmd").focus(); }, 0); } }, t.ex)))));
   }
   if (d.left_off.length) parts.push(h("div", { class: "leftoff" }, h("span", { class: "muted small" }, "Pick up where you left off:"),
-    d.left_off.map((l) => h("button", { class: "chip", onclick: () => { if (l.project) { setProject(l.project); show("book", l.project); } else { show("videos", { id: l.video }); } } },
+    d.left_off.map((l) => h("button", { class: "chip", onclick: () => { if (l.project) show("book", l.project); else show("videos", { id: l.video }); } },
       l.cover ? h("img", { src: l.cover, alt: "", draggable: "false" }) : null, `${l.what}: ${l.name}`))));
   if (d.to_look_at) parts.push(h("button", { class: "lookat", onclick: () => show("review", { ids: d.look_ids }) },
     h("strong", {}, lookWords(d.look_kinds, d.to_look_at)), h("span", { class: "muted small" }, " — Vyru wasn't sure about them. Open them to keep them or make them again.")));
-  const tiles = [...running.map((j) => h("div", { class: "tile working", role: "status" }, h("span", { class: "tpic" }, h("span", { class: "ticon" }, "…")),
-      h("span", { class: "tname" }, j.title), h("span", { class: "muted small live-timer", "data-started": j.started || Date.now() / 1000, "data-progress": j.progress || 0 }, j.state === "queued" ? "up next" : ""),
-      j.note ? h("span", { class: "small warn" }, friendly(j.note)) : null)),
-    ...d.recent.slice(0, Math.max(0, 6 - running.length)).map(resultTile)];
-  if (tiles.length) parts.push(h("section", { class: "justmade" }, h("div", { class: "row between" }, h("h3", {}, "Just made"),
-    h("button", { class: "btn ghost", onclick: () => state.project ? show("project", state.project) : show("project", "mystuff") }, "See everything")),
-    h("div", { class: "onerow" }, tiles)));
+  const tiles = [...running.map(makingTile), ...d.recent.slice(0, Math.max(0, 4 - running.length)).map(resultTile)];
+  if (tiles.length) parts.push(h("section", {}, h("div", { class: "sechead" }, h("h3", {}, "Just made"),
+    h("button", { class: "seeall", onclick: () => show("project", state.project || "mystuff") }, "See all")), h("div", { class: "bigfour" }, tiles)));
+  const people = chars.filter((x) => x.state === "ready" || x.picture).slice(0, 12);
+  const projects = state.projects.filter((p) => !p.my_stuff && !p.packed).slice(0, 8);
+  parts.push(h("div", { class: "halves" },
+    h("section", {}, h("div", { class: "sechead" }, h("h3", {}, "Characters"), h("button", { class: "seeall", onclick: () => show("library") }, "See all")),
+      people.length ? h("div", { class: "facesrow" }, people.map((x) => h("button", { class: "facebtn", onclick: () => openItem(x.id) },
+        h("span", { class: "av" }, h("img", { src: `/api/library/${x.id}/image`, alt: "", onerror: (e) => e.target.replaceWith(x.name.slice(0, 1)) })), h("span", { class: "nm" }, x.name))))
+        : h("p", { class: "muted small" }, "Characters you make show here, ready to use in pictures, videos and books.")),
+    h("section", {}, h("div", { class: "sechead" }, h("h3", {}, "Projects"), h("button", { class: "seeall", onclick: () => show("projects") }, "See all")),
+      projects.length ? h("div", { class: "minirow" }, projects.map((p) => h("button", { class: "minicard", onclick: () => show(p.kind === "book" ? "book" : "project", p.id) },
+        p.cover ? h("img", { src: `/api/library/${p.cover}/image`, alt: "", onerror: (e) => e.target.remove() }) : h("span", { class: "letter" }, p.private ? "🔒" : p.name.slice(0, 1).toUpperCase()),
+        h("span", { class: "shade" }), h("span", { class: "name" }, p.name))))
+        : h("p", { class: "muted small" }, "No projects yet. Everything you make lands in My stuff until you start one."))));
   box.replaceChildren(...parts);
+}
+
+// something being made: round progress, its name, the time left
+function makingTile(j) {
+  const left = j.started && j.progress > 0.05 && j.progress < 1 ? (Date.now() / 1000 - j.started) * (1 - j.progress) / j.progress : 0;
+  return h("div", { class: "bigtile making", role: "status" }, ring(j.state === "running" ? j.progress : 0, j.title),
+    h("span", { class: "what" }, j.state === "queued" ? `Up next: ${j.title}` : j.title),
+    h("span", { class: "muted" }, j.state === "queued" ? jobLine(j) : left ? `${minutes(left)} left` : jobLine(j) || "Starting…"));
 }
 
 // "2 videos to look at", "1 picture and 1 video to look at" (it said "pictures" for videos)
@@ -269,15 +420,17 @@ function plainWhy(why, isVideo) {
   return (why || []).map((w) => /^Faces drift from the reference/.test(w) ? (isVideo ? "Vyru thinks a face may have changed in this clip." : "Vyru thinks a face may have changed.") : w);
 }
 
-// a result with three actions: Again, Change, More
+// a result, big: open it; on hover Again, Change, More
 function resultTile(i) {
-  const t = tile(i, { compact: true });
   const again = async (e) => { e.stopPropagation(); started(await api(`library/${i.id}/again`, {}), "Drawing it again"); };
-  const change = (e) => { e.stopPropagation(); state.home.starting = { id: i.id, name: i.name }; show("home"); };
-  return h("div", { class: "feedwrap" }, t, h("div", { class: "tileacts", role: "group", "aria-label": `Actions for ${i.name}` },
+  const change = (e) => { e.stopPropagation(); state.home.starting = { id: i.id, name: i.name, kind: i.video ? "video" : "picture" }; show("home"); };
+  const tileEl = h("button", { class: "bigtile", "data-id": i.id, onclick: () => openItem(i.id), "aria-label": i.name },
+    i.picture !== false || i.video ? h("img", { src: pictureSrc(i), alt: "", loading: "lazy", draggable: "false", onerror: (e) => e.target.remove() }) : null,
+    h("span", { class: "shade" }), h("span", { class: "kind" }, [i.type, i.versions > 1 ? `${i.versions} versions` : ""].filter(Boolean).join(" · ")), h("span", { class: "name" }, i.name));
+  return h("div", { class: "bigwrap" }, tileEl, h("div", { class: "tileacts2", role: "group", "aria-label": `Actions for ${i.name}` },
     i.picture && !i.video ? h("button", { class: "btn small", onclick: again }, "Again") : null,
-    i.picture && !i.video ? h("button", { class: "btn small", onclick: change }, "Change") : null,
-    h("button", { class: "btn small ghost", onclick: (e) => { e.stopPropagation(); openItem(i.id); } }, "More")));
+    h("button", { class: "btn small", onclick: change }, i.video ? "Carry on" : "Change"),
+    h("button", { class: "btn small", onclick: (e) => { e.stopPropagation(); openItem(i.id); } }, "More")));
 }
 
 // ------------------------------------------------------------------ the microphone: speech turned to text on this PC

@@ -99,7 +99,16 @@ def hear(app, raw: bytes) -> dict:
         run_ffmpeg(app, ["-i", str(src), "-ac", "1", "-ar", "16000", "-sample_fmt", "s16", str(wav)], timeout=120)
         if not hasattr(app, "listener"):
             app.listener = Listener(app)
-        text = app.listener.text(wav)
+        try:
+            text = app.listener.text(wav)
+        except Exception as e:  # noqa: BLE001 — once more with a fresh listener, then a plain reason
+            app.log.write("speech_failed", error=type(e).__name__, detail=str(e)[:120])
+            app.listener.stop()
+            try:
+                text = app.listener.text(wav)
+            except Exception as e2:  # noqa: BLE001
+                app.log.write("speech_failed_again", error=type(e2).__name__, detail=str(e2)[:120])
+                raise ValueError(_why_not(app)) from None
     finally:
         src.unlink(missing_ok=True)
         wav.unlink(missing_ok=True)
@@ -114,3 +123,41 @@ def download_job(app, approved: bool) -> dict:
                           "params": {"id": "speech", "approved": True}}], "light", start_now=True)
     app.runner.publish_job(jid)
     return {"job": jid}
+
+
+def free_ram_gb() -> float | None:
+    """The computer's free memory (not the graphics card's), or None when it can't be read."""
+    try:
+        import sys
+        if sys.platform == "win32":
+            import ctypes
+
+            class MS(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("sullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            m = MS()
+            m.dwLength = ctypes.sizeof(MS)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            return m.ullAvailPhys / 1e9
+        for line in open("/proc/meminfo", encoding="utf-8"):
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) / 1e6
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def _why_not(app) -> str:
+    """Why the microphone didn't work, in plain words (a click-through of 26 Nov 2026: "That value can't be used"
+    while a video was being made)."""
+    free = free_ram_gb()
+    busy = app.db.one("SELECT title FROM jobs WHERE state='running'")
+    if free is not None and free < 3:
+        return (f"Vyru couldn't load the speech model: only {free:.1f} GB of the computer's memory is free"
+                + (f" while {busy['title'].lower()} runs" if busy else "") + ". Type it this time, or try again when it's done.")
+    if busy:
+        return f"Vyru couldn't hear that while {busy['title'].lower()} runs. Type it this time, or try again in a moment."
+    return "Vyru couldn't hear that. Try again, a little closer to the microphone."

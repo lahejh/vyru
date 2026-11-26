@@ -66,6 +66,9 @@ def explain(error: BaseException) -> Problem:
     if isinstance(error, TimeoutError):
         return Problem("timeout", "This step took far longer than expected and was stopped.", "lighter_settings",
                        retry_lighter=True)
+    if isinstance(error, ServiceError) and error.service == "Ollama":
+        return Problem("gemma_error", "Gemma couldn't answer: she usually can't load when the graphics card is full.",
+                       "retry")
     if isinstance(error, ServiceError):
         return Problem("service_error", f"{error.service} reported an error while working on this step.")
     if type(error).__name__ == "MissingNodes":
