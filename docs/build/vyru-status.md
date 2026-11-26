@@ -1,4 +1,4 @@
-# Vyru — status (one file; replaces setup-and-status, build-handoff and the UI review; updated 25 Nov 2026, evening)
+# Vyru — status (one file; replaces setup-and-status, build-handoff and the UI review; updated 25 Nov 2026, late evening)
 Technical facts and decisions only. No story content. A new chat can carry on from here.
 
 ## Rules
@@ -20,7 +20,7 @@ Technical facts and decisions only. No story content. A new chat can carry on fr
 ## ComfyUI (Comfy Desktop, PC one)
 - Code `C:\Users\USER\AppData\Local\Comfy-Desktop\ComfyUI-Installs\ComfyUI\ComfyUI` (venv `.venv`), models `...\Comfy-Desktop\ComfyUI-Shared\models`, port 8188, `--enable-manager` (Manager 4.2.2; its registry and git fetch don't work on this PC).
 - Custom nodes added: ComfyUI-GGUF (23 Nov, approved; put in place by Vyru from GitHub, packages gguf and protobuf into ComfyUI's venv).
-- Model sets: MOSS (+ edit LoRA, colour/depth control LoRA), Anima Turbo v1.1, NovaAnime XL v19 + IP-Adapter + OpenPose ControlNet, MiniMax H3 (video; fl2va, and ref2va for reference to video, 21 GB, approved and downloaded 25 Nov, model only, no turbo LoRA), Wan 2.2 TI2V 5B (video, 24 Nov), Stable Audio 3 small (effects), Z-Image Turbo, FLUX.2 klein 4B, LTX-2.3 distilled GGUF + Gemma 3 12B GGUF (lip sync), FILM smoothing. The user's S3 character LoRAs are not part of this project.
+- Model sets: MOSS (+ edit LoRA, colour/depth control LoRA), Anima Turbo v1.1, NovaAnime XL v19 + IP-Adapter + OpenPose ControlNet, MiniMax H3 (video; fl2va, and ref2va for reference to video, 21 GB, approved and downloaded 25 Nov; its 8-step turbo LoRA 26 Nov), Wan 2.2 TI2V 5B (video, 24 Nov), Stable Audio 3 small (effects), Z-Image Turbo, FLUX.2 klein 4B, LTX-2.3 distilled GGUF + Gemma 3 12B GGUF (lip sync), FILM smoothing. The user's S3 character LoRAs are not part of this project.
 - MiniMax H3 and MOSS don't fit together: switching between them without `/free` filled the 12 GB card and left 4 GB of memory (a MOSS edit ran 15+ min). Carry-on frees ComfyUI before and after its MOSS edit.
 
 ## Ollama
@@ -165,7 +165,16 @@ and looks below.
   looks (above) and the speed choices.
 - Speed (user asked): keep faces is ~7–8 min per 5 s piece (ref2va 21 GB on 12 GB, 20 steps, 7 pictures + carried
   second, checks, remakes). Offered: look for a ref2va turbo LoRA (show file, size, source first), and a looser colour
-  limit for keep faces after looking at the remade pieces. Not done; user to decide.
+  limit for keep faces after looking at the remade pieces.
+- 26 Nov: speed-up approved and downloaded (download list item 31, request 164): LightX2V's
+  `minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors`, 1.96 GB, lightx2v/Minimax-h3-Turbo, MiniMax H3
+  community licence, in ComfyUI's loras folder. Keep faces now uses it (e15eda3): LoRA 1.0, MiniMaxH3SigmaShift 6/3,
+  euler, simple, 8 steps (`turbo=False` keeps the 20-step example). ComfyUI has the node and sees the file (request 165).
+  Request 166 (characters:ref2va, approved): 1.7 / 2.0 / 1.6 min per 5 s clip (was 3–4 min at 20 steps). Carry-ons
+  from the start frame 0.82/0.77 and from the last second 0.80/0.76 (20 steps: 0.84/0.78), no strangers, same clothes;
+  both still cut to a close-up of her at the end (as at 20 steps). New place in a park: a glowing green patch in the
+  background in every frame and 0.66/0.52, so `video.new_place` stays on 20 steps (turbo off) until a shift 12/3 or
+  4-step v0.1 (544p) test is approved. Looser colour limit not done. Last request number: 166.
 - Not built: a preview of a look (MOSS doesn't keep the person) and an H3 start/end picture for a look change (no
   picture of her in it; the reference model gets the look picture and "changes during this shot").
 
@@ -194,6 +203,69 @@ Order: tests done (runs 147–152, above) → the user decides what the build ta
 - Unblurring a deliberately blurred face needs a clear photo of the same person (reference-based fix: MOSS now, or PuLID-Flux / HonestFace later). Other options looked at: PhotoDeblur (camera shake only), CodeFormer, HYPIR, InstantIR, LucidFlux (FLUX.1-dev licence, heavy), SUPIR.
 
 ## Waiting for the user
+- UI check (25 Nov 2026, evening; nothing changed yet): the user says there are many UI issues and he can't remove a
+  clip added to the timeline by mistake. Found in the code: on a video longer than about a minute a click on a clip
+  counts as a drag (threshold 0.05 s, not pixels), so it shifts and isn't selected (no Remove); clicking "✓ In this
+  video" in the clips panel adds another copy; carry-on's follow-up question drops Fast/Keep faces and the model; Home's
+  📎 takes videos/sounds but only picture changes work; menus (New project, More ▾, ⋯, Home's type tag) never close;
+  Your videos hides saved videos when none is in progress; Who's in this video? pictures overlap (window 640 px, not
+  900); time estimates too short (keep faces measured 7–8 min per 5 s; Videos plan 5 min per 5 s for everything); new
+  looks only by drag and drop; some errors shown twice. Next: a full click-through like a user in a test copy
+  (serve-sandbox; the user starts BuildHelper.bat himself — he declined computer use for it), then fix all in one go.
+- UI check, Books and Jobs (26 Nov 2026, from his screen recording and voice notes; nothing changed yet): "Start the
+  book" only makes an empty book (should start Gemma's plan); the premise doesn't fill Story notes or the characters it
+  names; Webtoon tab offers a 15-min look test before any chapter; premise cut off at the top and repeated in Story
+  notes; "Delete the book…" only opens the folder page; book cards show "0 things · 2 KB" and a blank icon; Books in the
+  rail (and a Book plan started from Home, and a failed load) go to the list of all books instead of the book he was in.
+  Jobs: "Gemma's plan for the book" showed only "running" for 6 min, then failed "Ollama reported an error" (Ollama had
+  nothing loaded; the card had 11.9 of 12 GB used, not by ComfyUI per its stats; Docker Desktop, Comfy Desktop, Steam,
+  browsers on the card). Jobs must say what a job waits for and name what holds the card. His 25 Nov plan job sat
+  queued 12 min and was dismissed.
+- UI check, two more recordings (26 Nov 2026, 06:56 silent and 07:05 narrated; nothing changed yet): Home in a book
+  ("What next for Baka?") sends uploads and results into the book, whose page shows no pictures/clips, and Projects →
+  a book opens the book page ("that video was made in Books, not sure why"); "Saving to" changes silently as he opens
+  things; "bring it to life" with an attached picture made a still edit (every attached request = change the picture);
+  microphone fails "That value can't be used…" (likely no card room for the speech model during a video job); item
+  page title "Library" while the rail shows Books, Back labels vary; Bring it to life: Gemma's ideas never came, empty
+  words allowed; Carry on row squeezed; Videos: removing the only clip leaves the picture under "This video is empty",
+  timeline below the window's bottom, no prompt examples ("is this a proper format?"), exact-version viewer small with
+  Close bottom-left and looks low quality, Undo "the last change"; deleted clip but Baka "still showing"; Murim 00 (his
+  imported book, 56 MB): doesn't know what it is or how to delete it; pages blank up to ~20 s while a video job runs;
+  Jobs shows "Start it" for an Ollama error although Ollama runs; My stuff "0 things · 231 MB". Quality: bring-to-life
+  lost two of three people, turn-around changed jersey numbers and hair through the helmet (checks flagged both).
+- Who's in this video? fails on any video with people: "That value can't be used…" (dialog and toast). Cause found:
+  `video_cast._looks_like` compares face vectors (n×512) with every saved Library character's vectors, and two saved
+  animal cards hold SigLIP vectors (k×768) → matmul ValueError. Compare only like with like; never let it break the cards.
+- His voice report on another video (two women): slow, then six cards (Person 1, Person 2, Human 1–4): the "animal /
+  creature" search found the same women again and Gemma named them "human". He used "These two are the same…" to say
+  "this is Person 1"; it merges the other way (keeps the card he's on, removes Person 1), with no word about it, so in
+  the end only Human 3 and Human 4 were left; he saved those, which are the two 768-d "animal" characters now in the
+  Library (and the cause of the crash above). Moving a picture gives no sign where it went. He wants: move wrong
+  pictures to the right person easily, and add his own picture to a person's card (a snip/screenshot from outside, a
+  file, or a frame from the video).
+- Agreed 26 Nov 2026 (voice): ONE build — every UI fix above plus a new clean look (his references: one question and
+  one main button per screen, big rounded panels with "See all", picture-first cards, almost no help text, controls in
+  one bar, purple only for what matters; result big on the right with settings on the left, picture cards instead of
+  dropdowns, Ideas chips, time beside the button, "where am I" line, graphics-card line at the bottom, live progress;
+  Books in three columns with live writing; Webtoon as a panel editor with Scene/Fix/Expression/Pose/Things tabs; new
+  book in 3 steps; a Speech bar: Speech text / Upload voice / No speech, voices with ▶, speed, subtitles, "Give Rafi a
+  voice", mouths follow the words). Nothing removed. Sketches first, for his OK: Design canvas
+  https://claude.ai/artifact/5sq5FjPCQBPwx1Gq7cF8e3 (Home, Videos, Book, Webtoon, New book; made-up content).
+  Also agreed: a "Webtoon only" start — Gemma writes a script (scenes and lines) instead of prose, straight to panels.
+- 26 Nov: the user had Gemini draw the screens from Claude's prompts (pictures in `docs\design\`, made-up content;
+  Gemini's menu labels and body text are garbled, ignore them). Look chosen: 03 dark gold "cinematic", with 02's single
+  Style/Cast/Shape row and round progress; menu and top bar as in 03 on every screen. Per screen, keep Gemini's layout
+  except: Videos — names on voice rows, Undo, smaller Save video; Home — Style/Cast/Shape picture cards beside Make it
+  (05); New book — "how you want to write" is its own step 2; Book — highlight the open chapter; Who's in this video —
+  only Done in gold; Projects — Library on its own page, no repeated rows; Jobs (10, ignore its "AI Studio" page behind)
+  — a failed job says why in plain words and what to do, no 100 % red bar; waiting jobs say what they wait for. No bell,
+  no profile picture, realistic times, the bottom line names what holds the card. The user found Jobs (10) "too much":
+  Jobs becomes a small quiet drop-down under the "making" pill (slim rows, small thumbnail, one status line, thin
+  progress, small × to stop; a failure is one short red line with what to do and a small Retry; one quiet card line on
+  top; no glow, no big cards). Webtoon editor (11, "AI Studio" frame again — ignore it and its glow): layout kept (pages
+  left, page centre with the panel selected, Scene/Fix/Expression/Pose/Things on the right, Pose from a picture,
+  Generate); add names under the expressions and the two versions of the selected panel to pick from. Overall: less
+  glow and lighter frames everywhere than Gemini drew.
 - Decide from the 25 Nov results (proposed by Claude, not decided): H3 reference mode instead of the MOSS new start
   picture for "zoom out"/"show everyone" and new places; ref2va for carry-ons with people (run 153 stopped the drift);
   drop end-pinning; head crops (and maybe Gemma) for animals and creatures; a drift
